@@ -23,8 +23,10 @@ import com.sdm.speeddownloadmanager.engine.zip.ZipPeekError
 import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
+import com.sdm.speeddownloadmanager.util.FileCategory
+import com.sdm.speeddownloadmanager.util.FileCategoryMapper
+import com.sdm.speeddownloadmanager.util.ShareIntentParser
 import java.io.IOException
-import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -57,71 +59,29 @@ enum class DownloadCategoryFilter(@param:StringRes val labelRes: Int) {
     ARCHIVE(R.string.category_archive),
     APP(R.string.category_app),
     DOCUMENT(R.string.category_document),
+    IMAGES(R.string.category_images),
     OTHER(R.string.category_other);
 
     companion object {
-        private val VIDEO_EXTENSIONS = setOf(
-            "mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "flv", "3gp", "m3u8"
-        )
-        private val AUDIO_EXTENSIONS = setOf(
-            "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma"
-        )
-        private val ARCHIVE_EXTENSIONS = setOf(
-            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso"
-        )
-        private val APP_EXTENSIONS = setOf(
-            "apk", "xapk", "apkm", "apks", "aab"
-        )
-        private val DOCUMENT_EXTENSIONS = setOf(
-            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "md", "rtf",
-            "odt", "ods", "odp"
-        )
+        fun fromFileCategory(category: FileCategory): DownloadCategoryFilter = when (category) {
+            FileCategory.VIDEO -> VIDEO
+            FileCategory.AUDIO -> AUDIO
+            FileCategory.DOCUMENTS -> DOCUMENT
+            FileCategory.ARCHIVES -> ARCHIVE
+            FileCategory.APKS -> APP
+            FileCategory.IMAGES -> IMAGES
+            FileCategory.OTHERS -> OTHER
+        }
 
         fun classify(
             fileName: String,
             mimeType: String?,
-            downloadType: DownloadType
+            downloadType: DownloadType,
+            storedCategory: String? = null
         ): DownloadCategoryFilter {
+            FileCategory.fromFolderName(storedCategory)?.let { return fromFileCategory(it) }
             if (downloadType == DownloadType.HLS) return VIDEO
-
-            val extension = fileName.substringAfterLast('.', "").lowercase(Locale.US)
-            if (extension.isNotEmpty() && extension != fileName.lowercase(Locale.US)) {
-                when (extension) {
-                    in VIDEO_EXTENSIONS -> return VIDEO
-                    in AUDIO_EXTENSIONS -> return AUDIO
-                    in ARCHIVE_EXTENSIONS -> return ARCHIVE
-                    in APP_EXTENSIONS -> return APP
-                    in DOCUMENT_EXTENSIONS -> return DOCUMENT
-                }
-            }
-
-            val normalizedMime = mimeType
-                ?.substringBefore(';')
-                ?.trim()
-                ?.lowercase(Locale.US)
-                .orEmpty()
-
-            return when {
-                normalizedMime.startsWith("video/") -> VIDEO
-                normalizedMime.startsWith("audio/") -> AUDIO
-                normalizedMime == "application/vnd.android.package-archive" -> APP
-                normalizedMime == "application/pdf" ||
-                    normalizedMime.startsWith("text/") ||
-                    normalizedMime.contains("word") ||
-                    normalizedMime.contains("excel") ||
-                    normalizedMime.contains("powerpoint") ||
-                    normalizedMime.contains("spreadsheet") ||
-                    normalizedMime.contains("presentation") ||
-                    normalizedMime.contains("document") ||
-                    normalizedMime.contains("epub") -> DOCUMENT
-                normalizedMime.contains("zip") ||
-                    normalizedMime.contains("rar") ||
-                    normalizedMime.contains("7z") ||
-                    normalizedMime.contains("tar") ||
-                    normalizedMime.contains("gzip") ||
-                    normalizedMime.contains("compressed") -> ARCHIVE
-                else -> OTHER
-            }
+            return fromFileCategory(FileCategoryMapper.resolveCategory(fileName, mimeType))
         }
     }
 }
@@ -157,6 +117,7 @@ data class DownloadItemUiModel(
     val errorMessage: String?,
     val exportedUri: String?,
     val exportedRelativePath: String? = null,
+    val targetSubdir: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val sourcePageUrl: String? = null,
@@ -258,6 +219,11 @@ data class SnackbarEvent(
     val message: String
 )
 
+data class SharedUrlEvent(
+    val id: Long,
+    val url: String
+)
+
 private data class LocalUiFlags(
     val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
     val selectedCategory: DownloadCategoryFilter = DownloadCategoryFilter.ALL,
@@ -288,8 +254,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private val _activeMainTab = MutableStateFlow(MainNavigationTab.DOWNLOADS)
     val activeMainTabFlow: StateFlow<MainNavigationTab> = _activeMainTab.asStateFlow()
 
+    private val _pendingSharedUrlEvent = MutableStateFlow<SharedUrlEvent?>(null)
+    val pendingSharedUrlEvent: StateFlow<SharedUrlEvent?> = _pendingSharedUrlEvent.asStateFlow()
+
     private val localFlags = MutableStateFlow(LocalUiFlags())
     private val nextSnackbarId = AtomicLong(0L)
+    private val nextSharedUrlEventId = AtomicLong(0L)
     private val globalSpeedHistoryFlow = MutableStateFlow<List<Long>>(emptyList())
     private val dismissedClipboardUrls = mutableSetOf<String>()
     private val sessionAddedUrls = mutableSetOf<String>()
@@ -299,6 +269,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private var lastNonZeroSpeedLimitKBps: Int = DEFAULT_QUICK_SPEED_LIMIT_KBPS
 
     init {
+        viewModelScope.launch {
+            app.fileExporter.safFallbackWarnings.collect { warning ->
+                showMessage(warning)
+            }
+        }
+
         viewModelScope.launch {
             settingsRepository.settingsFlow.collect { settings ->
                 if (settings.speedLimitKBps > 0) {
@@ -883,42 +859,34 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     // =========================================================================
 
     fun handleExternalUrl(url: String) {
-        val cleanUrl = url.trim()
-        if (!FormatUtils.isValidHttpUrl(cleanUrl)) return
+        val cleanUrl = ShareIntentParser.extractFirstUrl(url) ?: return
+        _pendingSharedUrlEvent.value = SharedUrlEvent(
+            id = nextSharedUrlEventId.incrementAndGet(),
+            url = cleanUrl
+        )
+    }
 
+    fun consumeSharedUrlEvent(eventId: Long) {
+        val current = _pendingSharedUrlEvent.value ?: return
+        if (current.id != eventId) return
+        _pendingSharedUrlEvent.value = null
+
+        val cleanUrl = current.url
         dismissedClipboardUrls.add(cleanUrl)
         _activeMainTab.value = MainNavigationTab.DOWNLOADS
-        if (HlsPlaylistParser.isHlsUrl(cleanUrl)) {
-            localFlags.update { current ->
-                current.copy(
-                    isAddDialogVisible = false,
-                    prefilledAddRequest = null,
-                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
-                        null
-                    } else {
-                        current.clipboardBannerUrl
-                    }
-                )
-            }
-            inspectHlsPlaylist(
-                url = cleanUrl,
-                initialThreadCount = settingsRepository.currentSettings.defaultThreadCount
+        localFlags.update { flags ->
+            flags.copy(
+                isAddDialogVisible = true,
+                prefilledAddRequest = PrefilledDownloadRequest(
+                    url = cleanUrl,
+                    sourceLabel = app.getString(R.string.source_external_app)
+                ),
+                clipboardBannerUrl = if (flags.clipboardBannerUrl == cleanUrl) {
+                    null
+                } else {
+                    flags.clipboardBannerUrl
+                }
             )
-        } else {
-            localFlags.update { current ->
-                current.copy(
-                    isAddDialogVisible = true,
-                    prefilledAddRequest = PrefilledDownloadRequest(
-                        url = cleanUrl,
-                        sourceLabel = app.getString(R.string.source_external_app)
-                    ),
-                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
-                        null
-                    } else {
-                        current.clipboardBannerUrl
-                    }
-                )
-            }
         }
     }
 
@@ -999,7 +967,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
-        sourcePageUrl: String? = null
+        sourcePageUrl: String? = null,
+        category: String? = null,
+        targetSubdir: String? = null
     ) {
         val cleanUrl = url.trim()
         if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
@@ -1043,7 +1013,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 referer = referer,
                 userAgent = userAgent,
                 downloadType = DownloadType.DIRECT,
-                sourcePageUrl = sourcePageUrl
+                sourcePageUrl = sourcePageUrl,
+                category = category,
+                targetSubdir = targetSubdir
             )
             localFlags.update { current ->
                 current.copy(
@@ -1068,7 +1040,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun addBatchDownloads(
         urls: List<String>,
         threadCount: Int,
-        startImmediately: Boolean
+        startImmediately: Boolean = true
     ) {
         val validUrls = urls
             .map { it.trim() }
@@ -1113,7 +1085,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             }
 
             if (startImmediately && createdIds.isNotEmpty()) {
-                DownloadForegroundService.startAll(app)
+                DownloadForegroundService.dispatchQueue(app)
             }
         }
     }
@@ -1631,6 +1603,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             errorMessage = errorMessage,
             exportedUri = exportedUri,
             exportedRelativePath = exportedRelativePath,
+            targetSubdir = targetSubdir,
             createdAt = createdAt,
             updatedAt = updatedAt,
             sourcePageUrl = sourcePageUrl,
@@ -1642,7 +1615,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             category = DownloadCategoryFilter.classify(
                 fileName = fileName,
                 mimeType = mimeType,
-                downloadType = downloadType
+                downloadType = downloadType,
+                storedCategory = category
             )
         )
     }

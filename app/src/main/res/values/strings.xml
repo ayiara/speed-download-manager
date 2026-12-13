@@ -452,7 +452,7 @@
     <string name="settings_storage_free">Internal storage</string>
     <string name="settings_storage_free_value">%1$s free</string>
     <string name="settings_storage_used">Used %1$s of %2$s</string>
-    <string name="settings_auto_categorize">Auto-categorize folders</string>
+    <string name="settings_auto_categorize">Auto-categorize downloads</string>
     <string name="settings_auto_categorize_on">On • Saves into Downloads/SpeedDownloadManager/&lt;Category&gt;</string>
     <string name="settings_auto_categorize_off">Off • Saves all files directly into Downloads/</string>
     <string name="settings_clean_cache_button">Clear cache &amp; temp files</string>
@@ -640,6 +640,7 @@
     <string name="category_archive">Archive</string>
     <string name="category_app">Apps</string>
     <string name="category_document">Docs</string>
+    <string name="category_images">Images</string>
     <string name="category_other">Other</string>
 
     <string name="selection_count">%1$d selected</string>
@@ -768,4 +769,85 @@
     <string name="error_zip_crc_mismatch">CRC32 verification failed (expected %1$s, got %2$s).</string>
     <string name="error_zip_header_fetch_failed">Failed to fetch ZIP header range: HTTP %1$d</string>
     <string name="error_zip_empty_header_body">Empty response body for ZIP header.</string>
+
+    <!-- v1.1.0 Destination Folder Routing -->
+    <string name="dialog_add_destination_label">Save folder</string>
+    <string name="dialog_add_destination_auto">Auto (%1$s)</string>
+    <string name="dialog_add_destination_auto_badge">Auto</string>
+    <string name="dialog_add_destination_custom_badge">Custom</string>
+    <string name="dialog_add_destination_root">Downloads (root)</string>
+    <string name="folder_category_video">Video</string>
+    <string name="folder_category_audio">Audio</string>
+    <string name="folder_category_documents">Documents</string>
+    <string name="folder_category_archives">Archives</string>
+    <string name="folder_category_apks">APKs</string>
+    <string name="folder_category_images">Images</string>
+    <string name="folder_category_others">Others</string>
+    <string name="detail_destination_folder">Destination folder</string>
+
+    <!-- v1.1.0 Batch URL Import Sheet -->
+    <string name="batch_sheet_title">Batch import</string>
+    <string name="batch_sheet_subtitle">Paste multiple URLs (one per line) or import a .txt file. Extra items queue automatically based on your concurrency limit.</string>
+    <string name="batch_action_import_txt">Import .txt</string>
+    <string name="batch_summary_valid">%1$d valid URLs ready</string>
+    <string name="batch_summary_empty">No valid URLs yet</string>
+    <string name="batch_summary_duplicates">%1$d duplicates skipped</string>
+    <string name="batch_summary_invalid">%1$d invalid skipped</string>
+    <string name="batch_action_queue_downloads">Queue Downloads (%1$d)</string>
+    <string name="batch_action_queue_downloads_empty">Queue Downloads</string>
+    <string name="batch_import_txt_loaded">Loaded %1$d URLs from %2$s</string>
+    <string name="batch_import_txt_failed">Could not read the selected text file.</string>
+    <string name="batch_clipboard_empty">Clipboard is empty.</string>
+
+    <!-- v1.1.0 In-App APK Update Installer -->
+    <string name="update_dialog_download_install">Download &amp; Install</string>
+    <string name="update_dialog_downloading">Downloading update…</string>
+    <string name="update_dialog_progress_known">%1$d%% • %2$s / %3$s</string>
+    <string name="update_dialog_progress_unknown">%1$s downloaded</string>
+    <string name="update_dialog_install_ready">Update downloaded and ready to install.</string>
+    <string name="update_dialog_install_now">Install now</string>
+    <string name="update_dialog_permission_title">Permission required to install updates</string>
+    <string name="update_dialog_permission_desc">Allow Speed Download Manager to install unknown apps in Android Settings, then return here to finish installing.</string>
+    <string name="update_dialog_open_settings">Open Settings</string>
+    <string name="update_dialog_retry">Retry</string>
+    <string name="update_download_failed">Failed to download update: %1$s</string>
+    <string name="update_download_cancelled">Update download cancelled.</string>
+    <string name="update_apk_invalid">Downloaded APK file is empty or invalid.</string>
+    <string name="update_install_launch_failed">Unable to open the Android package installer.</string>
+    <string name="update_settings_open_failed">Unable to open unknown app sources settings.</string>
+
+    <!-- v1.1.0 SAF Custom Download Folder -->
+    <string name="settings_download_folder_title">Download folder</string>
+    <string name="settings_download_folder_default_path">Download/SpeedDownloadManager</string>
+    <string name="settings_download_folder_default_badge">Default</string>
+    <string name="settings_download_folder_custom_badge">Custom</string>
+    <string name="settings_download_folder_choose">Choose Folder</string>
+    <string name="settings_download_folder_reset">Reset to Default</string>
+    <string name="settings_download_folder_saved">Download folder set to %1$s</string>
+    <string name="settings_download_folder_reset_done">Download folder reset to default (Download/SpeedDownloadManager)</string>
+    <string name="settings_download_folder_permission_failed">Could not persist folder permission. Please select a different folder.</string>
+    <string name="settings_download_folder_picker_error">Unable to open folder picker on this device.</string>
+    <string name="settings_auto_categorize_custom_on">On • Saves into %1$s/&lt;Category&gt;/</string>
+    <string name="settings_auto_categorize_custom_off">Off • Saves all files directly into %1$s/</string>
+    <string name="settings_saf_fallback_warning">Custom download folder was unavailable. Saved to default Downloads folder instead.</string>
+
+    <!-- v1.1.0 JSON Backup & Restore -->
+    <string name="settings_backup_restore_title">Backup &amp; Restore</string>
+    <string name="settings_backup_restore_desc">Export or restore your app settings and browser bookmarks as a JSON file.</string>
+    <string name="settings_backup_export_button">Export Backup (.json)</string>
+    <string name="settings_backup_restore_button">Restore Backup (.json)</string>
+    <string name="settings_backup_busy">Processing…</string>
+    <string name="settings_backup_export_success">Backup exported (%1$d settings, %2$d bookmarks)</string>
+    <string name="settings_backup_export_failed">Failed to export backup file.</string>
+    <string name="settings_backup_read_failed">Unable to read the selected backup file.</string>
+    <string name="settings_backup_invalid_format">Invalid or corrupted backup file. No existing data was changed.</string>
+    <string name="settings_backup_unsupported_version">This backup uses schema v%1$d, which is newer than this app supports (v%2$d). Please update the app first.</string>
+    <string name="settings_backup_picker_error">Unable to open the file picker on this device.</string>
+    <string name="settings_backup_restore_dialog_title">Restore backup?</string>
+    <string name="settings_backup_restore_dialog_body">This will apply %1$d settings and import up to %2$d bookmarks. Duplicate bookmark URLs will be skipped safely.</string>
+    <string name="settings_backup_restore_dialog_meta">Backup date: %1$s</string>
+    <string name="settings_backup_restore_confirm">Restore</string>
+    <string name="settings_backup_restore_success">Restored %1$d settings and %2$d new bookmarks (%3$d duplicates skipped)</string>
+    <string name="settings_backup_restore_success_no_dups">Restored %1$d settings and %2$d bookmarks</string>
+    <string name="settings_backup_restore_failed">Failed to apply backup.</string>
 </resources>

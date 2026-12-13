@@ -21,7 +21,7 @@ interface DownloadDao {
     @Query("SELECT * FROM download_tasks WHERE id = :taskId LIMIT 1")
     suspend fun getTaskById(taskId: Long): DownloadTaskEntity?
 
-    @Query("SELECT * FROM download_tasks WHERE status IN (:statuses) ORDER BY createdAt ASC")
+    @Query("SELECT * FROM download_tasks WHERE status IN (:statuses) ORDER BY createdAt ASC, id ASC")
     suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -133,6 +133,8 @@ interface DownloadDao {
             totalBytes = :totalBytes,
             exportedUri = :exportedUri,
             exportedRelativePath = :exportedRelativePath,
+            category = :category,
+            targetSubdir = :targetSubdir,
             tempFilePath = '',
             errorMessage = NULL,
             updatedAt = :updatedAt
@@ -147,6 +149,8 @@ interface DownloadDao {
         totalBytes: Long,
         exportedUri: String,
         exportedRelativePath: String? = null,
+        category: String = "",
+        targetSubdir: String = "",
         updatedAt: Long = System.currentTimeMillis()
     )
 

@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
@@ -148,6 +149,8 @@ import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
@@ -241,7 +244,9 @@ fun DownloadListScreen(
         cookie: String?,
         referer: String?,
         userAgent: String?,
-        sourcePageUrl: String?
+        sourcePageUrl: String?,
+        category: String?,
+        targetSubdir: String?
     ) -> Unit,
     onClipboardDownloadClick: () -> Unit,
     onClipboardDismissClick: () -> Unit,
@@ -526,7 +531,7 @@ fun DownloadListScreen(
                                     )
                                     HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_batch_download)) },
+                                        text = { Text(stringResource(R.string.batch_sheet_title)) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
@@ -930,6 +935,7 @@ fun DownloadListScreen(
             AddDownloadDialog(
                 prefilledRequest = uiState.prefilledAddRequest,
                 defaultThreadCount = uiState.defaultThreadCount,
+                autoCategorizeEnabled = uiState.autoCategorizeFolders,
                 onDismiss = onDismissAddDialog,
                 onConfirm = onConfirmAddDownload,
                 onPeekZip = onPeekZip
@@ -937,10 +943,12 @@ fun DownloadListScreen(
         }
 
         if (uiState.isBatchDialogVisible) {
-            BatchDownloadDialog(
+            BatchImportSheet(
                 defaultThreadCount = uiState.defaultThreadCount,
                 onDismiss = onDismissBatchDialog,
-                onConfirm = onConfirmBatchDownload
+                onQueueDownloads = { urls, threads ->
+                    onConfirmBatchDownload(urls, threads, true)
+                }
             )
         }
 
@@ -1451,11 +1459,14 @@ private fun DownloadTaskCard(
                             DownloadStatus.COMPLETED -> {
                                 // Compact completed summary sits cleanly on this line when no progress bar is shown
                                 val categoryName = stringResource(item.category.labelRes)
-                                val folderText = if (autoCategorizeFolders) {
-                                    stringResource(R.string.card_folder_categorized, categoryName)
-                                } else {
-                                    stringResource(R.string.card_folder_downloads)
-                                }
+                                val folderText = item.exportedRelativePath
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { FileExporter.formatDisplayRelativePath(it) }
+                                    ?: if (autoCategorizeFolders) {
+                                        stringResource(R.string.card_folder_categorized, categoryName)
+                                    } else {
+                                        stringResource(R.string.card_folder_downloads)
+                                    }
                                 val finalSize = FormatUtils.formatBytes(
                                     if (item.totalBytes > 0L) item.totalBytes else item.downloadedBytes
                                 )
@@ -1820,6 +1831,11 @@ private fun FileCategoryIconBadge(
             icon = Icons.Rounded.Description
             tint = MaterialTheme.colorScheme.primary
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+        }
+        DownloadCategoryFilter.IMAGES -> {
+            icon = Icons.Rounded.Image
+            tint = MaterialTheme.colorScheme.secondary
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
         }
         DownloadCategoryFilter.OTHER, DownloadCategoryFilter.ALL -> {
             icon = Icons.AutoMirrored.Rounded.InsertDriveFile
@@ -2425,7 +2441,7 @@ private fun DownloadListScreenPreview() {
             onSelectTab = {},
             onOpenAddDialog = {},
             onDismissAddDialog = {},
-            onConfirmAddDownload = { _, _, _, _, _, _, _ -> },
+            onConfirmAddDownload = { _, _, _, _, _, _, _, _, _ -> },
             onClipboardDownloadClick = {},
             onClipboardDismissClick = {},
             onPauseClick = {},

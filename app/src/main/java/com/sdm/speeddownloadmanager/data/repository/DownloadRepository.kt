@@ -12,6 +12,8 @@ import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.FileCategory
+import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -62,7 +64,9 @@ class DownloadRepository(
         remoteZipCompressedSize: Long? = null,
         remoteZipUncompressedSize: Long? = null,
         remoteZipMethod: Int? = null,
-        remoteZipCrc32: Long? = null
+        remoteZipCrc32: Long? = null,
+        category: String? = null,
+        targetSubdir: String? = null
     ): Long {
         val cleanUrl = url.trim()
         val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
@@ -89,10 +93,29 @@ class DownloadRepository(
         } else {
             -1L
         }
+        val initialMimeType = if (downloadType == DownloadType.HLS) {
+            "video/mp4"
+        } else {
+            "application/octet-stream"
+        }
+        val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
+        val resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
+            ?: FileCategoryMapper.extractCategoryFromSubdir(sanitizedSubdir)?.folderName
+            ?: if (downloadType == DownloadType.HLS) {
+                FileCategory.VIDEO.folderName
+            } else {
+                FileCategoryMapper.resolveCategoryFromUrl(
+                    url = cleanUrl,
+                    customFileName = initialFileName,
+                    mimeType = initialMimeType
+                ).folderName
+            }
         val entity = DownloadTaskEntity(
             url = cleanUrl,
             fileName = initialFileName,
-            mimeType = if (downloadType == DownloadType.HLS) "video/mp4" else "application/octet-stream",
+            mimeType = initialMimeType,
+            category = resolvedCategory,
+            targetSubdir = sanitizedSubdir,
             totalBytes = initialTotalBytes,
             threadCount = clampedThreads,
             supportsRange = downloadType == DownloadType.HLS || downloadType == DownloadType.REMOTE_ZIP_ENTRY,
@@ -323,18 +346,29 @@ class DownloadRepository(
         totalBytes: Long,
         exportedUri: String,
         fileName: String? = null,
-        exportedRelativePath: String? = null
+        exportedRelativePath: String? = null,
+        category: String? = null,
+        targetSubdir: String? = null
     ) {
+        val existingTask = downloadDao.getTaskById(taskId)
         val resolvedName = fileName?.takeIf { it.isNotBlank() }
-            ?: downloadDao.getTaskById(taskId)?.fileName
+            ?: existingTask?.fileName
             ?: "download_$taskId"
+        val resolvedSubdir = FileCategoryMapper.sanitizeTargetSubdir(
+            targetSubdir ?: existingTask?.targetSubdir
+        )
+        val resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
+            ?: existingTask?.category?.takeIf { it.isNotBlank() }
+            ?: FileCategoryMapper.resolveCategory(resolvedName, existingTask?.mimeType).folderName
         downloadDao.markTaskCompleted(
             taskId = taskId,
             fileName = resolvedName,
             downloadedBytes = downloadedBytes,
             totalBytes = totalBytes,
             exportedUri = exportedUri,
-            exportedRelativePath = exportedRelativePath
+            exportedRelativePath = exportedRelativePath,
+            category = resolvedCategory,
+            targetSubdir = resolvedSubdir
         )
         clearRuntimeMetrics(taskId)
     }

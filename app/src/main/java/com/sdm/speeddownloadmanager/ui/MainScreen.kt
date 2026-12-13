@@ -78,6 +78,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
+import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,6 +103,7 @@ private data class MainDialogsState(
     val isAddDialogVisible: Boolean = false,
     val prefilledAddRequest: PrefilledDownloadRequest? = null,
     val defaultThreadCount: Int = 4,
+    val autoCategorizeEnabled: Boolean = true,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
     val scheduledStartTimeMs: Long? = null,
@@ -120,6 +122,12 @@ fun MainScreen(
 ) {
     // Direct 0ms active tab flow bypassing the heavy uiState combine() pipeline
     val activeTab by downloadViewModel.activeMainTabFlow.collectAsState()
+    val pendingSharedUrlEvent by downloadViewModel.pendingSharedUrlEvent.collectAsState()
+
+    LaunchedEffect(pendingSharedUrlEvent?.id) {
+        val event = pendingSharedUrlEvent ?: return@LaunchedEffect
+        downloadViewModel.consumeSharedUrlEvent(event.id)
+    }
 
     // Isolate lightweight navigation/chrome state slices so 500ms download progress ticks
     // do not recompose MainScreen, InAppBrowserScreen, or SettingsRoute.
@@ -344,23 +352,6 @@ fun MainScreen(
                 },
                 onClearHighlight = { settingsHighlightKey = null },
                 onShowMessage = downloadViewModel::showMessage,
-                onDownloadUpdateApk = { apkUrl, versionTag ->
-                    val sanitizedVersion = versionTag
-                        .removePrefix("v")
-                        .removePrefix("V")
-                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    downloadViewModel.addDownload(
-                        url = apkUrl,
-                        customFileName = "SpeedDownloadManager-$sanitizedVersion.apk",
-                        threadCount = downloadViewModel.uiState.value.defaultThreadCount
-                    )
-                    downloadViewModel.showMessage(
-                        settingsViewModel.formatUpdateQueuedMessage(versionTag)
-                    )
-                    settingsDestination = SettingsDestination.HUB
-                    settingsHighlightKey = null
-                    downloadViewModel.selectMainTab(MainNavigationTab.DOWNLOADS)
-                },
                 isTabActive = isSettingsTab,
                 bottomBarPadding = MainBottomNavHeight,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -660,6 +651,7 @@ private fun MainDialogsHost(
                     isAddDialogVisible = state.isAddDialogVisible,
                     prefilledAddRequest = state.prefilledAddRequest,
                     defaultThreadCount = state.defaultThreadCount,
+                    autoCategorizeEnabled = state.autoCategorizeFolders,
                     isBatchDialogVisible = state.isBatchDialogVisible,
                     isScheduleDialogVisible = state.isScheduleDialogVisible,
                     scheduledStartTimeMs = state.scheduledStartTimeMs,
@@ -677,6 +669,7 @@ private fun MainDialogsHost(
         AddDownloadDialog(
             prefilledRequest = dialogsState.prefilledAddRequest,
             defaultThreadCount = dialogsState.defaultThreadCount,
+            autoCategorizeEnabled = dialogsState.autoCategorizeEnabled,
             onDismiss = downloadViewModel::closeAddDialog,
             onConfirm = downloadViewModel::addDownload,
             onPeekZip = downloadViewModel::peekZipArchive
@@ -684,10 +677,16 @@ private fun MainDialogsHost(
     }
 
     if (dialogsState.isBatchDialogVisible) {
-        BatchDownloadDialog(
+        BatchImportSheet(
             defaultThreadCount = dialogsState.defaultThreadCount,
             onDismiss = downloadViewModel::closeBatchDialog,
-            onConfirm = downloadViewModel::addBatchDownloads
+            onQueueDownloads = { urls, threads ->
+                downloadViewModel.addBatchDownloads(
+                    urls = urls,
+                    threadCount = threads,
+                    startImmediately = true
+                )
+            }
         )
     }
 

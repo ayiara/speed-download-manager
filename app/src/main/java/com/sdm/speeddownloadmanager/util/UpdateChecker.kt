@@ -11,6 +11,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.util.Locale
 
 sealed interface UpdateCheckResult {
@@ -124,9 +127,105 @@ class UpdateChecker(
         }
     }
 
+    /**
+     * Streams a GitHub Releases APK asset directly to [destinationFile] while reporting
+     * progress on [onProgress]. Validates the URL is a trusted GitHub HTTPS URL and ensures
+     * the resulting file is non-empty.
+     */
+    suspend fun downloadUpdateApk(
+        apkUrl: String,
+        destinationFile: File,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): File = withContext(Dispatchers.IO) {
+        if (!isTrustedGitHubHttpsUrl(apkUrl)) {
+            throw IOException("Untrusted update APK URL")
+        }
+
+        destinationFile.parentFile?.let { parent ->
+            if (!parent.exists()) parent.mkdirs()
+        }
+        val partFile = File(destinationFile.parentFile, "${destinationFile.name}.part")
+        if (partFile.exists()) partFile.delete()
+        if (destinationFile.exists()) destinationFile.delete()
+
+        val request = Request.Builder()
+            .url(apkUrl)
+            .header("User-Agent", "SpeedDownloadManager/${BuildConfig.VERSION_NAME}")
+            .get()
+            .build()
+
+        val call = okHttpClient.newCall(request)
+        val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+            if (cause != null) call.cancel()
+        }
+        try {
+            currentCoroutineContext().ensureActive()
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code}")
+                }
+                val body = response.body ?: throw IOException("Empty APK response")
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+                var lastReportTimeMs = 0L
+
+                onProgress(0L, totalBytes)
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(APK_BUFFER_SIZE)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportTimeMs >= PROGRESS_REPORT_INTERVAL_MS) {
+                                lastReportTimeMs = now
+                                onProgress(downloadedBytes, totalBytes)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (downloadedBytes <= 0L || !partFile.exists() || partFile.length() <= 0L) {
+                    throw IOException("Downloaded APK is empty")
+                }
+
+                onProgress(downloadedBytes, if (totalBytes > 0L) totalBytes else downloadedBytes)
+
+                if (!partFile.renameTo(destinationFile)) {
+                    partFile.copyTo(destinationFile, overwrite = true)
+                    partFile.delete()
+                }
+                if (!destinationFile.exists() || destinationFile.length() <= 0L) {
+                    throw IOException("Failed to finalize APK file")
+                }
+
+                destinationFile
+            }
+        } catch (ce: CancellationException) {
+            runCatching { partFile.delete() }
+            runCatching { destinationFile.delete() }
+            throw ce
+        } catch (e: Throwable) {
+            runCatching { partFile.delete() }
+            runCatching { destinationFile.delete() }
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            cancelHandle.dispose()
+        }
+    }
+
     companion object {
         private const val TAG = "SDM_UPDATE"
         private const val PLACEHOLDER_OWNER = "YOUR_USERNAME"
+        private const val APK_BUFFER_SIZE = 32 * 1024
+        private const val PROGRESS_REPORT_INTERVAL_MS = 100L
 
         /**
          * Validates that [rawUrl] is a strict HTTPS URL pointing to a trusted GitHub host

@@ -273,7 +273,8 @@ class MultiThreadDownloadEngine(
                 context = context,
                 tempFile = tempFile,
                 fileName = fileName,
-                mimeType = mimeType
+                mimeType = mimeType,
+                targetSubdir = initialTask.targetSubdir
             )
 
             AppLog.d(
@@ -289,7 +290,9 @@ class MultiThreadDownloadEngine(
                 totalBytes = resolvedFinalSize,
                 exportedUri = exportInfo.uriString,
                 fileName = exportInfo.actualFileName,
-                exportedRelativePath = exportInfo.actualRelativePath
+                exportedRelativePath = exportInfo.actualRelativePath,
+                category = exportInfo.category,
+                targetSubdir = exportInfo.targetSubdir
             )
         } catch (e: CancellationException) {
             AppLog.d(DEBUG_TAG, "downloadTask cancelled: taskId=$taskId, downloaded=${totalDownloadedAtomic.get()}")

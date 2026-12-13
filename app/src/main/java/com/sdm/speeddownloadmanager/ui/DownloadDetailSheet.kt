@@ -440,6 +440,17 @@ fun DownloadDetailSheet(
                         )
                     }
 
+                    if (item.status != DownloadStatus.COMPLETED && item.targetSubdir.isNotBlank()) {
+                        val plannedPath = FileExporter.formatDisplayRelativePath(
+                            if (item.targetSubdir == ".") "Download" else "Download/${item.targetSubdir}"
+                        )
+                        DetailInfoRow(
+                            icon = Icons.Rounded.FolderOpen,
+                            label = stringResource(R.string.detail_destination_folder),
+                            value = plannedPath
+                        )
+                    }
+
                     DetailInfoRow(
                         icon = Icons.Rounded.Info,
                         label = stringResource(R.string.detail_mime_type),

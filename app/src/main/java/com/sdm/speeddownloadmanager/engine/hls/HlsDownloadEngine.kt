@@ -414,7 +414,8 @@ class HlsDownloadEngine(
                 context = context,
                 tempFile = muxResult.outputFile,
                 fileName = finalFileName,
-                mimeType = muxResult.mimeType
+                mimeType = muxResult.mimeType,
+                targetSubdir = initialTask.targetSubdir
             )
 
             // Export succeeded: clean up entire temporary HLS segment directory
@@ -436,7 +437,9 @@ class HlsDownloadEngine(
                 totalBytes = finalFileSize,
                 exportedUri = exportInfo.uriString,
                 fileName = exportInfo.actualFileName,
-                exportedRelativePath = exportInfo.actualRelativePath
+                exportedRelativePath = exportInfo.actualRelativePath,
+                category = exportInfo.category,
+                targetSubdir = exportInfo.targetSubdir
             )
         } catch (e: CancellationException) {
             AppLog.d(

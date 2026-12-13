@@ -1,0 +1,282 @@
+package com.sdm.speeddownloadmanager.util
+
+import android.app.Application
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.sdm.speeddownloadmanager.data.local.AppDatabase
+import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
+import com.sdm.speeddownloadmanager.data.settings.AppLanguage
+import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class BackupManagerTest {
+
+    private lateinit var app: Application
+    private lateinit var database: AppDatabase
+
+    @Before
+    fun setUp() {
+        app = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun roundTripSerializeAndParse_preservesAllSettingsAndBookmarks_andExcludesTransientFields() {
+        val originalSettings = AppSettings(
+            defaultThreadCount = 8,
+            maxConcurrentDownloads = 4,
+            speedLimitKBps = 2048,
+            maxRetries = 5,
+            connectTimeoutSec = 35,
+            wifiOnly = true,
+            autoResumeOnNetworkRestore = false,
+            pauseOnLowBattery = true,
+            autoCategorizeFolders = false,
+            clipboardMonitorEnabled = false,
+            adBlockerDefaultEnabled = false,
+            adBlockerWhitelistedDomains = setOf("example.com", "docs.android.com"),
+            webDarkModeEnabled = true,
+            soundOnComplete = false,
+            themeMode = AppThemeMode.DARK,
+            useDynamicColor = true,
+            appLanguage = AppLanguage.INDONESIAN,
+            notifyUpdates = false,
+            // Transient / device-local fields that must NEVER be exported
+            lastUpdateCheckMs = 1_700_000_000_000L,
+            dismissedUpdateVersion = "1.9.9",
+            customDownloadTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FSecret",
+            customDownloadFolderLabel = "Download/Secret"
+        )
+        val originalBookmarks = listOf(
+            BookmarkEntity(id = 1L, title = "Kotlin Docs", url = "https://kotlinlang.org", createdAt = 1_700_000_001_000L),
+            BookmarkEntity(id = 2L, title = "Android Developers", url = "https://developer.android.com", createdAt = 1_700_000_002_000L)
+        )
+
+        val json = BackupManager.serialize(
+            settings = originalSettings,
+            bookmarks = originalBookmarks,
+            appVersion = "1.1.0",
+            exportedAtEpochMs = 1_735_689_600_000L // 2025-01-01T00:00:00Z
+        )
+
+        // Ensure transient / device-local keys are never serialized
+        assertFalse(json.contains("customDownloadTreeUri"))
+        assertFalse(json.contains("customDownloadFolderLabel"))
+        assertFalse(json.contains("lastUpdateCheckMs"))
+        assertFalse(json.contains("dismissedUpdateVersion"))
+        assertFalse(json.contains("Download/Secret"))
+
+        val parsed = BackupManager.parse(json)
+        assertTrue("Expected BackupParseResult.Success, got $parsed", parsed is BackupParseResult.Success)
+        val payload = (parsed as BackupParseResult.Success).payload
+
+        assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, payload.schemaVersion)
+        assertEquals("1.1.0", payload.appVersion)
+        assertEquals("2025-01-01T00:00:00Z", payload.exportedAtUtc)
+        assertEquals(BackupSettings.EXPORTED_SETTINGS_COUNT, payload.presentSettingsCount)
+
+        val restored = payload.settings
+        assertEquals(8, restored.defaultThreadCount)
+        assertEquals(4, restored.maxConcurrentDownloads)
+        assertEquals(2048, restored.speedLimitKBps)
+        assertEquals(5, restored.maxRetries)
+        assertEquals(35, restored.connectTimeoutSec)
+        assertEquals(true, restored.wifiOnly)
+        assertEquals(false, restored.autoResumeOnNetworkRestore)
+        assertEquals(true, restored.pauseOnLowBattery)
+        assertEquals(false, restored.autoCategorizeFolders)
+        assertEquals(false, restored.clipboardMonitorEnabled)
+        assertEquals(false, restored.adBlockerDefaultEnabled)
+        assertEquals(setOf("example.com", "docs.android.com"), restored.adBlockerWhitelistedDomains)
+        assertEquals(true, restored.webDarkModeEnabled)
+        assertEquals(false, restored.soundOnComplete)
+        assertEquals(AppThemeMode.DARK, restored.themeMode)
+        assertEquals(true, restored.useDynamicColor)
+        assertEquals(AppLanguage.INDONESIAN, restored.appLanguage)
+        assertEquals(false, restored.notifyUpdates)
+
+        assertEquals(2, payload.bookmarks.size)
+        assertEquals("Kotlin Docs", payload.bookmarks[0].title)
+        assertEquals("https://kotlinlang.org", payload.bookmarks[0].url)
+        assertEquals(1_700_000_001_000L, payload.bookmarks[0].createdAt)
+        assertEquals("Android Developers", payload.bookmarks[1].title)
+        assertEquals("https://developer.android.com", payload.bookmarks[1].url)
+    }
+
+    @Test
+    fun bookmarkDeduplication_deduplicatesInBackupAndSkipsExistingUrlsOnRestore() = runTest {
+        val browserDao = database.browserDao()
+        val settingsRepository = SettingsRepository(app)
+
+        // Pre-populate an existing bookmark that should not be duplicated or overwritten
+        browserDao.upsertBookmark(
+            BookmarkEntity(
+                title = "Existing Kotlin",
+                url = "https://kotlinlang.org",
+                createdAt = 1_600_000_000_000L
+            )
+        )
+
+        // Backup contains duplicates within the file AND a URL already in Room
+        val incomingJson = """
+            {
+              "schemaVersion": 1,
+              "appVersion": "1.1.0",
+              "exportedAtUtc": "2026-01-10T12:00:00Z",
+              "settings": {
+                "defaultThreadCount": 6,
+                "wifiOnly": true
+              },
+              "bookmarks": [
+                { "title": "Duplicate Existing", "url": "https://kotlinlang.org", "createdAt": 1700000001000 },
+                { "title": "GitHub", "url": "https://github.com", "createdAt": 1700000002000 },
+                { "title": "GitHub Duplicate In File", "url": "https://github.com", "createdAt": 1700000003000 },
+                { "title": "Android", "url": "https://android.com", "createdAt": 1700000004000 }
+              ]
+            }
+        """.trimIndent()
+
+        val parseResult = BackupManager.parse(incomingJson)
+        assertTrue(parseResult is BackupParseResult.Success)
+        val payload = (parseResult as BackupParseResult.Success).payload
+        // Deduplicated within file: 3 unique URLs
+        assertEquals(3, payload.bookmarks.size)
+
+        val summary = BackupManager.restoreToStorage(
+            payload = payload,
+            settingsRepository = settingsRepository,
+            browserDao = browserDao
+        )
+
+        assertEquals(2, summary.restoredSettingsCount)
+        assertEquals(2, summary.insertedBookmarksCount)
+        assertEquals(1, summary.skippedBookmarksCount)
+
+        val allStored = browserDao.getAllBookmarks()
+        assertEquals(3, allStored.size)
+        val kotlinBookmark = allStored.first { it.url == "https://kotlinlang.org" }
+        assertEquals("Existing Kotlin", kotlinBookmark.title)
+        assertTrue(allStored.any { it.url == "https://github.com" && it.title == "GitHub" })
+        assertTrue(allStored.any { it.url == "https://android.com" && it.title == "Android" })
+    }
+
+    @Test
+    fun parse_rejectsMalformedEmptyAndStructurallyInvalidJson() {
+        val invalidPayloads = listOf(
+            "",
+            "   ",
+            "{not valid json",
+            "[1, 2, 3]",
+            """{"appVersion":"1.1.0","settings":{},"bookmarks":[]}""", // missing schemaVersion
+            """{"schemaVersion":0,"settings":{},"bookmarks":[]}""", // invalid schemaVersion <= 0
+            """{"schemaVersion":"1","settings":{},"bookmarks":[]}""", // non-numeric schemaVersion
+            """{"schemaVersion":1,"bookmarks":[]}""", // missing settings object
+            """{"schemaVersion":1,"settings":"oops","bookmarks":[]}""", // settings wrong type
+            """{"schemaVersion":1,"settings":{},"bookmarks":"not-an-array"}""", // bookmarks wrong type
+            """{"schemaVersion":1,"settings":{},"bookmarks":["not-an-object"]}""" // bookmark entry wrong type
+        )
+
+        for (raw in invalidPayloads) {
+            val result = BackupManager.parse(raw)
+            assertTrue(
+                "Expected InvalidFormat for input '$raw', got $result",
+                result is BackupParseResult.InvalidFormat
+            )
+        }
+    }
+
+    @Test
+    fun parse_rejectsUnsupportedFutureSchemaVersion() {
+        val futureJson = """
+            {
+              "schemaVersion": 99,
+              "appVersion": "9.0.0",
+              "exportedAtUtc": "2030-01-01T00:00:00Z",
+              "settings": {},
+              "bookmarks": []
+            }
+        """.trimIndent()
+
+        val result = BackupManager.parse(futureJson)
+        assertTrue(result is BackupParseResult.UnsupportedVersion)
+        val unsupported = result as BackupParseResult.UnsupportedVersion
+        assertEquals(99, unsupported.foundVersion)
+        assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, unsupported.maxSupportedVersion)
+    }
+
+    @Test
+    fun parse_toleratesUnknownTopLevelSettingsAndBookmarkFields_andClampsOutOfRangeValues() {
+        val jsonWithExtras = """
+            {
+              "schemaVersion": 1,
+              "appVersion": "1.2.0",
+              "exportedAtUtc": "2026-05-01T08:30:00Z",
+              "futureTopLevelFlag": true,
+              "futureNestedObject": { "a": 1, "b": "two" },
+              "settings": {
+                "defaultThreadCount": 999,
+                "maxConcurrentDownloads": -5,
+                "speedLimitKBps": 512,
+                "themeMode": "FUTURE_NEON_THEME",
+                "appLanguage": "ENGLISH",
+                "unknownSettingKey": "ignored-safely",
+                "anotherUnknownNumber": 42
+              },
+              "bookmarks": [
+                {
+                  "title": "Example",
+                  "url": "https://example.org",
+                  "createdAt": 1700000005000,
+                  "faviconBase64": "ignored-future-field",
+                  "folderId": 7
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = BackupManager.parse(jsonWithExtras)
+        assertTrue("Expected Success with unknown fields, got $result", result is BackupParseResult.Success)
+        val payload = (result as BackupParseResult.Success).payload
+
+        assertEquals(AppSettings.MAX_THREADS, payload.settings.defaultThreadCount)
+        assertEquals(AppSettings.MIN_CONCURRENT, payload.settings.maxConcurrentDownloads)
+        assertEquals(512, payload.settings.speedLimitKBps)
+        // Unknown future enum falls back safely to default SYSTEM
+        assertEquals(AppThemeMode.SYSTEM, payload.settings.themeMode)
+        assertEquals(AppLanguage.ENGLISH, payload.settings.appLanguage)
+        assertEquals(5, payload.presentSettingsCount)
+
+        assertEquals(1, payload.bookmarks.size)
+        assertEquals("Example", payload.bookmarks[0].title)
+        assertEquals("https://example.org", payload.bookmarks[0].url)
+    }
+
+    @Test
+    fun defaultBackupFileName_formatsYyyyMmDdJsonPattern() {
+        val fileName = BackupManager.defaultBackupFileName(1_735_689_600_000L)
+        assertTrue(
+            "Expected sdm-backup-YYYYMMDD.json pattern, got $fileName",
+            Regex("^sdm-backup-\\d{8}\\.json$").matches(fileName)
+        )
+    }
+}

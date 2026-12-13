@@ -15,6 +15,8 @@ data class DownloadTaskEntity(
     val tempFilePath: String = "",
     val exportedUri: String? = null,
     val exportedRelativePath: String? = null,
+    val category: String = "",
+    val targetSubdir: String = "",
     val totalBytes: Long = -1L,
     val downloadedBytes: Long = 0L,
     val threadCount: Int = 4,

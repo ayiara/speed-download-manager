@@ -6,29 +6,68 @@ import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.annotation.VisibleForTesting
 import androidx.core.net.toUri
+import androidx.documentfile.provider.DocumentFile
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.FileCategory
+import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.Locale
+
+enum class ExportRouteType {
+    SAF,
+    MEDIA_STORE
+}
+
+data class ExportDestinationPlan(
+    val routeType: ExportRouteType,
+    val safTreeUri: String?,
+    val safFolderLabel: String?,
+    val safSubfolderName: String?,
+    val mediaStoreRelativePath: String,
+    val category: FileCategory,
+    val targetSubdir: String
+)
 
 data class ExportedFileInfo(
     val uriString: String,
     val actualFileName: String,
-    val actualRelativePath: String
+    val actualRelativePath: String,
+    val category: String = FileCategory.OTHERS.folderName,
+    val targetSubdir: String = "",
+    val usedSafFallback: Boolean = false,
+    val safFallbackReason: String? = null
 )
 
 class FileExporter(
-    private val settingsRepository: SettingsRepository? = null
+    private val settingsRepository: SettingsRepository? = null,
+    @get:VisibleForTesting
+    internal val safTreeResolver: (Context, Uri) -> DocumentFile? = ::resolveAccessibleSafTree,
+    @get:VisibleForTesting
+    internal val mediaStoreExporterOverride: (
+        suspend (Context, File, String, String, String, String, String) -> ExportedFileInfo
+    )? = null
 ) {
+
+    private val _safFallbackWarnings = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val safFallbackWarnings: SharedFlow<String> = _safFallbackWarnings.asSharedFlow()
 
     fun getTempDownloadsDir(context: Context): File {
         val baseDir = context.getExternalFilesDir(TEMP_DIR_NAME)
@@ -57,7 +96,8 @@ class FileExporter(
         context: Context,
         tempFile: File,
         fileName: String,
-        mimeType: String?
+        mimeType: String?,
+        targetSubdir: String? = null
     ): ExportedFileInfo = withContext(Dispatchers.IO) {
         if (!tempFile.exists()) {
             throw IOException(
@@ -66,54 +106,215 @@ class FileExporter(
             )
         }
 
-        // Pre-check available space on public Downloads storage before copying so tempFile stays intact on failure
-        val publicCheckDir = resolvePublicDownloadsVolumeDir(context)
-        StorageSpaceGuard.ensureSufficientSpace(context, publicCheckDir, tempFile.length())
-
         val resolvedMimeType = resolveMimeType(fileName, mimeType)
-        val autoCategorize = settingsRepository?.currentSettings?.autoCategorizeFolders ?: false
-        val relativePath = resolveRelativeDownloadsPath(
+        val settings = settingsRepository?.currentSettings
+        val autoCategorize = settings?.autoCategorizeEnabled ?: false
+        val plan = resolveDestinationPlan(
             fileName = fileName,
             mimeType = resolvedMimeType,
-            autoCategorize = autoCategorize
+            autoCategorize = autoCategorize,
+            targetSubdir = targetSubdir,
+            customTreeUri = settings?.customDownloadTreeUri,
+            customFolderLabel = settings?.customDownloadFolderLabel
         )
 
-        exportViaMediaStore(context, tempFile, fileName, resolvedMimeType, relativePath)
-    }
-
-    fun resolveCategorySubfolder(fileName: String, mimeType: String?): String {
-        val extension = fileName.substringAfterLast('.', "").lowercase(Locale.US)
-        if (extension.isNotEmpty()) {
-            when (extension) {
-                in VIDEO_EXTENSIONS -> return CATEGORY_VIDEO
-                in MUSIC_EXTENSIONS -> return CATEGORY_MUSIC
-                in DOCUMENT_EXTENSIONS -> return CATEGORY_DOCUMENT
-                in ARCHIVE_EXTENSIONS -> return CATEGORY_ARCHIVE
-                in APP_EXTENSIONS -> return CATEGORY_APP
+        var safFallbackReason: String? = null
+        if (plan.routeType == ExportRouteType.SAF && !plan.safTreeUri.isNullOrBlank()) {
+            try {
+                return@withContext exportViaSaf(
+                    context = context,
+                    tempFile = tempFile,
+                    fileName = fileName,
+                    mimeType = resolvedMimeType,
+                    plan = plan
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: SafUnavailableException) {
+                safFallbackReason = e.message ?: "Custom SAF folder unavailable"
+                AppLog.w(
+                    TAG,
+                    "SAF export unavailable ($safFallbackReason); falling back to MediaStore Downloads",
+                    e
+                )
+                val localizedCtx = LocaleHelper.localizedContext(context)
+                _safFallbackWarnings.tryEmit(
+                    localizedCtx.getString(R.string.settings_saf_fallback_warning)
+                )
+            } catch (e: SecurityException) {
+                safFallbackReason = e.message ?: "SAF permission revoked"
+                AppLog.w(
+                    TAG,
+                    "SAF permission revoked ($safFallbackReason); falling back to MediaStore Downloads",
+                    e
+                )
+                val localizedCtx = LocaleHelper.localizedContext(context)
+                _safFallbackWarnings.tryEmit(
+                    localizedCtx.getString(R.string.settings_saf_fallback_warning)
+                )
             }
         }
 
-        val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.US).orEmpty()
-        return when {
-            normalizedMime.startsWith("video/") -> CATEGORY_VIDEO
-            normalizedMime.startsWith("audio/") -> CATEGORY_MUSIC
-            normalizedMime == "application/vnd.android.package-archive" -> CATEGORY_APP
-            normalizedMime == "application/pdf" ||
-                normalizedMime.startsWith("text/") ||
-                normalizedMime.contains("word") ||
-                normalizedMime.contains("excel") ||
-                normalizedMime.contains("powerpoint") ||
-                normalizedMime.contains("spreadsheet") ||
-                normalizedMime.contains("presentation") ||
-                normalizedMime.contains("document") -> CATEGORY_DOCUMENT
-            normalizedMime.contains("zip") ||
-                normalizedMime.contains("rar") ||
-                normalizedMime.contains("7z") ||
-                normalizedMime.contains("tar") ||
-                normalizedMime.contains("gzip") ||
-                normalizedMime.contains("compressed") -> CATEGORY_ARCHIVE
-            else -> CATEGORY_OTHER
+        val mediaStoreResult = exportViaMediaStoreInternal(
+            context = context,
+            tempFile = tempFile,
+            fileName = fileName,
+            mimeType = resolvedMimeType,
+            relativePath = plan.mediaStoreRelativePath,
+            category = plan.category.folderName,
+            targetSubdir = plan.targetSubdir
+        )
+        if (safFallbackReason != null) {
+            mediaStoreResult.copy(
+                usedSafFallback = true,
+                safFallbackReason = safFallbackReason
+            )
+        } else {
+            mediaStoreResult
         }
+    }
+
+    fun resolveCategorySubfolder(fileName: String, mimeType: String?): String =
+        FileCategoryMapper.resolveCategory(fileName, mimeType).folderName
+
+    private suspend fun exportViaSaf(
+        context: Context,
+        tempFile: File,
+        fileName: String,
+        mimeType: String,
+        plan: ExportDestinationPlan
+    ): ExportedFileInfo {
+        val treeUriString = plan.safTreeUri
+            ?: throw SafUnavailableException("Missing custom SAF tree URI")
+        val treeUri = runCatching { treeUriString.toUri() }.getOrNull()
+            ?: throw SafUnavailableException("Invalid SAF tree URI: $treeUriString")
+
+        val rootDir = safTreeResolver(context, treeUri)
+            ?: throw SafUnavailableException("Custom folder is inaccessible or permission was revoked")
+        if (!rootDir.exists() || !rootDir.isDirectory || !rootDir.canWrite()) {
+            throw SafUnavailableException("Custom folder does not exist or is not writable")
+        }
+
+        val targetDir = if (!plan.safSubfolderName.isNullOrBlank()) {
+            findOrCreateSubfolder(rootDir, plan.safSubfolderName)
+                ?: throw SafUnavailableException("Could not access or create subfolder '${plan.safSubfolderName}'")
+        } else {
+            rootDir
+        }
+
+        val existingNames = runCatching {
+            targetDir.listFiles().mapNotNull { it.name }
+        }.getOrElse { emptyList() }
+        val uniqueFileName = resolveUniqueFileName(fileName, existingNames)
+
+        // RawDocumentFile (file:// in unit tests) unconditionally appends a MIME-derived extension.
+        // Passing an empty MIME type suppresses that extra suffix; real SAF content:// uses resolvedMimeType.
+        val createMimeType = if (
+            targetDir.uri.scheme.equals("file", ignoreCase = true) &&
+            uniqueFileName.substringAfterLast('.', "").isNotEmpty()
+        ) {
+            ""
+        } else {
+            mimeType
+        }
+
+        val createdDoc = targetDir.createFile(createMimeType, uniqueFileName)
+            ?: throw SafUnavailableException("Could not create document '$uniqueFileName' in custom folder")
+
+        try {
+            val rawOutStream = try {
+                context.contentResolver.openOutputStream(createdDoc.uri, "w")
+            } catch (fnf: FileNotFoundException) {
+                throw SafUnavailableException("Unable to open SAF output stream: ${fnf.message}", fnf)
+            }
+            val outputStream = rawOutStream
+                ?: throw SafUnavailableException("ContentResolver returned null stream for SAF document")
+
+            BufferedOutputStream(outputStream, COPY_BUFFER_SIZE).use { bufferedOut ->
+                BufferedInputStream(FileInputStream(tempFile), COPY_BUFFER_SIZE).use { bufferedIn ->
+                    val buffer = ByteArray(COPY_BUFFER_SIZE)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val bytesRead = bufferedIn.read(buffer)
+                        if (bytesRead == -1) break
+                        bufferedOut.write(buffer, 0, bytesRead)
+                    }
+                    bufferedOut.flush()
+                }
+            }
+
+            val actualName = createdDoc.name?.takeIf { it.isNotBlank() } ?: uniqueFileName
+            val folderLabel = plan.safFolderLabel?.takeIf { it.isNotBlank() }
+                ?: extractSafFolderLabel(treeUriString, rootDir.name)
+            val displayPath = buildSafDisplayPath(folderLabel, plan.safSubfolderName)
+
+            if (tempFile.exists()) {
+                tempFile.delete()
+            }
+
+            return ExportedFileInfo(
+                uriString = createdDoc.uri.toString(),
+                actualFileName = actualName,
+                actualRelativePath = displayPath,
+                category = plan.category.folderName,
+                targetSubdir = plan.targetSubdir
+            )
+        } catch (ce: CancellationException) {
+            runCatching { createdDoc.delete() }
+            throw ce
+        } catch (se: SecurityException) {
+            runCatching { createdDoc.delete() }
+            throw se
+        } catch (sue: SafUnavailableException) {
+            runCatching { createdDoc.delete() }
+            throw sue
+        } catch (e: Throwable) {
+            runCatching { createdDoc.delete() }
+            StorageSpaceGuard.rethrowIfNoSpace(context, e)
+            throw e
+        }
+    }
+
+    private fun findOrCreateSubfolder(parent: DocumentFile, subfolderName: String): DocumentFile? {
+        val exact = parent.findFile(subfolderName)
+        if (exact != null && exact.isDirectory) {
+            return exact
+        }
+        val caseInsensitiveMatch = runCatching {
+            parent.listFiles().firstOrNull { child ->
+                child.isDirectory && child.name.equals(subfolderName, ignoreCase = true)
+            }
+        }.getOrNull()
+        if (caseInsensitiveMatch != null) {
+            return caseInsensitiveMatch
+        }
+        return parent.createDirectory(subfolderName)
+    }
+
+    private suspend fun exportViaMediaStoreInternal(
+        context: Context,
+        tempFile: File,
+        fileName: String,
+        mimeType: String,
+        relativePath: String,
+        category: String,
+        targetSubdir: String
+    ): ExportedFileInfo {
+        mediaStoreExporterOverride?.let { override ->
+            return override(context, tempFile, fileName, mimeType, relativePath, category, targetSubdir)
+        }
+        // Pre-check available space on public Downloads storage before copying so tempFile stays intact on failure
+        val publicCheckDir = resolvePublicDownloadsVolumeDir(context)
+        StorageSpaceGuard.ensureSufficientSpace(context, publicCheckDir, tempFile.length())
+        return exportViaMediaStore(
+            context = context,
+            tempFile = tempFile,
+            fileName = fileName,
+            mimeType = mimeType,
+            relativePath = relativePath,
+            category = category,
+            targetSubdir = targetSubdir
+        )
     }
 
     private fun resolvePublicDownloadsVolumeDir(context: Context): File {
@@ -127,24 +328,14 @@ class FileExporter(
         return context.getExternalFilesDir(null) ?: context.filesDir
     }
 
-    private fun resolveRelativeDownloadsPath(
-        fileName: String,
-        mimeType: String,
-        autoCategorize: Boolean
-    ): String {
-        if (!autoCategorize) {
-            return Environment.DIRECTORY_DOWNLOADS
-        }
-        val category = resolveCategorySubfolder(fileName, mimeType)
-        return "${Environment.DIRECTORY_DOWNLOADS}/$APP_FOLDER_NAME/$category"
-    }
-
     private suspend fun exportViaMediaStore(
         context: Context,
         tempFile: File,
         fileName: String,
         mimeType: String,
-        relativePath: String
+        relativePath: String,
+        category: String,
+        targetSubdir: String
     ): ExportedFileInfo {
         val resolver = context.contentResolver
         val contentValues = ContentValues().apply {
@@ -181,9 +372,10 @@ class FileExporter(
             // Query actual DISPLAY_NAME (e.g. "file (1).zip") and RELATIVE_PATH assigned by MediaStore
             val queried = queryMediaStoreDisplayMetadata(context, itemUri)
             val actualName = queried?.first?.takeIf { it.isNotBlank() } ?: fileName
-            val actualRelPath = formatDisplayRelativePath(
-                queried?.second?.takeIf { it.isNotBlank() } ?: relativePath
-            )
+            val rawActualRelPath = queried?.second?.takeIf { it.isNotBlank() } ?: relativePath
+            val actualRelPath = formatDisplayRelativePath(rawActualRelPath)
+            val actualSubdir = FileCategoryMapper.sanitizeTargetSubdir(rawActualRelPath)
+                .ifBlank { targetSubdir }
 
             if (tempFile.exists()) {
                 tempFile.delete()
@@ -191,7 +383,9 @@ class FileExporter(
             return ExportedFileInfo(
                 uriString = itemUri.toString(),
                 actualFileName = actualName,
-                actualRelativePath = actualRelPath
+                actualRelativePath = actualRelPath,
+                category = category,
+                targetSubdir = actualSubdir
             )
         } catch (e: CancellationException) {
             runCatching { resolver.delete(itemUri, null, null) }
@@ -218,25 +412,203 @@ class FileExporter(
         return "application/octet-stream"
     }
 
+    private class SafUnavailableException(
+        message: String,
+        cause: Throwable? = null
+    ) : IOException(message, cause)
+
     companion object {
+        private const val TAG = "SDM_EXPORTER"
         private const val TEMP_DIR_NAME = "temp_downloads"
         private const val COPY_BUFFER_SIZE = 64 * 1024
-        const val APP_FOLDER_NAME = "SpeedDownloadManager"
+        const val APP_FOLDER_NAME = FileCategoryMapper.APP_SUBFOLDER
 
         const val CATEGORY_VIDEO = "Video"
-        const val CATEGORY_MUSIC = "Musik"
-        const val CATEGORY_DOCUMENT = "Dokumen"
-        const val CATEGORY_ARCHIVE = "Arsip"
-        const val CATEGORY_APP = "Aplikasi"
-        const val CATEGORY_OTHER = "Lainnya"
+        const val CATEGORY_AUDIO = "Audio"
+        const val CATEGORY_DOCUMENT = "Documents"
+        const val CATEGORY_ARCHIVE = "Archives"
+        const val CATEGORY_APK = "APKs"
+        const val CATEGORY_IMAGE = "Images"
+        const val CATEGORY_OTHER = "Others"
 
-        private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "avi", "ts")
-        private val MUSIC_EXTENSIONS = setOf("mp3", "m4a", "flac", "wav", "ogg", "aac")
-        private val DOCUMENT_EXTENSIONS = setOf(
-            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv"
-        )
-        private val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z", "tar", "gz")
-        private val APP_EXTENSIONS = setOf("apk", "xapk", "apkm")
+        fun resolveSafSubfolderName(
+            fileName: String,
+            mimeType: String?,
+            autoCategorize: Boolean,
+            targetSubdir: String? = null
+        ): String? {
+            val sanitized = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
+            if (sanitized == FileCategoryMapper.EXPLICIT_ROOT_MARKER) {
+                return null
+            }
+            if (sanitized.isNotEmpty()) {
+                val explicitCategory = FileCategoryMapper.extractCategoryFromSubdir(sanitized)
+                return explicitCategory?.folderName ?: sanitized.substringAfterLast('/')
+            }
+            if (!autoCategorize) {
+                return null
+            }
+            return FileCategoryMapper.resolveCategory(fileName, mimeType).folderName
+        }
+
+        fun resolveDestinationPlan(
+            fileName: String,
+            mimeType: String?,
+            autoCategorize: Boolean,
+            targetSubdir: String? = null,
+            customTreeUri: String? = null,
+            customFolderLabel: String? = null
+        ): ExportDestinationPlan {
+            val mediaStoreRelativePath = FileCategoryMapper.resolveRelativePath(
+                fileName = fileName,
+                mimeType = mimeType,
+                autoCategorizeEnabled = autoCategorize,
+                targetSubdir = targetSubdir
+            )
+            val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(mediaStoreRelativePath)
+            val resolvedCategory = FileCategoryMapper.extractCategoryFromSubdir(sanitizedSubdir)
+                ?: FileCategoryMapper.resolveCategory(fileName, mimeType)
+
+            val cleanTreeUri = customTreeUri?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanTreeUri != null) {
+                val safSubfolder = resolveSafSubfolderName(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    autoCategorize = autoCategorize,
+                    targetSubdir = targetSubdir
+                )
+                val cleanLabel = customFolderLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: extractSafFolderLabel(cleanTreeUri)
+                return ExportDestinationPlan(
+                    routeType = ExportRouteType.SAF,
+                    safTreeUri = cleanTreeUri,
+                    safFolderLabel = cleanLabel,
+                    safSubfolderName = safSubfolder,
+                    mediaStoreRelativePath = mediaStoreRelativePath,
+                    category = resolvedCategory,
+                    targetSubdir = sanitizedSubdir
+                )
+            }
+
+            return ExportDestinationPlan(
+                routeType = ExportRouteType.MEDIA_STORE,
+                safTreeUri = null,
+                safFolderLabel = null,
+                safSubfolderName = null,
+                mediaStoreRelativePath = mediaStoreRelativePath,
+                category = resolvedCategory,
+                targetSubdir = sanitizedSubdir
+            )
+        }
+
+        /**
+         * Resolves filename collisions in SAF directories using MediaStore-style numbering:
+         * `file.ext`, `file (1).ext`, `file (2).ext`, etc. (case-insensitive).
+         */
+        fun resolveUniqueFileName(
+            desiredFileName: String,
+            existingNames: Collection<String>
+        ): String {
+            val cleanDesired = desiredFileName.trim().ifEmpty { "download" }
+            val existingLower = existingNames
+                .mapNotNull { it.trim().takeIf(String::isNotEmpty)?.lowercase(Locale.US) }
+                .toHashSet()
+
+            if (cleanDesired.lowercase(Locale.US) !in existingLower) {
+                return cleanDesired
+            }
+
+            val dotIndex = cleanDesired.lastIndexOf('.')
+            val baseName: String
+            val extensionWithDot: String
+            if (dotIndex > 0 && dotIndex < cleanDesired.lastIndex) {
+                baseName = cleanDesired.substring(0, dotIndex)
+                extensionWithDot = cleanDesired.substring(dotIndex)
+            } else {
+                baseName = cleanDesired
+                extensionWithDot = ""
+            }
+
+            var counter = 1
+            while (true) {
+                val candidate = "$baseName ($counter)$extensionWithDot"
+                if (candidate.lowercase(Locale.US) !in existingLower) {
+                    return candidate
+                }
+                counter++
+            }
+        }
+
+        /**
+         * Derives a clean human-readable folder path label from a SAF tree URI and optional
+         * DocumentFile display name (e.g. `Download/MyMovies` or `1234-5678/SDM`).
+         */
+        fun extractSafFolderLabel(
+            treeUriString: String?,
+            documentDisplayName: String? = null
+        ): String {
+            val raw = treeUriString?.trim().orEmpty()
+            val cleanDocName = documentDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+            if (raw.isEmpty()) return cleanDocName ?: "Custom Folder"
+
+            val decoded = runCatching { Uri.decode(raw) }.getOrDefault(raw)
+            val treeSegment = decoded.substringAfter("/tree/", missingDelimiterValue = "")
+                .substringBefore("/document/")
+                .trim('/')
+
+            if (treeSegment.contains(':')) {
+                val volume = treeSegment.substringBefore(':').trim()
+                val relPath = treeSegment.substringAfter(':').replace('\\', '/').trim('/')
+                return when {
+                    volume.equals("primary", ignoreCase = true) ->
+                        relPath.ifEmpty { cleanDocName ?: "Internal Storage" }
+                    volume.equals("home", ignoreCase = true) ->
+                        if (relPath.isEmpty()) "Documents" else "Documents/$relPath"
+                    volume.isNotEmpty() ->
+                        if (relPath.isEmpty()) {
+                            cleanDocName ?: "SD Card ($volume)"
+                        } else {
+                            "$volume/$relPath"
+                        }
+                    else -> relPath.ifEmpty { cleanDocName ?: "Custom Folder" }
+                }
+            }
+
+            if (cleanDocName != null) return cleanDocName
+
+            val lastSegment = decoded.substringAfterLast('/').trim()
+            return lastSegment.ifEmpty { "Custom Folder" }
+        }
+
+        fun buildSafDisplayPath(folderLabel: String, subfolderName: String?): String {
+            val cleanBase = folderLabel
+                .trim()
+                .replace('\\', '/')
+                .trim('/')
+                .ifEmpty { "Custom Folder" }
+            val cleanSub = subfolderName
+                ?.trim()
+                ?.replace('\\', '/')
+                ?.trim('/')
+                ?.takeIf { it.isNotEmpty() }
+            return if (cleanSub != null) "$cleanBase/$cleanSub" else cleanBase
+        }
+
+        internal fun resolveAccessibleSafTree(context: Context, treeUri: Uri): DocumentFile? {
+            if (treeUri.scheme.equals("content", ignoreCase = true)) {
+                val hasGrant = runCatching {
+                    context.contentResolver.persistedUriPermissions.any { perm ->
+                        perm.uri == treeUri && perm.isReadPermission && perm.isWritePermission
+                    }
+                }.getOrDefault(false)
+                if (!hasGrant) {
+                    return null
+                }
+            }
+            return runCatching { DocumentFile.fromTreeUri(context, treeUri) }
+                .getOrNull()
+                ?.takeIf { it.exists() && it.isDirectory && it.canWrite() }
+        }
 
         fun formatDisplayRelativePath(rawRelativePath: String): String {
             val normalized = rawRelativePath

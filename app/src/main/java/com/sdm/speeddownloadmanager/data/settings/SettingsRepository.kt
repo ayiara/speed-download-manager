@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.BackupSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,8 +59,14 @@ data class AppSettings(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val notifyUpdates: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
-    val dismissedUpdateVersion: String? = null
+    val dismissedUpdateVersion: String? = null,
+    val customDownloadTreeUri: String? = null,
+    val customDownloadFolderLabel: String? = null
 ) {
+    /** Alias for [autoCategorizeFolders] matching v1.1.0 preference naming. */
+    val autoCategorizeEnabled: Boolean
+        get() = autoCategorizeFolders
+
     companion object {
         const val MIN_THREADS = 1
         const val MAX_THREADS = 16
@@ -159,6 +166,10 @@ class SettingsRepository(context: Context) {
         dataStore.edit { it[KEY_AUTO_CATEGORIZE_FOLDERS] = enabled }
     }
 
+    suspend fun setAutoCategorizeEnabled(enabled: Boolean) {
+        setAutoCategorizeFolders(enabled)
+    }
+
     suspend fun setClipboardMonitorEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_CLIPBOARD_MONITOR] = enabled }
     }
@@ -238,6 +249,63 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    suspend fun setCustomDownloadFolder(treeUri: String?, folderLabel: String?) {
+        dataStore.edit { prefs ->
+            val cleanUri = treeUri?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanLabel = folderLabel?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanUri == null) {
+                prefs.remove(KEY_CUSTOM_DOWNLOAD_TREE_URI)
+                prefs.remove(KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL)
+            } else {
+                prefs[KEY_CUSTOM_DOWNLOAD_TREE_URI] = cleanUri
+                if (cleanLabel != null) {
+                    prefs[KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL] = cleanLabel
+                } else {
+                    prefs.remove(KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL)
+                }
+            }
+        }
+    }
+
+    suspend fun clearCustomDownloadFolder() {
+        setCustomDownloadFolder(treeUri = null, folderLabel = null)
+    }
+
+    suspend fun applyBackupSettings(backup: BackupSettings) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DEFAULT_THREAD_COUNT] = backup.defaultThreadCount
+                .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+            prefs[KEY_MAX_CONCURRENT_DOWNLOADS] = backup.maxConcurrentDownloads
+                .coerceIn(AppSettings.MIN_CONCURRENT, AppSettings.MAX_CONCURRENT)
+            prefs[KEY_SPEED_LIMIT_KBPS] = backup.speedLimitKBps
+                .coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+            prefs[KEY_MAX_RETRIES] = backup.maxRetries
+                .coerceIn(AppSettings.MIN_RETRIES, AppSettings.MAX_RETRIES)
+            prefs[KEY_CONNECT_TIMEOUT_SEC] = backup.connectTimeoutSec
+                .coerceIn(AppSettings.MIN_CONNECT_TIMEOUT_SEC, AppSettings.MAX_CONNECT_TIMEOUT_SEC)
+            prefs[KEY_WIFI_ONLY] = backup.wifiOnly
+            prefs[KEY_AUTO_RESUME_NETWORK] = backup.autoResumeOnNetworkRestore
+            prefs[KEY_PAUSE_LOW_BATTERY] = backup.pauseOnLowBattery
+            prefs[KEY_AUTO_CATEGORIZE_FOLDERS] = backup.autoCategorizeFolders
+            prefs[KEY_CLIPBOARD_MONITOR] = backup.clipboardMonitorEnabled
+            prefs[KEY_AD_BLOCKER_DEFAULT] = backup.adBlockerDefaultEnabled
+            val cleanWhitelist = backup.adBlockerWhitelistedDomains
+                .mapNotNull { it.trim().lowercase().takeIf { domain -> domain.isNotEmpty() } }
+                .toSet()
+            if (cleanWhitelist.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_WHITELIST)
+            } else {
+                prefs[KEY_AD_BLOCKER_WHITELIST] = cleanWhitelist
+            }
+            prefs[KEY_WEB_DARK_MODE] = backup.webDarkModeEnabled
+            prefs[KEY_SOUND_ON_COMPLETE] = backup.soundOnComplete
+            prefs[KEY_THEME_MODE] = backup.themeMode.name
+            prefs[KEY_USE_DYNAMIC_COLOR] = backup.useDynamicColor
+            prefs[KEY_APP_LANGUAGE] = backup.appLanguage.name
+            prefs[KEY_NOTIFY_UPDATES] = backup.notifyUpdates
+        }
+    }
+
     suspend fun resetToDefaults() {
         dataStore.edit { prefs ->
             val preservedSchedule = prefs[KEY_SCHEDULED_START_TIME_MS]
@@ -284,7 +352,9 @@ class SettingsRepository(context: Context) {
             appLanguage = parsedLanguage,
             notifyUpdates = this[KEY_NOTIFY_UPDATES] ?: true,
             lastUpdateCheckMs = (this[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
-            dismissedUpdateVersion = this[KEY_DISMISSED_UPDATE_VERSION]
+            dismissedUpdateVersion = this[KEY_DISMISSED_UPDATE_VERSION],
+            customDownloadTreeUri = this[KEY_CUSTOM_DOWNLOAD_TREE_URI]?.takeIf { it.isNotBlank() },
+            customDownloadFolderLabel = this[KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL]?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -312,5 +382,7 @@ class SettingsRepository(context: Context) {
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         private val KEY_DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         private val KEY_SCHEDULED_START_TIME_MS = longPreferencesKey("scheduled_start_time_ms")
+        private val KEY_CUSTOM_DOWNLOAD_TREE_URI = stringPreferencesKey("custom_download_tree_uri")
+        private val KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL = stringPreferencesKey("custom_download_folder_label")
     }
 }

@@ -1,9 +1,14 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -25,8 +30,12 @@ import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -73,6 +82,7 @@ import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.BackupManager
 import kotlinx.coroutines.delay
 
 private data class SpeedPreset(val label: String, val kbps: Int)
@@ -928,9 +938,16 @@ fun StorageDataSettingsScreen(
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
+    onCustomDownloadFolderSelected: (Uri) -> Unit,
+    onResetCustomDownloadFolder: () -> Unit,
     onAutoCategorizeChange: (Boolean) -> Unit,
+    onExportBackupToUri: (Uri) -> Unit,
+    onInspectBackupFromUri: (Uri) -> Unit,
+    onConfirmPendingRestore: () -> Unit,
+    onDismissPendingRestore: () -> Unit,
     onCleanCacheClick: () -> Unit,
     onResetDefaults: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -938,15 +955,48 @@ fun StorageDataSettingsScreen(
     val listState = rememberLazyListState()
     var activeHighlight by remember { mutableStateOf(highlightKey) }
     var showResetDialog by remember { mutableStateOf(false) }
+    val folderPickerErrorMsg = stringResource(R.string.settings_download_folder_picker_error)
+    val backupPickerErrorMsg = stringResource(R.string.settings_backup_picker_error)
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onCustomDownloadFolderSelected(treeUri)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportBackupToUri(uri)
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectBackupFromUri(uri)
+        }
+    }
+
+    val isCustomFolderActive = !settings.customDownloadTreeUri.isNullOrBlank()
+    val activeFolderLabel = settings.customDownloadFolderLabel
+        ?.takeIf { isCustomFolderActive && it.isNotBlank() }
+        ?: stringResource(R.string.settings_download_folder_default_path)
 
     LaunchedEffect(highlightKey) {
         if (highlightKey != null) {
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.INTERNAL_STORAGE -> 0
-                SettingsHighlightKeys.AUTO_FOLDERS,
-                SettingsHighlightKeys.CLEAR_CACHE -> 1
-                SettingsHighlightKeys.RESET_DEFAULTS -> 2
+                SettingsHighlightKeys.DOWNLOAD_FOLDER,
+                SettingsHighlightKeys.AUTO_FOLDERS -> 1
+                SettingsHighlightKeys.BACKUP_RESTORE -> 2
+                SettingsHighlightKeys.CLEAR_CACHE -> 3
+                SettingsHighlightKeys.RESET_DEFAULTS -> 4
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1033,29 +1083,281 @@ fun StorageDataSettingsScreen(
                 }
             }
 
-            // Card 2: Auto-categorize folders + Clear cache & temp files
-            item(key = SettingsHighlightKeys.CLEAR_CACHE) {
+            // Card 2: Download Folder (SAF) + Auto-categorize folders
+            item(key = SettingsHighlightKeys.DOWNLOAD_FOLDER) {
                 SettingsGroupCard(
-                    isHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_CACHE
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.DOWNLOAD_FOLDER
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_download_folder_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isCustomFolderActive) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (isCustomFolderActive) {
+                                                    R.string.settings_download_folder_custom_badge
+                                                } else {
+                                                    R.string.settings_download_folder_default_badge
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isCustomFolderActive) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = activeFolderLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching { folderPickerLauncher.launch(null) }
+                                        .onFailure {
+                                            onShowMessage(folderPickerErrorMsg)
+                                        }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_download_folder_choose),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (isCustomFolderActive) {
+                                OutlinedButton(
+                                    onClick = onResetCustomDownloadFolder,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_download_folder_reset),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsGroupDivider()
+
                     SettingSwitchRow(
                         title = stringResource(R.string.settings_auto_categorize),
-                        subtitle = if (settings.autoCategorizeFolders) {
-                            stringResource(R.string.settings_auto_categorize_on)
-                        } else {
-                            stringResource(R.string.settings_auto_categorize_off)
+                        subtitle = when {
+                            isCustomFolderActive && settings.autoCategorizeFolders ->
+                                stringResource(
+                                    R.string.settings_auto_categorize_custom_on,
+                                    activeFolderLabel
+                                )
+                            isCustomFolderActive && !settings.autoCategorizeFolders ->
+                                stringResource(
+                                    R.string.settings_auto_categorize_custom_off,
+                                    activeFolderLabel
+                                )
+                            settings.autoCategorizeFolders ->
+                                stringResource(R.string.settings_auto_categorize_on)
+                            else ->
+                                stringResource(R.string.settings_auto_categorize_off)
                         },
                         checked = settings.autoCategorizeFolders,
                         onCheckedChange = onAutoCategorizeChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.AUTO_FOLDERS
                     )
+                }
+            }
 
-                    SettingsGroupDivider()
-
+            // Card 3: JSON Backup & Restore (Settings & Bookmarks)
+            item(key = SettingsHighlightKeys.BACKUP_RESTORE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.BACKUP_RESTORE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SettingsBackupRestore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        exportBackupLauncher.launch(BackupManager.defaultBackupFileName())
+                                    }.onFailure {
+                                        onShowMessage(backupPickerErrorMsg)
+                                    }
+                                },
+                                enabled = !uiState.isBackupBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (uiState.isBackupBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_backup_busy),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileUpload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_backup_export_button),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        restoreBackupLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "*/*")
+                                        )
+                                    }.onFailure {
+                                        onShowMessage(backupPickerErrorMsg)
+                                    }
+                                },
+                                enabled = !uiState.isBackupBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Clear cache & temp files
+            item(key = SettingsHighlightKeys.CLEAR_CACHE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_CACHE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
@@ -1155,6 +1457,56 @@ fun StorageDataSettingsScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    val pendingRestore = uiState.pendingRestorePayload
+    if (pendingRestore != null) {
+        AlertDialog(
+            onDismissRequest = onDismissPendingRestore,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SettingsBackupRestore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(stringResource(R.string.settings_backup_restore_dialog_title))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_backup_restore_dialog_body,
+                            pendingRestore.presentSettingsCount,
+                            pendingRestore.bookmarks.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (pendingRestore.exportedAtUtc.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_backup_restore_dialog_meta,
+                                pendingRestore.exportedAtUtc
+                            ),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onConfirmPendingRestore) {
+                    Text(stringResource(R.string.settings_backup_restore_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissPendingRestore) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showResetDialog) {

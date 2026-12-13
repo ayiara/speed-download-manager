@@ -130,7 +130,6 @@ fun SettingsRoute(
     onNavigateBack: () -> Unit,
     onClearHighlight: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onDownloadUpdateApk: (apkUrl: String, versionTag: String) -> Unit,
     modifier: Modifier = Modifier,
     isTabActive: Boolean = true,
     bottomBarPadding: Dp = 0.dp,
@@ -430,13 +429,30 @@ fun SettingsRoute(
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
+                                    onCustomDownloadFolderSelected = { treeUri ->
+                                        viewModel.setCustomDownloadFolder(treeUri, onShowMessage)
+                                    },
+                                    onResetCustomDownloadFolder = {
+                                        viewModel.resetCustomDownloadFolder(onShowMessage)
+                                    },
                                     onAutoCategorizeChange = viewModel::setAutoCategorizeFolders,
+                                    onExportBackupToUri = { uri ->
+                                        viewModel.exportBackupToUri(uri, onShowMessage)
+                                    },
+                                    onInspectBackupFromUri = { uri ->
+                                        viewModel.inspectBackupFromUri(uri, onShowMessage)
+                                    },
+                                    onConfirmPendingRestore = {
+                                        viewModel.confirmPendingRestore(activity, onShowMessage)
+                                    },
+                                    onDismissPendingRestore = viewModel::dismissPendingRestore,
                                     onCleanCacheClick = {
                                         viewModel.cleanOrphanTempAndBrowserCache(onShowMessage)
                                     },
                                     onResetDefaults = {
                                         viewModel.resetToDefaults(activity, onShowMessage)
-                                    }
+                                    },
+                                    onShowMessage = onShowMessage
                                 )
                             }
 
@@ -451,10 +467,16 @@ fun SettingsRoute(
                                     },
                                     onNotifyUpdatesChange = viewModel::setNotifyUpdates,
                                     onDismissUpdateDialog = { viewModel.dismissUpdateDialog() },
-                                    onDownloadUpdateApk = onDownloadUpdateApk,
+                                    onDownloadAndInstallUpdate = viewModel::startUpdateDownloadAndInstall,
+                                    onCancelUpdateDownload = {
+                                        viewModel.cancelUpdateDownload(onShowMessage)
+                                    },
+                                    onRetryInstallUpdate = viewModel::retryInstallDownloadedUpdate,
+                                    onResumeCheckInstallPermission = viewModel::onResumeCheckInstallPermission,
                                     onOpenExternalUrl = { url ->
                                         openExternalUrl(context, url, onShowMessage)
-                                    }
+                                    },
+                                    onShowMessage = onShowMessage
                                 )
                             }
 

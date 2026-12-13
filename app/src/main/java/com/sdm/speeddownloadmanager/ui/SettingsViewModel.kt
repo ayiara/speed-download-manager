@@ -2,23 +2,39 @@ package com.sdm.speeddownloadmanager.ui
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import android.webkit.WebView
+import androidx.core.net.toUri
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.AdBlocker
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.util.ApkInstallResult
+import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.BackupManager
+import com.sdm.speeddownloadmanager.util.BackupParseResult
+import com.sdm.speeddownloadmanager.util.BackupPayload
+import com.sdm.speeddownloadmanager.util.BackupSettings
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import com.sdm.speeddownloadmanager.util.UpdateChecker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +43,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.charset.StandardCharsets
 
 data class StorageInfo(
     val availableBytes: Long = 0L,
@@ -44,6 +62,32 @@ data class StorageInfo(
         }
 }
 
+sealed interface UpdateDownloadState {
+    data object Idle : UpdateDownloadState
+    data class Downloading(
+        val downloadedBytes: Long = 0L,
+        val totalBytes: Long = -1L
+    ) : UpdateDownloadState {
+        val progressFraction: Float?
+            get() = if (totalBytes > 0L) {
+                (downloadedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+
+        val progressPercent: Int?
+            get() = if (totalBytes > 0L) {
+                FormatUtils.calculatePercent(downloadedBytes, totalBytes)
+            } else {
+                null
+            }
+    }
+
+    data class PermissionRequired(val apkFile: File) : UpdateDownloadState
+    data class ReadyToInstall(val apkFile: File) : UpdateDownloadState
+    data class Failed(val errorMessage: String) : UpdateDownloadState
+}
+
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val storageInfo: StorageInfo = StorageInfo(),
@@ -52,7 +96,10 @@ data class SettingsUiState(
     val isCleaningCache: Boolean = false,
     val lastCleanupSummary: String? = null,
     val isCheckingUpdate: Boolean = false,
-    val availableUpdate: UpdateCheckResult.UpdateAvailable? = null
+    val availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val isBackupBusy: Boolean = false,
+    val pendingRestorePayload: BackupPayload? = null
 )
 
 private data class SettingsDeviceState(
@@ -62,15 +109,20 @@ private data class SettingsDeviceState(
     val isCleaningCache: Boolean = false,
     val lastCleanupSummary: String? = null,
     val isCheckingUpdate: Boolean = false,
-    val availableUpdate: UpdateCheckResult.UpdateAvailable? = null
+    val availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
+    val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
+    val isBackupBusy: Boolean = false,
+    val pendingRestorePayload: BackupPayload? = null
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app: SpeedDownloadApp = application as SpeedDownloadApp
     private val settingsRepository = app.settingsRepository
-    private val updateChecker = UpdateChecker(app.okHttpClient)
+    @androidx.annotation.VisibleForTesting
+    internal var updateChecker = UpdateChecker(app.okHttpClient)
     private val deviceState = MutableStateFlow(SettingsDeviceState())
+    private var updateDownloadJob: Job? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
@@ -84,7 +136,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             isCleaningCache = device.isCleaningCache,
             lastCleanupSummary = device.lastCleanupSummary,
             isCheckingUpdate = device.isCheckingUpdate,
-            availableUpdate = device.availableUpdate
+            availableUpdate = device.availableUpdate,
+            updateDownloadState = device.updateDownloadState,
+            isBackupBusy = device.isBackupBusy,
+            pendingRestorePayload = device.pendingRestorePayload
         )
     }.stateIn(
         scope = viewModelScope,
@@ -218,7 +273,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     deviceState.update {
                         it.copy(
                             isCheckingUpdate = false,
-                            availableUpdate = result
+                            availableUpdate = result,
+                            updateDownloadState = UpdateDownloadState.Idle
                         )
                     }
                 }
@@ -237,8 +293,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun dismissUpdateDialog(rememberDismissed: Boolean = false) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
         val dismissedVersion = deviceState.value.availableUpdate?.latestVersion
-        deviceState.update { it.copy(availableUpdate = null) }
+        deviceState.update {
+            it.copy(
+                availableUpdate = null,
+                updateDownloadState = UpdateDownloadState.Idle
+            )
+        }
         if (rememberDismissed && dismissedVersion != null) {
             viewModelScope.launch {
                 settingsRepository.setDismissedUpdateVersion(dismissedVersion)
@@ -246,13 +309,391 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun formatUpdateQueuedMessage(versionTag: String): String {
-        return app.getString(R.string.update_apk_queued, versionTag)
+    fun startUpdateDownloadAndInstall(update: UpdateCheckResult.UpdateAvailable) {
+        val apkUrl = update.apkDownloadUrl ?: return
+        if (deviceState.value.updateDownloadState is UpdateDownloadState.Downloading) return
+
+        updateDownloadJob?.cancel()
+        deviceState.update {
+            it.copy(updateDownloadState = UpdateDownloadState.Downloading(0L, -1L))
+        }
+
+        val sanitizedVersion = update.latestVersion
+            .removePrefix("v")
+            .removePrefix("V")
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "latest" }
+
+        updateDownloadJob = viewModelScope.launch {
+            try {
+                val apkFile = withContext(Dispatchers.IO) {
+                    ApkInstaller.cleanupStaleApks(app)
+                    val targetFile = File(
+                        ApkInstaller.getUpdatesDir(app),
+                        "SpeedDownloadManager-$sanitizedVersion.apk"
+                    )
+                    updateChecker.downloadUpdateApk(
+                        apkUrl = apkUrl,
+                        destinationFile = targetFile
+                    ) { downloaded, total ->
+                        deviceState.update { state ->
+                            if (state.updateDownloadState is UpdateDownloadState.Downloading) {
+                                state.copy(
+                                    updateDownloadState = UpdateDownloadState.Downloading(
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total
+                                    )
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                }
+
+                if (!apkFile.exists() || apkFile.length() <= 0L) {
+                    deviceState.update {
+                        it.copy(
+                            updateDownloadState = UpdateDownloadState.Failed(
+                                app.getString(R.string.update_apk_invalid)
+                            )
+                        )
+                    }
+                    return@launch
+                }
+
+                triggerApkInstall(apkFile)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                AppLog.w(TAG, "Update APK download failed", e)
+                val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                deviceState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(
+                            app.getString(R.string.update_download_failed, detail)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelUpdateDownload(onMessage: (String) -> Unit) {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        deviceState.update { it.copy(updateDownloadState = UpdateDownloadState.Idle) }
+        viewModelScope.launch(Dispatchers.IO) {
+            ApkInstaller.cleanupStaleApks(app)
+        }
+        onMessage(app.getString(R.string.update_download_cancelled))
+    }
+
+    fun retryInstallDownloadedUpdate() {
+        val apkFile = when (val state = deviceState.value.updateDownloadState) {
+            is UpdateDownloadState.PermissionRequired -> state.apkFile
+            is UpdateDownloadState.ReadyToInstall -> state.apkFile
+            else -> return
+        }
+        triggerApkInstall(apkFile)
+    }
+
+    fun onResumeCheckInstallPermission() {
+        val state = deviceState.value.updateDownloadState
+        if (state is UpdateDownloadState.PermissionRequired &&
+            ApkInstaller.canRequestPackageInstalls(app)
+        ) {
+            triggerApkInstall(state.apkFile)
+        }
+    }
+
+    private fun triggerApkInstall(apkFile: File) {
+        when (ApkInstaller.install(app, apkFile)) {
+            ApkInstallResult.Launched -> {
+                deviceState.update {
+                    it.copy(updateDownloadState = UpdateDownloadState.ReadyToInstall(apkFile))
+                }
+            }
+
+            ApkInstallResult.PermissionRequired -> {
+                deviceState.update {
+                    it.copy(updateDownloadState = UpdateDownloadState.PermissionRequired(apkFile))
+                }
+            }
+
+            ApkInstallResult.InvalidFile -> {
+                deviceState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(
+                            app.getString(R.string.update_apk_invalid)
+                        )
+                    )
+                }
+            }
+
+            is ApkInstallResult.LaunchFailed -> {
+                deviceState.update {
+                    it.copy(
+                        updateDownloadState = UpdateDownloadState.Failed(
+                            app.getString(R.string.update_install_launch_failed)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        updateDownloadJob?.cancel()
+    }
+
+    fun setCustomDownloadFolder(treeUri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val result = withContext(Dispatchers.IO) {
+                val previousUriString = settingsRepository.currentSettings.customDownloadTreeUri
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                try {
+                    app.contentResolver.takePersistableUriPermission(treeUri, flags)
+                } catch (e: SecurityException) {
+                    AppLog.w(TAG, "Failed to persist SAF tree URI permission: $treeUri", e)
+                    return@withContext null
+                }
+
+                if (!previousUriString.isNullOrBlank() && previousUriString != treeUri.toString()) {
+                    releaseSafPermissionSafely(previousUriString)
+                }
+
+                val docName = runCatching { DocumentFile.fromTreeUri(app, treeUri)?.name }.getOrNull()
+                val label = FileExporter.extractSafFolderLabel(treeUri.toString(), docName)
+                settingsRepository.setCustomDownloadFolder(
+                    treeUri = treeUri.toString(),
+                    folderLabel = label
+                )
+                label
+            }
+
+            if (result != null) {
+                onMessage(localizedCtx.getString(R.string.settings_download_folder_saved, result))
+            } else {
+                onMessage(localizedCtx.getString(R.string.settings_download_folder_permission_failed))
+            }
+        }
+    }
+
+    fun resetCustomDownloadFolder(onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            withContext(Dispatchers.IO) {
+                val previousUriString = settingsRepository.currentSettings.customDownloadTreeUri
+                if (!previousUriString.isNullOrBlank()) {
+                    releaseSafPermissionSafely(previousUriString)
+                }
+                settingsRepository.clearCustomDownloadFolder()
+            }
+            onMessage(localizedCtx.getString(R.string.settings_download_folder_reset_done))
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri, onMessage: (String) -> Unit) {
+        if (deviceState.value.isBackupBusy) return
+        deviceState.update { it.copy(isBackupBusy = true) }
+
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val exportResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val settings = settingsRepository.currentSettings
+                    val bookmarks = app.database.browserDao().getAllBookmarks()
+                    val json = BackupManager.serialize(
+                        settings = settings,
+                        bookmarks = bookmarks,
+                        appVersion = BuildConfig.VERSION_NAME
+                    )
+                    val outStream = try {
+                        app.contentResolver.openOutputStream(uri, "wt")
+                    } catch (_: IllegalArgumentException) {
+                        app.contentResolver.openOutputStream(uri, "w")
+                    } ?: throw IllegalStateException("ContentResolver returned null OutputStream")
+
+                    outStream.use { stream ->
+                        stream.write(json.toByteArray(StandardCharsets.UTF_8))
+                        stream.flush()
+                    }
+                    BackupSettings.EXPORTED_SETTINGS_COUNT to bookmarks.distinctBy { it.url.trim() }.size
+                }
+            }
+
+            deviceState.update { it.copy(isBackupBusy = false) }
+            exportResult.fold(
+                onSuccess = { (settingsCount, bookmarksCount) ->
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_backup_export_success,
+                            settingsCount,
+                            bookmarksCount
+                        )
+                    )
+                },
+                onFailure = { error ->
+                    AppLog.w(TAG, "Backup export failed", error)
+                    onMessage(localizedCtx.getString(R.string.settings_backup_export_failed))
+                }
+            )
+        }
+    }
+
+    fun inspectBackupFromUri(uri: Uri, onMessage: (String) -> Unit) {
+        if (deviceState.value.isBackupBusy) return
+        deviceState.update { it.copy(isBackupBusy = true) }
+
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val rawJsonResult = withContext(Dispatchers.IO) {
+                runCatching { readUtf8TextWithLimit(uri) }
+            }
+
+            val rawJson = rawJsonResult.getOrNull()
+            if (rawJson == null) {
+                AppLog.w(TAG, "Backup read failed", rawJsonResult.exceptionOrNull())
+                deviceState.update { it.copy(isBackupBusy = false) }
+                onMessage(localizedCtx.getString(R.string.settings_backup_read_failed))
+                return@launch
+            }
+
+            val parseResult = withContext(Dispatchers.IO) {
+                BackupManager.parse(rawJson)
+            }
+
+            deviceState.update { it.copy(isBackupBusy = false) }
+            when (parseResult) {
+                is BackupParseResult.Success -> {
+                    deviceState.update { it.copy(pendingRestorePayload = parseResult.payload) }
+                }
+
+                is BackupParseResult.UnsupportedVersion -> {
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_backup_unsupported_version,
+                            parseResult.foundVersion,
+                            parseResult.maxSupportedVersion
+                        )
+                    )
+                }
+
+                is BackupParseResult.InvalidFormat -> {
+                    AppLog.w(TAG, "Rejected invalid backup file: ${parseResult.reason}")
+                    onMessage(localizedCtx.getString(R.string.settings_backup_invalid_format))
+                }
+            }
+        }
+    }
+
+    fun dismissPendingRestore() {
+        deviceState.update { it.copy(pendingRestorePayload = null) }
+    }
+
+    fun confirmPendingRestore(activity: Activity?, onMessage: (String) -> Unit) {
+        val payload = deviceState.value.pendingRestorePayload ?: return
+        if (deviceState.value.isBackupBusy) return
+        deviceState.update {
+            it.copy(
+                pendingRestorePayload = null,
+                isBackupBusy = true
+            )
+        }
+
+        viewModelScope.launch {
+            val prevLanguage = settingsRepository.currentSettings.appLanguage
+            val restoreResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    BackupManager.restoreToStorage(
+                        payload = payload,
+                        settingsRepository = settingsRepository,
+                        browserDao = app.database.browserDao()
+                    )
+                }
+            }
+
+            if (restoreResult.isSuccess && payload.settings.appLanguage != prevLanguage) {
+                withContext(Dispatchers.Main) {
+                    LocaleHelper.applyLanguage(app, payload.settings.appLanguage, activity)
+                }
+            }
+
+            deviceState.update { it.copy(isBackupBusy = false) }
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            restoreResult.fold(
+                onSuccess = { summary ->
+                    val message = if (summary.skippedBookmarksCount > 0) {
+                        localizedCtx.getString(
+                            R.string.settings_backup_restore_success,
+                            summary.restoredSettingsCount,
+                            summary.insertedBookmarksCount,
+                            summary.skippedBookmarksCount
+                        )
+                    } else {
+                        localizedCtx.getString(
+                            R.string.settings_backup_restore_success_no_dups,
+                            summary.restoredSettingsCount,
+                            summary.insertedBookmarksCount
+                        )
+                    }
+                    onMessage(message)
+                },
+                onFailure = { error ->
+                    AppLog.w(TAG, "Backup restore failed", error)
+                    onMessage(localizedCtx.getString(R.string.settings_backup_restore_failed))
+                }
+            )
+        }
+    }
+
+    private fun releaseSafPermissionSafely(uriString: String) {
+        val uri = runCatching { uriString.toUri() }.getOrNull() ?: return
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching {
+            val hasPersisted = app.contentResolver.persistedUriPermissions.any { it.uri == uri }
+            if (hasPersisted) {
+                app.contentResolver.releasePersistableUriPermission(uri, flags)
+            }
+        }.onFailure { error ->
+            AppLog.w(TAG, "Unable to release SAF URI permission for $uri", error)
+        }
+    }
+
+    private fun readUtf8TextWithLimit(uri: Uri): String {
+        val inputStream = app.contentResolver.openInputStream(uri)
+            ?: throw IllegalStateException("ContentResolver returned null InputStream")
+        inputStream.use { stream ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var totalRead = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read == -1) break
+                totalRead += read
+                if (totalRead > MAX_BACKUP_FILE_BYTES) {
+                    throw IllegalArgumentException("Backup file exceeds maximum supported size")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toString(StandardCharsets.UTF_8.name())
+        }
     }
 
     fun resetToDefaults(activity: Activity?, onComplete: (String) -> Unit) {
         viewModelScope.launch {
             val prevLanguage = settingsRepository.currentSettings.appLanguage
+            val prevTreeUri = settingsRepository.currentSettings.customDownloadTreeUri
+            if (!prevTreeUri.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    releaseSafPermissionSafely(prevTreeUri)
+                }
+            }
             settingsRepository.resetToDefaults()
             if (prevLanguage != AppLanguage.SYSTEM) {
                 withContext(Dispatchers.Main) {
@@ -460,6 +901,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     companion object {
         private const val TAG = "SDM_SETTINGS"
+        private const val MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024
         private val HLS_DIR_REGEX = Regex("^hls_task_(\\d+)$")
         private val PART_FILE_REGEX = Regex("^task_(\\d+)_.*\\.part$")
     }

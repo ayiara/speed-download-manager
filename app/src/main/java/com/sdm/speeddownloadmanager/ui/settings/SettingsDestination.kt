@@ -38,7 +38,9 @@ object SettingsHighlightKeys {
     const val CLIPBOARD = "clipboard"
     const val NOTIFICATION_SOUND = "notification_sound"
     const val INTERNAL_STORAGE = "internal_storage"
+    const val DOWNLOAD_FOLDER = "download_folder"
     const val AUTO_FOLDERS = "auto_folders"
+    const val BACKUP_RESTORE = "backup_restore"
     const val CLEAR_CACHE = "clear_cache"
     const val RESET_DEFAULTS = "reset_defaults"
     const val CHECK_UPDATES = "check_updates"
@@ -170,11 +172,25 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("storage", "penyimpanan", "disk", "space", "ruang", "free", "tersisa", "internal", "memory")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.DOWNLOAD_FOLDER,
+        titleRes = R.string.settings_download_folder_title,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("folder", "directory", "direktori", "saf", "sd card", "kartu sd", "custom", "kustom", "path", "lokasi", "download", "unduhan", "save", "simpan")
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.AUTO_FOLDERS,
         titleRes = R.string.settings_auto_categorize,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
         keywords = listOf("folder", "folders", "category", "categorize", "kategori", "downloads", "direktori", "otomatis")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.BACKUP_RESTORE,
+        titleRes = R.string.settings_backup_restore_title,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor", "import", "impor", "json", "bookmark", "bookmarks", "markah", "settings", "pengaturan")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLEAR_CACHE,

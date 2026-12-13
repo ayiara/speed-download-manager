@@ -211,7 +211,8 @@ class RemoteZipDownloadEngine(
                 context = context,
                 tempFile = tempFile,
                 fileName = task.fileName,
-                mimeType = task.mimeType
+                mimeType = task.mimeType,
+                targetSubdir = task.targetSubdir
             )
             repository.markTaskCompleted(
                 taskId = taskId,
@@ -219,7 +220,9 @@ class RemoteZipDownloadEngine(
                 totalBytes = finalSize,
                 exportedUri = exportInfo.uriString,
                 fileName = exportInfo.actualFileName,
-                exportedRelativePath = exportInfo.actualRelativePath
+                exportedRelativePath = exportInfo.actualRelativePath,
+                category = exportInfo.category,
+                targetSubdir = exportInfo.targetSubdir
             )
             runCatching { tempFile.delete() }
             AppLog.d(TAG, "Remote ZIP entry completed: ${exportInfo.actualFileName} (${finalSize}B)")
