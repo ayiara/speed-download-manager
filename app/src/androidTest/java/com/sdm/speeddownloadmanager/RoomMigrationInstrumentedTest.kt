@@ -131,15 +131,15 @@ class RoomMigrationInstrumentedTest {
             }
             legacyHelper.close()
 
-            // 2. Open as v8 with Room using MIGRATION_7_8 (triggers Room's strict schema validation)
+            // 2. Open as v9 with Room using MIGRATION_7_8 + MIGRATION_8_9 (triggers Room's strict schema validation)
             val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-                .addMigrations(AppDatabase.MIGRATION_7_8)
+                .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
                 .build()
             migratedDb = db
 
             val dao = db.downloadDao()
 
-            // Verify PRAGMA table_info reflects NOT NULL DEFAULT '' for category & targetSubdir
+            // Verify PRAGMA table_info reflects NOT NULL DEFAULT '' for category, targetSubdir & customHeadersJson
             val columns = mutableMapOf<String, Pair<Int, String?>>()
             db.openHelper.readableDatabase.query("PRAGMA table_info(download_tasks)").use { cursor ->
                 val nameIdx = cursor.getColumnIndexOrThrow("name")
@@ -152,8 +152,10 @@ class RoomMigrationInstrumentedTest {
             }
             assertEquals(1, columns["category"]?.first)
             assertEquals(1, columns["targetSubdir"]?.first)
+            assertEquals(1, columns["customHeadersJson"]?.first)
             assertEquals("''", columns["category"]?.second)
             assertEquals("''", columns["targetSubdir"]?.second)
+            assertEquals("''", columns["customHeadersJson"]?.second)
 
             // 3. Assert legacy COMPLETED & PAUSED rows and child chunk rows remain intact
             val completed = dao.getTaskById(1L)
@@ -165,6 +167,7 @@ class RoomMigrationInstrumentedTest {
             assertEquals(DownloadType.DIRECT, completed.downloadType)
             assertEquals("", completed.category)
             assertEquals("", completed.targetSubdir)
+            assertEquals("", completed.customHeadersJson)
 
             val paused = dao.getTaskById(2L)
             assertNotNull(paused)
@@ -174,12 +177,14 @@ class RoomMigrationInstrumentedTest {
             assertEquals("Paused by user", paused.errorMessage)
             assertEquals("", paused.category)
             assertEquals("", paused.targetSubdir)
+            assertEquals("", paused.customHeadersJson)
 
             val chunks = dao.getChunksForTask(2L)
             assertEquals(1, chunks.size)
             assertEquals(8388608L, chunks.first().downloadedBytes)
 
-            // 4. Insert and query a new v1.1.0 record with populated category & targetSubdir
+            // 4. Insert and query a new v9 record with populated category, targetSubdir & customHeadersJson
+            val headersJson = """{"X-Auth":"token"}"""
             val newId = dao.insertTask(
                 DownloadTaskEntity(
                     url = "https://releases.example.com/app-v1.1.0.apk",
@@ -187,6 +192,7 @@ class RoomMigrationInstrumentedTest {
                     mimeType = "application/vnd.android.package-archive",
                     category = "APKs",
                     targetSubdir = "SpeedDownloadManager/APKs",
+                    customHeadersJson = headersJson,
                     status = DownloadStatus.QUEUED,
                     threadCount = 4
                 )
@@ -196,6 +202,7 @@ class RoomMigrationInstrumentedTest {
             assertEquals("app-v1.1.0.apk", inserted!!.fileName)
             assertEquals("APKs", inserted.category)
             assertEquals("SpeedDownloadManager/APKs", inserted.targetSubdir)
+            assertEquals(headersJson, inserted.customHeadersJson)
             assertEquals(DownloadStatus.QUEUED, inserted.status)
         } finally {
             migratedDb?.close()

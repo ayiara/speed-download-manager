@@ -1,10 +1,14 @@
 package com.sdm.speeddownloadmanager.util
 
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserDao
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
+import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import org.json.JSONArray
 import org.json.JSONException
@@ -14,10 +18,17 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+data class BackupAdBlockSubscription(
+    val name: String,
+    val url: String,
+    val enabled: Boolean = true
+)
+
 /**
  * Snapshot of user-facing settings included in a portable JSON backup.
  * Deliberately excludes transient runtime state (last update check, dismissed update,
- * scheduled timestamp) and device-local SAF tree URIs / internal paths.
+ * scheduled timestamp), device-local SAF tree URIs / internal paths, and sensitive secrets
+ * such as `proxyPassword`.
  */
 data class BackupSettings(
     val defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
@@ -32,15 +43,21 @@ data class BackupSettings(
     val clipboardMonitorEnabled: Boolean = true,
     val adBlockerDefaultEnabled: Boolean = true,
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
+    val adBlockerManualRules: List<String> = emptyList(),
+    val adBlockerSubscriptions: List<BackupAdBlockSubscription> = emptyList(),
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val useDynamicColor: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
-    val notifyUpdates: Boolean = true
+    val notifyUpdates: Boolean = true,
+    val proxyType: ProxyType = ProxyType.NONE,
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val proxyUsername: String = ""
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 18
+        const val EXPORTED_SETTINGS_COUNT = 24
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -57,12 +74,29 @@ data class BackupSettings(
             adBlockerWhitelistedDomains = settings.adBlockerWhitelistedDomains
                 .mapNotNull { it.trim().lowercase(Locale.US).takeIf { clean -> clean.isNotEmpty() } }
                 .toSortedSet(),
+            adBlockerManualRules = settings.adBlockerManualRules
+                .mapNotNull { AdBlockRuleParser.normalizeManualRule(it) }
+                .distinct(),
+            adBlockerSubscriptions = settings.adBlockerSubscriptions
+                .filter { AdBlockSubscriptionCodec.isValidSubscriptionUrl(it.url) }
+                .distinctBy { it.url.trim().lowercase(Locale.US) }
+                .map { sub ->
+                    BackupAdBlockSubscription(
+                        name = sub.name.trim().ifEmpty { sub.url.trim() },
+                        url = sub.url.trim(),
+                        enabled = sub.enabled
+                    )
+                },
             webDarkModeEnabled = settings.webDarkModeEnabled,
             soundOnComplete = settings.soundOnComplete,
             themeMode = settings.themeMode,
             useDynamicColor = settings.useDynamicColor,
             appLanguage = settings.appLanguage,
-            notifyUpdates = settings.notifyUpdates
+            notifyUpdates = settings.notifyUpdates,
+            proxyType = settings.proxyType,
+            proxyHost = settings.proxyHost.trim(),
+            proxyPort = settings.proxyPort.coerceIn(0, ProxyConfig.MAX_PORT),
+            proxyUsername = settings.proxyUsername.trim()
         )
     }
 }
@@ -120,12 +154,21 @@ object BackupManager {
     private const val KEY_CLIPBOARD_MONITOR = "clipboardMonitorEnabled"
     private const val KEY_ADBLOCK_DEFAULT = "adBlockerDefaultEnabled"
     private const val KEY_ADBLOCK_WHITELIST = "adBlockerWhitelistedDomains"
+    private const val KEY_ADBLOCK_MANUAL_RULES = "adBlockerManualRules"
+    private const val KEY_ADBLOCK_SUBSCRIPTIONS = "adBlockerSubscriptions"
+    private const val KEY_ADBLOCK_SUB_NAME = "name"
+    private const val KEY_ADBLOCK_SUB_URL = "url"
+    private const val KEY_ADBLOCK_SUB_ENABLED = "enabled"
     private const val KEY_WEB_DARK_MODE = "webDarkModeEnabled"
     private const val KEY_SOUND_ON_COMPLETE = "soundOnComplete"
     private const val KEY_THEME_MODE = "themeMode"
     private const val KEY_USE_DYNAMIC_COLOR = "useDynamicColor"
     private const val KEY_APP_LANGUAGE = "appLanguage"
     private const val KEY_NOTIFY_UPDATES = "notifyUpdates"
+    private const val KEY_PROXY_TYPE = "proxyType"
+    private const val KEY_PROXY_HOST = "proxyHost"
+    private const val KEY_PROXY_PORT = "proxyPort"
+    private const val KEY_PROXY_USERNAME = "proxyUsername"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
@@ -179,12 +222,37 @@ object BackupManager {
                     backupSettings.adBlockerWhitelistedDomains.sorted().forEach { put(it) }
                 }
             )
+            put(
+                KEY_ADBLOCK_MANUAL_RULES,
+                JSONArray().apply {
+                    backupSettings.adBlockerManualRules.forEach { put(it) }
+                }
+            )
+            put(
+                KEY_ADBLOCK_SUBSCRIPTIONS,
+                JSONArray().apply {
+                    backupSettings.adBlockerSubscriptions.forEach { sub ->
+                        put(
+                            JSONObject().apply {
+                                put(KEY_ADBLOCK_SUB_NAME, sub.name)
+                                put(KEY_ADBLOCK_SUB_URL, sub.url)
+                                put(KEY_ADBLOCK_SUB_ENABLED, sub.enabled)
+                            }
+                        )
+                    }
+                }
+            )
             put(KEY_WEB_DARK_MODE, backupSettings.webDarkModeEnabled)
             put(KEY_SOUND_ON_COMPLETE, backupSettings.soundOnComplete)
             put(KEY_THEME_MODE, backupSettings.themeMode.name)
             put(KEY_USE_DYNAMIC_COLOR, backupSettings.useDynamicColor)
             put(KEY_APP_LANGUAGE, backupSettings.appLanguage.name)
             put(KEY_NOTIFY_UPDATES, backupSettings.notifyUpdates)
+            // Proxy configuration (proxyPassword is intentionally excluded from plaintext backups)
+            put(KEY_PROXY_TYPE, backupSettings.proxyType.name)
+            put(KEY_PROXY_HOST, backupSettings.proxyHost)
+            put(KEY_PROXY_PORT, backupSettings.proxyPort)
+            put(KEY_PROXY_USERNAME, backupSettings.proxyUsername)
         }
 
         val bookmarksJson = JSONArray().apply {
@@ -403,6 +471,41 @@ object BackupManager {
             defaults.adBlockerWhitelistedDomains
         }
 
+        val manualRulesRaw = obj.opt(KEY_ADBLOCK_MANUAL_RULES)
+        val manualRules = if (manualRulesRaw is JSONArray) {
+            presentCount++
+            buildList {
+                for (i in 0 until manualRulesRaw.length()) {
+                    val rule = (manualRulesRaw.opt(i) as? String)
+                        ?.let { AdBlockRuleParser.normalizeManualRule(it) }
+                    if (rule != null && rule !in this) {
+                        add(rule)
+                    }
+                }
+            }
+        } else {
+            defaults.adBlockerManualRules
+        }
+
+        val subscriptionsRaw = obj.opt(KEY_ADBLOCK_SUBSCRIPTIONS)
+        val subscriptions = if (subscriptionsRaw is JSONArray) {
+            presentCount++
+            val seenUrls = HashSet<String>()
+            buildList {
+                for (i in 0 until subscriptionsRaw.length()) {
+                    val item = subscriptionsRaw.opt(i) as? JSONObject ?: continue
+                    val url = (item.opt(KEY_ADBLOCK_SUB_URL) as? String)?.trim().orEmpty()
+                    if (!AdBlockSubscriptionCodec.isValidSubscriptionUrl(url)) continue
+                    if (!seenUrls.add(url.lowercase(Locale.US))) continue
+                    val name = (item.opt(KEY_ADBLOCK_SUB_NAME) as? String)?.trim()?.ifEmpty { url } ?: url
+                    val enabled = (item.opt(KEY_ADBLOCK_SUB_ENABLED) as? Boolean) ?: true
+                    add(BackupAdBlockSubscription(name = name, url = url, enabled = enabled))
+                }
+            }
+        } else {
+            defaults.adBlockerSubscriptions
+        }
+
         val themeModeRaw = obj.opt(KEY_THEME_MODE) as? String
         val themeMode = if (themeModeRaw != null) {
             presentCount++
@@ -421,6 +524,34 @@ object BackupManager {
             defaults.appLanguage
         }
 
+        val proxyTypeRaw = obj.opt(KEY_PROXY_TYPE) as? String
+        val proxyType = if (proxyTypeRaw != null) {
+            presentCount++
+            ProxyType.entries.firstOrNull { it.name.equals(proxyTypeRaw.trim(), ignoreCase = true) }
+                ?: defaults.proxyType
+        } else {
+            defaults.proxyType
+        }
+
+        val proxyHostRaw = obj.opt(KEY_PROXY_HOST) as? String
+        val proxyHost = if (proxyHostRaw != null) {
+            presentCount++
+            proxyHostRaw.trim()
+        } else {
+            defaults.proxyHost
+        }
+
+        val proxyPort = optIntSafe(KEY_PROXY_PORT, defaults.proxyPort)
+            .coerceIn(0, ProxyConfig.MAX_PORT)
+
+        val proxyUsernameRaw = obj.opt(KEY_PROXY_USERNAME) as? String
+        val proxyUsername = if (proxyUsernameRaw != null) {
+            presentCount++
+            proxyUsernameRaw.trim()
+        } else {
+            defaults.proxyUsername
+        }
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -434,12 +565,18 @@ object BackupManager {
             clipboardMonitorEnabled = clipboardMonitor,
             adBlockerDefaultEnabled = adBlockDefault,
             adBlockerWhitelistedDomains = whitelist,
+            adBlockerManualRules = manualRules,
+            adBlockerSubscriptions = subscriptions,
             webDarkModeEnabled = webDarkMode,
             soundOnComplete = soundOnComplete,
             themeMode = themeMode,
             useDynamicColor = useDynamicColor,
             appLanguage = appLanguage,
-            notifyUpdates = notifyUpdates
+            notifyUpdates = notifyUpdates,
+            proxyType = proxyType,
+            proxyHost = proxyHost,
+            proxyPort = proxyPort,
+            proxyUsername = proxyUsername
         ) to presentCount
     }
 

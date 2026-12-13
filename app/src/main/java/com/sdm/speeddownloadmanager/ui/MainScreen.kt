@@ -207,6 +207,7 @@ fun MainScreen(
         mutableStateOf(activeTab == MainNavigationTab.SETTINGS)
     }
     var settingsDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
+    var settingsReturnDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
     var settingsHighlightKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val isDownloadsTab = activeTab == MainNavigationTab.DOWNLOADS
@@ -343,11 +344,25 @@ fun MainScreen(
                 currentDestination = settingsDestination,
                 highlightKey = settingsHighlightKey,
                 onNavigateTo = { destination, highlightKey ->
+                    settingsReturnDestination = if (
+                        destination == SettingsDestination.ADBLOCK_FILTERS &&
+                        settingsDestination == SettingsDestination.BROWSER_PRIVACY
+                    ) {
+                        SettingsDestination.BROWSER_PRIVACY
+                    } else {
+                        SettingsDestination.HUB
+                    }
                     settingsDestination = destination
                     settingsHighlightKey = highlightKey
                 },
                 onNavigateBack = {
-                    settingsDestination = SettingsDestination.HUB
+                    val backTarget = if (settingsDestination == SettingsDestination.ADBLOCK_FILTERS) {
+                        settingsReturnDestination
+                    } else {
+                        SettingsDestination.HUB
+                    }
+                    settingsDestination = backTarget
+                    settingsReturnDestination = SettingsDestination.HUB
                     settingsHighlightKey = null
                 },
                 onClearHighlight = { settingsHighlightKey = null },

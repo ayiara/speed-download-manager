@@ -2,11 +2,13 @@ package com.sdm.speeddownloadmanager
 
 import android.app.Application
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterManager
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.engine.BandwidthLimiter
 import com.sdm.speeddownloadmanager.engine.CrossDomainCookieStripInterceptor
+import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
@@ -41,6 +43,9 @@ class SpeedDownloadApp : Application() {
     lateinit var okHttpClient: OkHttpClient
         private set
 
+    lateinit var okHttpClientProvider: DynamicOkHttpClientProvider
+        private set
+
     lateinit var fileExporter: FileExporter
         private set
 
@@ -60,6 +65,9 @@ class SpeedDownloadApp : Application() {
         private set
 
     lateinit var remoteZipDownloadEngine: RemoteZipDownloadEngine
+        private set
+
+    lateinit var adBlockFilterManager: AdBlockFilterManager
         private set
 
     lateinit var startupRecoveryJob: Job
@@ -92,6 +100,11 @@ class SpeedDownloadApp : Application() {
             .retryOnConnectionFailure(false)
             .build()
 
+        okHttpClientProvider = DynamicOkHttpClientProvider(
+            baseClient = okHttpClient,
+            settingsRepository = settingsRepository
+        )
+
         fileExporter = FileExporter(settingsRepository)
         repository = DownloadRepository(
             downloadDao = database.downloadDao(),
@@ -104,9 +117,13 @@ class SpeedDownloadApp : Application() {
             repository = repository,
             fileExporter = fileExporter,
             settingsRepository = settingsRepository,
-            bandwidthLimiter = bandwidthLimiter
+            bandwidthLimiter = bandwidthLimiter,
+            clientProvider = okHttpClientProvider::resolveClient
         )
-        hlsPlaylistParser = HlsPlaylistParser(okHttpClient = okHttpClient)
+        hlsPlaylistParser = HlsPlaylistParser(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
         hlsDownloadEngine = HlsDownloadEngine(
             context = applicationContext,
             okHttpClient = okHttpClient,
@@ -115,17 +132,31 @@ class SpeedDownloadApp : Application() {
             playlistParser = hlsPlaylistParser,
             settingsRepository = settingsRepository,
             bandwidthLimiter = bandwidthLimiter,
-            segmentMuxer = HlsSegmentMuxer(applicationContext)
+            segmentMuxer = HlsSegmentMuxer(applicationContext),
+            clientProvider = okHttpClientProvider::resolveClient
         )
-        remoteZipInspector = RemoteZipInspector(okHttpClient = okHttpClient)
+        remoteZipInspector = RemoteZipInspector(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
         remoteZipDownloadEngine = RemoteZipDownloadEngine(
             context = applicationContext,
             okHttpClient = okHttpClient,
             repository = repository,
             fileExporter = fileExporter,
             settingsRepository = settingsRepository,
-            bandwidthLimiter = bandwidthLimiter
+            bandwidthLimiter = bandwidthLimiter,
+            clientProvider = okHttpClientProvider::resolveClient
         )
+
+        adBlockFilterManager = AdBlockFilterManager(
+            context = applicationContext,
+            settingsRepository = settingsRepository,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+        appScope.launch(Dispatchers.IO) {
+            runCatching { adBlockFilterManager.reloadFromStorage() }
+        }
 
         // Ensure tasks interrupted by previous process death are marked PAUSED so they can be resumed cleanly.
         startupRecoveryJob = appScope.launch {

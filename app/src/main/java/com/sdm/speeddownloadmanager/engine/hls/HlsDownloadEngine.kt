@@ -16,11 +16,13 @@ import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -48,7 +50,6 @@ import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -65,19 +66,16 @@ class HlsDownloadEngine(
     private val playlistParser: HlsPlaylistParser,
     private val settingsRepository: SettingsRepository,
     private val bandwidthLimiter: BandwidthLimiter,
-    private val segmentMuxer: HlsSegmentMuxer = HlsSegmentMuxer(context)
+    private val segmentMuxer: HlsSegmentMuxer = HlsSegmentMuxer(context),
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
 
+    private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
+        DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
+    }
+
     private fun resolveSessionClient(): OkHttpClient {
-        val timeoutSec = settingsRepository.currentSettings.connectTimeoutSec
-            .coerceIn(AppSettings.MIN_CONNECT_TIMEOUT_SEC, AppSettings.MAX_CONNECT_TIMEOUT_SEC)
-        return if (timeoutSec == AppSettings.DEFAULT_CONNECT_TIMEOUT_SEC) {
-            okHttpClient
-        } else {
-            okHttpClient.newBuilder()
-                .connectTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
-                .build()
-        }
+        return clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
     }
 
     suspend fun downloadTask(
@@ -165,6 +163,7 @@ class HlsDownloadEngine(
             // Download fMP4 initialization segment (#EXT-X-MAP) for video & optional separate audio
             val videoInitMeta = videoSegments.firstOrNull { !it.initSegmentUrl.isNullOrBlank() }
             val videoInitSegmentUrl = videoInitMeta?.initSegmentUrl
+            val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
             val videoInitSegmentFile: File? = if (videoInitSegmentUrl != null) {
                 val initFile = File(taskDir, "init_segment.mp4")
                 if (!initFile.exists() || initFile.length() <= 0L) {
@@ -176,7 +175,8 @@ class HlsDownloadEngine(
                         byteRangeLength = videoInitMeta.initByteRangeLength,
                         cookie = initialTask.cookie,
                         referer = initialTask.referer,
-                        userAgent = initialTask.userAgent
+                        userAgent = initialTask.userAgent,
+                        customHeaders = customHeaders
                     )
                 }
                 initFile
@@ -197,7 +197,8 @@ class HlsDownloadEngine(
                         byteRangeLength = audioInitMeta.initByteRangeLength,
                         cookie = initialTask.cookie,
                         referer = initialTask.referer,
-                        userAgent = initialTask.userAgent
+                        userAgent = initialTask.userAgent,
+                        customHeaders = customHeaders
                     )
                 }
                 initFile
@@ -503,7 +504,8 @@ class HlsDownloadEngine(
             explicitAudioPlaylistUrl = task.audioPlaylistUrl,
             cookie = task.cookie,
             referer = task.referer,
-            userAgent = task.userAgent
+            userAgent = task.userAgent,
+            customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson)
         )
         val mediaPlaylist = resolved.videoPlaylist
         val audioPlaylist = resolved.audioPlaylist
@@ -839,6 +841,7 @@ class HlsDownloadEngine(
                         cookie = task.cookie,
                         referer = task.referer,
                         userAgent = task.userAgent,
+                        customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson),
                         keyCache = keyCache,
                         keyFetchMutex = keyFetchMutex,
                         totalDownloadedAtomic = totalDownloadedAtomic,
@@ -941,6 +944,7 @@ class HlsDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         keyCache: ConcurrentHashMap<String, ByteArray>,
         keyFetchMutex: Mutex,
         totalDownloadedAtomic: AtomicLong,
@@ -964,6 +968,7 @@ class HlsDownloadEngine(
                     cookie = cookie,
                     referer = referer,
                     userAgent = userAgent,
+                    customHeaders = customHeaders,
                     keyCache = keyCache,
                     keyFetchMutex = keyFetchMutex,
                     totalDownloadedAtomic = totalDownloadedAtomic,
@@ -1010,6 +1015,7 @@ class HlsDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         keyCache: ConcurrentHashMap<String, ByteArray>,
         keyFetchMutex: Mutex,
         totalDownloadedAtomic: AtomicLong,
@@ -1023,6 +1029,7 @@ class HlsDownloadEngine(
                 cookie = cookie,
                 referer = referer,
                 userAgent = userAgent,
+                customHeaders = customHeaders,
                 keyCache = keyCache,
                 keyFetchMutex = keyFetchMutex
             )
@@ -1037,7 +1044,7 @@ class HlsDownloadEngine(
         val requestBuilder = Request.Builder()
             .url(segment.segmentUrl)
             .get()
-            .applySessionHeaders(cookie, referer, userAgent)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
         if (rangeLength != null) {
             val rangeEnd = rangeOffset + rangeLength - 1L
             requestBuilder.header("Range", "bytes=$rangeOffset-$rangeEnd")
@@ -1177,7 +1184,8 @@ class HlsDownloadEngine(
         byteRangeLength: Long? = null,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ) {
         var attempt = 0
         var lastError: Throwable? = null
@@ -1191,7 +1199,7 @@ class HlsDownloadEngine(
             val requestBuilder = Request.Builder()
                 .url(url)
                 .get()
-                .applySessionHeaders(cookie, referer, userAgent)
+                .applySessionHeaders(cookie, referer, userAgent, customHeaders)
             if (rangeLength != null) {
                 val rangeEnd = rangeOffset + rangeLength - 1L
                 requestBuilder.header("Range", "bytes=$rangeOffset-$rangeEnd")
@@ -1273,6 +1281,7 @@ class HlsDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         keyCache: ConcurrentHashMap<String, ByteArray>,
         keyFetchMutex: Mutex
     ): ByteArray {
@@ -1290,7 +1299,7 @@ class HlsDownloadEngine(
                 val request = Request.Builder()
                     .url(keyUri)
                     .get()
-                    .applySessionHeaders(cookie, referer, userAgent)
+                    .applySessionHeaders(cookie, referer, userAgent, customHeaders)
                     .build()
 
                 val call = sessionClient.newCall(request)
@@ -1416,13 +1425,15 @@ class HlsDownloadEngine(
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Request.Builder {
         val sanitizedUserAgent = MultiThreadDownloadEngine.sanitizeHeaderValue(userAgent)
             ?: BrowserUserAgentProvider.getMobileUserAgent(context)
         header("User-Agent", sanitizedUserAgent)
         MultiThreadDownloadEngine.sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
         MultiThreadDownloadEngine.sanitizeHeaderValue(referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
     }
 

@@ -850,4 +850,86 @@
     <string name="settings_backup_restore_success">Restored %1$d settings and %2$d new bookmarks (%3$d duplicates skipped)</string>
     <string name="settings_backup_restore_success_no_dups">Restored %1$d settings and %2$d bookmarks</string>
     <string name="settings_backup_restore_failed">Failed to apply backup.</string>
+
+    <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
+    <string name="dialog_add_advanced_headers">Advanced (Custom Headers)</string>
+    <string name="dialog_add_headers_count">%1$d configured</string>
+    <string name="dialog_add_headers_hint">Optional HTTP headers sent with this download (e.g. Referer, Cookie, Authorization).</string>
+    <string name="dialog_add_header_name_label">Header name</string>
+    <string name="dialog_add_header_value_label">Value</string>
+    <string name="dialog_add_header_add">Add header</string>
+    <string name="dialog_add_header_error_blank_name">Header name cannot be blank</string>
+    <string name="dialog_add_header_error_invalid">Invalid header name or forbidden line-break characters</string>
+    <string name="cd_remove_header_row">Remove header</string>
+
+    <string name="settings_proxy_section">Proxy Server</string>
+    <string name="settings_proxy_title">Download Proxy</string>
+    <string name="settings_proxy_desc">Route download traffic through an HTTP or SOCKS5 proxy server</string>
+    <string name="settings_proxy_type_none">None</string>
+    <string name="settings_proxy_type_http">HTTP</string>
+    <string name="settings_proxy_type_socks5">SOCKS5</string>
+    <string name="settings_proxy_host_label">Proxy host</string>
+    <string name="settings_proxy_host_placeholder">127.0.0.1 or proxy.example.com</string>
+    <string name="settings_proxy_port_label">Port</string>
+    <string name="settings_proxy_username_label">Username (optional)</string>
+    <string name="settings_proxy_password_label">Password (optional)</string>
+    <string name="settings_proxy_error_host">Enter a valid host or IP address</string>
+    <string name="settings_proxy_error_port">Port must be between 1 and 65535</string>
+    <string name="settings_proxy_test_button">Test Proxy</string>
+    <string name="settings_proxy_testing">Testing…</string>
+    <string name="settings_proxy_save_button">Save Proxy</string>
+    <string name="settings_proxy_saved">Proxy settings saved</string>
+    <string name="settings_proxy_disabled">Proxy disabled</string>
+    <string name="settings_proxy_test_success">Connected (%1$d ms, HTTP %2$d)</string>
+    <string name="settings_proxy_test_failed">Connection failed: %1$s</string>
+    <string name="cd_toggle_password_visibility">Toggle password visibility</string>
+
+    <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
+    <string name="action_add">Add</string>
+    <string name="browser_pause_adblock_site">Pause AdBlock on this site</string>
+    <string name="browser_resume_adblock_site">Resume AdBlock on this site</string>
+    <string name="browser_pause_adblock_tile">Pause on site</string>
+    <string name="browser_adblock_paused_site_desc">AdBlock is paused on %1$s. Tap to resume.</string>
+    <string name="browser_adblock_active_site_desc">Tap to pause AdBlock on this site and reload.</string>
+
+    <string name="settings_adblock_manage_title">Manage Filter Lists &amp; Whitelist</string>
+    <string name="settings_adblock_manage_desc">%1$d filter lists · %2$d custom rules · %3$d whitelisted</string>
+    <string name="settings_adblock_builtin_section">Built-in Protection</string>
+    <string name="settings_adblock_builtin_title">SDM Built-in Filter List</string>
+    <string name="settings_adblock_builtin_status_active">Active · %1$d built-in rules</string>
+    <string name="settings_adblock_builtin_status_paused">Disabled · %1$d built-in rules</string>
+    <string name="settings_adblock_custom_active_summary">Custom active rules: %1$d blocked · %2$d allowed</string>
+    <string name="settings_adblock_subscriptions_section">Custom Filter Subscriptions</string>
+    <string name="settings_adblock_add_list">Add URL</string>
+    <string name="settings_adblock_refresh_all">Refresh All</string>
+    <string name="settings_adblock_subscriptions_empty">No custom filter lists added. Add an EasyList-compatible or hosts-format URL (max 5 MB).</string>
+    <string name="settings_adblock_sub_meta">%1$d rules · Updated %2$s</string>
+    <string name="settings_adblock_sub_not_updated">Not downloaded yet</string>
+    <string name="settings_adblock_add_dialog_title">Add Filter List URL</string>
+    <string name="settings_adblock_add_dialog_name_label">List name (optional)</string>
+    <string name="settings_adblock_add_dialog_name_placeholder">e.g. AdGuard DNS Filter</string>
+    <string name="settings_adblock_add_dialog_url_label">Filter list URL</string>
+    <string name="settings_adblock_add_dialog_url_placeholder">https://example.com/filters.txt</string>
+    <string name="settings_adblock_add_dialog_url_error">Enter a valid http:// or https:// URL</string>
+    <string name="settings_adblock_sub_added">Added %1$s (%2$d rules)</string>
+    <string name="settings_adblock_sub_updated">Updated %1$s (%2$d rules)</string>
+    <string name="settings_adblock_sub_deleted">Removed filter list</string>
+    <string name="settings_adblock_sub_failed">Filter list error: %1$s</string>
+    <string name="settings_adblock_refresh_all_done">Updated %1$d list(s) (%2$d custom rules active)</string>
+    <string name="settings_adblock_refresh_all_partial">Updated %1$d list(s), %2$d failed</string>
+    <string name="settings_adblock_manual_section">Manual Custom Rules</string>
+    <string name="settings_adblock_manual_hint">Supports ||ads.example.com^, @@||safe.example.com^, 0.0.0.0 tracker.com, or domain.com</string>
+    <string name="settings_adblock_manual_placeholder">||ads.example.com^ or @@||safe.example.com^</string>
+    <string name="settings_adblock_manual_empty">No manual rules yet.</string>
+    <string name="settings_adblock_manual_badge_allow">ALLOW</string>
+    <string name="settings_adblock_manual_badge_block">BLOCK</string>
+    <string name="settings_adblock_manual_added">Added rule: %1$s</string>
+    <string name="settings_adblock_manual_invalid">Invalid rule syntax or domain</string>
+    <string name="settings_adblock_manual_removed">Removed rule: %1$s</string>
+    <string name="settings_adblock_whitelist_input_placeholder">example.com</string>
+    <string name="settings_adblock_whitelist_added">Whitelisted %1$s</string>
+    <string name="settings_adblock_whitelist_invalid">Enter a valid domain (e.g. example.com)</string>
+    <string name="cd_refresh_filter_list">Refresh filter list</string>
+    <string name="cd_delete_filter_list">Delete filter list</string>
+    <string name="cd_remove_manual_rule">Remove manual rule</string>
 </resources>

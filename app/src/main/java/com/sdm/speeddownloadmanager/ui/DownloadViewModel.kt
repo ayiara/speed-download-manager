@@ -23,6 +23,7 @@ import com.sdm.speeddownloadmanager.engine.zip.ZipPeekError
 import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import com.sdm.speeddownloadmanager.util.ShareIntentParser
@@ -969,9 +970,11 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         userAgent: String? = null,
         sourcePageUrl: String? = null,
         category: String? = null,
-        targetSubdir: String? = null
+        targetSubdir: String? = null,
+        customHeadersJson: String = ""
     ) {
         val cleanUrl = url.trim()
+        val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
         if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
             showSnackbar(app.getString(R.string.error_invalid_url))
             return
@@ -996,6 +999,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 cookie = cookie,
                 referer = referer,
                 userAgent = userAgent,
+                customHeadersJson = normalizedHeadersJson,
                 sourcePageUrl = sourcePageUrl
             )
             return
@@ -1012,6 +1016,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 cookie = cookie,
                 referer = referer,
                 userAgent = userAgent,
+                customHeadersJson = normalizedHeadersJson,
                 downloadType = DownloadType.DIRECT,
                 sourcePageUrl = sourcePageUrl,
                 category = category,
@@ -1226,9 +1231,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
+        customHeadersJson: String = "",
         sourcePageUrl: String? = null
     ) {
         val cleanUrl = url.trim()
+        val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
+        val parsedCustomHeaders = CustomHeadersParser.parseJson(normalizedHeadersJson)
         if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
             showSnackbar(app.getString(R.string.error_invalid_url))
             return
@@ -1252,7 +1260,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     url = cleanUrl,
                     cookie = cookie,
                     referer = referer,
-                    userAgent = userAgent
+                    userAgent = userAgent,
+                    customHeaders = parsedCustomHeaders
                 )
 
                 when (result) {
@@ -1278,6 +1287,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                                         cookie = cookie,
                                         referer = referer,
                                         userAgent = userAgent,
+                                        customHeadersJson = normalizedHeadersJson,
                                         sourcePageUrl = sourcePageUrl
                                     )
                                 )
@@ -1332,6 +1342,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                                             cookie = cookie,
                                             referer = referer,
                                             userAgent = userAgent,
+                                            customHeadersJson = normalizedHeadersJson,
                                             sourcePageUrl = sourcePageUrl
                                         )
                                     )
@@ -1376,6 +1387,10 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
 
         val isTrimmed = trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec
+        val customHeadersJson = (localFlags.value.hlsDialogState as? HlsDialogState.Ready)
+            ?.customHeadersJson
+            .orEmpty()
+        val parsedCustomHeaders = CustomHeadersParser.parseJson(customHeadersJson)
 
         hlsInspectJob?.cancel()
         hlsInspectJob = viewModelScope.launch {
@@ -1399,7 +1414,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                         explicitAudioPlaylistUrl = cleanAudioUrl,
                         cookie = cookie,
                         referer = referer,
-                        userAgent = userAgent
+                        userAgent = userAgent,
+                        customHeaders = parsedCustomHeaders
                     )
                     val mediaPlaylist = resolved.videoPlaylist
                     val audioPlaylist = resolved.audioPlaylist
@@ -1470,6 +1486,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     cookie = cookie,
                     referer = referer,
                     userAgent = userAgent,
+                    customHeadersJson = customHeadersJson,
                     downloadType = DownloadType.HLS,
                     totalSegments = resolvedTotalSegments,
                     audioPlaylistUrl = resolvedAudioUrl,

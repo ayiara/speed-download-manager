@@ -16,10 +16,15 @@ import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.adblock.SubscriptionOperationResult
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
+import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.ProxyOkHttpFactory
+import com.sdm.speeddownloadmanager.engine.ProxyTestResult
 import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
@@ -88,6 +93,13 @@ sealed interface UpdateDownloadState {
     data class Failed(val errorMessage: String) : UpdateDownloadState
 }
 
+sealed interface ProxyTestUiState {
+    data object Idle : ProxyTestUiState
+    data object Testing : ProxyTestUiState
+    data class Success(val latencyMs: Long, val statusCode: Int) : ProxyTestUiState
+    data class Failure(val errorMessage: String) : ProxyTestUiState
+}
+
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val storageInfo: StorageInfo = StorageInfo(),
@@ -99,7 +111,12 @@ data class SettingsUiState(
     val availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val isBackupBusy: Boolean = false,
-    val pendingRestorePayload: BackupPayload? = null
+    val pendingRestorePayload: BackupPayload? = null,
+    val proxyTestState: ProxyTestUiState = ProxyTestUiState.Idle,
+    val isAdBlockBusy: Boolean = false,
+    val adBlockBusyListIds: Set<String> = emptySet(),
+    val adBlockCustomBlockedCount: Int = 0,
+    val adBlockCustomAllowedCount: Int = 0
 )
 
 private data class SettingsDeviceState(
@@ -112,7 +129,12 @@ private data class SettingsDeviceState(
     val availableUpdate: UpdateCheckResult.UpdateAvailable? = null,
     val updateDownloadState: UpdateDownloadState = UpdateDownloadState.Idle,
     val isBackupBusy: Boolean = false,
-    val pendingRestorePayload: BackupPayload? = null
+    val pendingRestorePayload: BackupPayload? = null,
+    val proxyTestState: ProxyTestUiState = ProxyTestUiState.Idle,
+    val isAdBlockBusy: Boolean = false,
+    val adBlockBusyListIds: Set<String> = emptySet(),
+    val adBlockCustomBlockedCount: Int = 0,
+    val adBlockCustomAllowedCount: Int = 0
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -123,6 +145,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     internal var updateChecker = UpdateChecker(app.okHttpClient)
     private val deviceState = MutableStateFlow(SettingsDeviceState())
     private var updateDownloadJob: Job? = null
+    private var proxyTestJob: Job? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
@@ -139,7 +162,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             availableUpdate = device.availableUpdate,
             updateDownloadState = device.updateDownloadState,
             isBackupBusy = device.isBackupBusy,
-            pendingRestorePayload = device.pendingRestorePayload
+            pendingRestorePayload = device.pendingRestorePayload,
+            proxyTestState = device.proxyTestState,
+            isAdBlockBusy = device.isAdBlockBusy,
+            adBlockBusyListIds = device.adBlockBusyListIds,
+            adBlockCustomBlockedCount = device.adBlockCustomBlockedCount,
+            adBlockCustomAllowedCount = device.adBlockCustomAllowedCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -160,11 +188,15 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val storage = readInternalStorageInfo()
             val ignoringBattery = checkIgnoringBatteryOptimizations()
             val cacheBytes = estimateCleanableCacheBytes()
+            val customBlocked = AdBlocker.customBlockedDomainCount()
+            val customAllowed = AdBlocker.customExceptionDomainCount()
             deviceState.update {
                 it.copy(
                     storageInfo = storage,
                     estimatedCacheBytes = cacheBytes,
-                    isIgnoringBatteryOptimizations = ignoringBattery
+                    isIgnoringBatteryOptimizations = ignoringBattery,
+                    adBlockCustomBlockedCount = customBlocked,
+                    adBlockCustomAllowedCount = customAllowed
                 )
             }
         }
@@ -188,6 +220,69 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setConnectTimeoutSec(value: Int) {
         viewModelScope.launch { settingsRepository.setConnectTimeoutSec(value) }
+    }
+
+    fun saveProxyConfig(config: ProxyConfig, onMessage: (String) -> Unit) {
+        val localizedCtx = LocaleHelper.localizedContext(app)
+        if (config.isEnabled && !config.isValid) {
+            val errRes = if (!config.isHostValid) {
+                R.string.settings_proxy_error_host
+            } else {
+                R.string.settings_proxy_error_port
+            }
+            onMessage(localizedCtx.getString(errRes))
+            return
+        }
+        viewModelScope.launch {
+            settingsRepository.setProxyConfig(config)
+            deviceState.update { it.copy(proxyTestState = ProxyTestUiState.Idle) }
+            val msgRes = if (config.type == ProxyType.NONE) {
+                R.string.settings_proxy_disabled
+            } else {
+                R.string.settings_proxy_saved
+            }
+            onMessage(localizedCtx.getString(msgRes))
+        }
+    }
+
+    fun testProxyConnection(config: ProxyConfig) {
+        if (config.isEnabled && !config.isValid) {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val errRes = if (!config.isHostValid) {
+                R.string.settings_proxy_error_host
+            } else {
+                R.string.settings_proxy_error_port
+            }
+            deviceState.update {
+                it.copy(proxyTestState = ProxyTestUiState.Failure(localizedCtx.getString(errRes)))
+            }
+            return
+        }
+
+        proxyTestJob?.cancel()
+        deviceState.update { it.copy(proxyTestState = ProxyTestUiState.Testing) }
+        proxyTestJob = viewModelScope.launch {
+            val result = ProxyOkHttpFactory.testProxyConnection(
+                baseClient = app.okHttpClient,
+                config = config
+            )
+            deviceState.update {
+                it.copy(
+                    proxyTestState = when (result) {
+                        is ProxyTestResult.Success -> ProxyTestUiState.Success(
+                            latencyMs = result.latencyMs,
+                            statusCode = result.statusCode
+                        )
+                        is ProxyTestResult.Failure -> ProxyTestUiState.Failure(result.errorMessage)
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearProxyTestState() {
+        proxyTestJob?.cancel()
+        deviceState.update { it.copy(proxyTestState = ProxyTestUiState.Idle) }
     }
 
     fun setWifiOnly(enabled: Boolean) {
@@ -228,6 +323,153 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             settingsRepository.clearAdBlockerWhitelist()
             AdBlocker.updateWhitelistedDomains(emptySet())
             onMessage(app.getString(R.string.settings_whitelist_cleared))
+        }
+    }
+
+    fun addAdBlockerWhitelistDomain(rawInput: String, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val normalized = settingsRepository.addAdBlockerWhitelistDomain(rawInput)
+            if (normalized == null) {
+                onMessage(localizedCtx.getString(R.string.settings_adblock_whitelist_invalid))
+            } else {
+                AdBlocker.updateWhitelistedDomains(
+                    settingsRepository.currentSettings.adBlockerWhitelistedDomains + normalized
+                )
+                onMessage(localizedCtx.getString(R.string.settings_adblock_whitelist_added, normalized))
+            }
+        }
+    }
+
+    fun addAdBlockSubscription(name: String, url: String, onMessage: (String) -> Unit) {
+        if (deviceState.value.isAdBlockBusy) return
+        deviceState.update { it.copy(isAdBlockBusy = true) }
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val result = app.adBlockFilterManager.addSubscription(name = name, url = url)
+            syncAdBlockRuleCounts()
+            deviceState.update { it.copy(isAdBlockBusy = false) }
+            when (result) {
+                is SubscriptionOperationResult.Success -> {
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_adblock_sub_added,
+                            result.subscription.name,
+                            result.subscription.ruleCount
+                        )
+                    )
+                }
+                is SubscriptionOperationResult.Failure -> {
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_adblock_sub_failed,
+                            result.reason
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleAdBlockSubscription(id: String, enabled: Boolean) {
+        viewModelScope.launch {
+            app.adBlockFilterManager.setSubscriptionEnabled(id, enabled)
+            syncAdBlockRuleCounts()
+        }
+    }
+
+    fun refreshAdBlockSubscription(id: String, onMessage: (String) -> Unit) {
+        if (id in deviceState.value.adBlockBusyListIds || deviceState.value.isAdBlockBusy) return
+        deviceState.update { it.copy(adBlockBusyListIds = it.adBlockBusyListIds + id) }
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val result = app.adBlockFilterManager.refreshSubscription(id)
+            syncAdBlockRuleCounts()
+            deviceState.update { it.copy(adBlockBusyListIds = it.adBlockBusyListIds - id) }
+            when (result) {
+                is SubscriptionOperationResult.Success -> {
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_adblock_sub_updated,
+                            result.subscription.name,
+                            result.subscription.ruleCount
+                        )
+                    )
+                }
+                is SubscriptionOperationResult.Failure -> {
+                    onMessage(
+                        localizedCtx.getString(
+                            R.string.settings_adblock_sub_failed,
+                            result.reason
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshAllAdBlockSubscriptions(onMessage: (String) -> Unit) {
+        if (deviceState.value.isAdBlockBusy) return
+        deviceState.update { it.copy(isAdBlockBusy = true) }
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val result = app.adBlockFilterManager.refreshAllSubscriptions()
+            syncAdBlockRuleCounts()
+            deviceState.update { it.copy(isAdBlockBusy = false) }
+            val msg = if (result.failedCount > 0) {
+                localizedCtx.getString(
+                    R.string.settings_adblock_refresh_all_partial,
+                    result.updatedCount,
+                    result.failedCount
+                )
+            } else {
+                localizedCtx.getString(
+                    R.string.settings_adblock_refresh_all_done,
+                    result.updatedCount,
+                    result.totalRuleCount
+                )
+            }
+            onMessage(msg)
+        }
+    }
+
+    fun deleteAdBlockSubscription(id: String, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            app.adBlockFilterManager.deleteSubscription(id)
+            syncAdBlockRuleCounts()
+            onMessage(localizedCtx.getString(R.string.settings_adblock_sub_deleted))
+        }
+    }
+
+    fun addAdBlockManualRule(rawInput: String, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val normalized = app.adBlockFilterManager.addManualRule(rawInput)
+            syncAdBlockRuleCounts()
+            if (normalized == null) {
+                onMessage(localizedCtx.getString(R.string.settings_adblock_manual_invalid))
+            } else {
+                onMessage(localizedCtx.getString(R.string.settings_adblock_manual_added, normalized))
+            }
+        }
+    }
+
+    fun removeAdBlockManualRule(rule: String, onMessage: (String) -> Unit) {
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            app.adBlockFilterManager.removeManualRule(rule)
+            syncAdBlockRuleCounts()
+            onMessage(localizedCtx.getString(R.string.settings_adblock_manual_removed, rule))
+        }
+    }
+
+    private fun syncAdBlockRuleCounts() {
+        deviceState.update {
+            it.copy(
+                adBlockCustomBlockedCount = AdBlocker.customBlockedDomainCount(),
+                adBlockCustomAllowedCount = AdBlocker.customExceptionDomainCount()
+            )
         }
     }
 
@@ -613,9 +855,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         payload = payload,
                         settingsRepository = settingsRepository,
                         browserDao = app.database.browserDao()
-                    )
+                    ).also {
+                        runCatching { app.adBlockFilterManager.reloadFromStorage() }
+                    }
                 }
             }
+            syncAdBlockRuleCounts()
 
             if (restoreResult.isSuccess && payload.settings.appLanguage != prevLanguage) {
                 withContext(Dispatchers.Main) {
@@ -695,6 +940,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             settingsRepository.resetToDefaults()
+            runCatching { app.adBlockFilterManager.clearCachedLists() }
+            AdBlocker.updateWhitelistedDomains(emptySet())
+            syncAdBlockRuleCounts()
             if (prevLanguage != AppLanguage.SYSTEM) {
                 withContext(Dispatchers.Main) {
                     LocaleHelper.applyLanguage(app, AppLanguage.SYSTEM, activity)

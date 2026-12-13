@@ -72,11 +72,12 @@ sealed class HlsDialogState {
         val cookie: String? = null,
         val referer: String? = null,
         val userAgent: String? = null,
+        val customHeadersJson: String = "",
         val sourcePageUrl: String? = null,
         val isConfirming: Boolean = false
     ) : HlsDialogState() {
         val hasSessionHeaders: Boolean
-            get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank()
+            get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank() || customHeadersJson.isNotBlank()
     }
 
     data class Error(

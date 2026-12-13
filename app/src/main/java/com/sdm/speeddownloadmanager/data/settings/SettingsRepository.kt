@@ -11,6 +11,10 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.BackupSettings
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +56,8 @@ data class AppSettings(
     val clipboardMonitorEnabled: Boolean = true,
     val adBlockerDefaultEnabled: Boolean = true,
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
+    val adBlockerManualRules: List<String> = emptyList(),
+    val adBlockerSubscriptions: List<AdBlockSubscription> = emptyList(),
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -61,11 +67,25 @@ data class AppSettings(
     val lastUpdateCheckMs: Long = 0L,
     val dismissedUpdateVersion: String? = null,
     val customDownloadTreeUri: String? = null,
-    val customDownloadFolderLabel: String? = null
+    val customDownloadFolderLabel: String? = null,
+    val proxyType: ProxyType = ProxyType.NONE,
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val proxyUsername: String = "",
+    val proxyPassword: String = ""
 ) {
     /** Alias for [autoCategorizeFolders] matching v1.1.0 preference naming. */
     val autoCategorizeEnabled: Boolean
         get() = autoCategorizeFolders
+
+    val proxyConfig: ProxyConfig
+        get() = ProxyConfig(
+            type = proxyType,
+            host = proxyHost,
+            port = proxyPort,
+            username = proxyUsername,
+            password = proxyPassword
+        )
 
     companion object {
         const val MIN_THREADS = 1
@@ -200,6 +220,37 @@ class SettingsRepository(context: Context) {
         dataStore.edit { it.remove(KEY_AD_BLOCKER_WHITELIST) }
     }
 
+    suspend fun addAdBlockerWhitelistDomain(rawDomainOrUrl: String): String? {
+        val normalized = AdBlocker.normalizeWhitelistDomain(rawDomainOrUrl) ?: return null
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_AD_BLOCKER_WHITELIST].orEmpty()
+            prefs[KEY_AD_BLOCKER_WHITELIST] = current + normalized
+        }
+        return normalized
+    }
+
+    suspend fun setAdBlockerManualRules(rules: List<String>) {
+        val clean = rules.mapNotNull { AdBlockRuleParser.normalizeManualRule(it) }.distinct()
+        dataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_MANUAL_RULES)
+            } else {
+                prefs[KEY_AD_BLOCKER_MANUAL_RULES] = clean.joinToString("\n")
+            }
+        }
+    }
+
+    suspend fun setAdBlockerSubscriptions(subscriptions: List<AdBlockSubscription>) {
+        val serialized = AdBlockSubscriptionCodec.serializeList(subscriptions)
+        dataStore.edit { prefs ->
+            if (serialized.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_SUBSCRIPTIONS)
+            } else {
+                prefs[KEY_AD_BLOCKER_SUBSCRIPTIONS] = serialized
+            }
+        }
+    }
+
     suspend fun setWebDarkModeEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_WEB_DARK_MODE] = enabled }
     }
@@ -271,6 +322,33 @@ class SettingsRepository(context: Context) {
         setCustomDownloadFolder(treeUri = null, folderLabel = null)
     }
 
+    suspend fun setProxyConfig(config: ProxyConfig) {
+        val clean = config.sanitizedForStorage()
+        dataStore.edit { prefs ->
+            prefs[KEY_PROXY_TYPE] = clean.type.name
+            if (clean.host.isEmpty()) {
+                prefs.remove(KEY_PROXY_HOST)
+            } else {
+                prefs[KEY_PROXY_HOST] = clean.host
+            }
+            if (clean.port <= 0) {
+                prefs.remove(KEY_PROXY_PORT)
+            } else {
+                prefs[KEY_PROXY_PORT] = clean.port
+            }
+            if (clean.username.isEmpty()) {
+                prefs.remove(KEY_PROXY_USERNAME)
+            } else {
+                prefs[KEY_PROXY_USERNAME] = clean.username
+            }
+            if (clean.password.isEmpty()) {
+                prefs.remove(KEY_PROXY_PASSWORD)
+            } else {
+                prefs[KEY_PROXY_PASSWORD] = clean.password
+            }
+        }
+    }
+
     suspend fun applyBackupSettings(backup: BackupSettings) {
         dataStore.edit { prefs ->
             prefs[KEY_DEFAULT_THREAD_COUNT] = backup.defaultThreadCount
@@ -297,12 +375,63 @@ class SettingsRepository(context: Context) {
             } else {
                 prefs[KEY_AD_BLOCKER_WHITELIST] = cleanWhitelist
             }
+            val cleanManualRules = backup.adBlockerManualRules
+                .mapNotNull { AdBlockRuleParser.normalizeManualRule(it) }
+                .distinct()
+            if (cleanManualRules.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_MANUAL_RULES)
+            } else {
+                prefs[KEY_AD_BLOCKER_MANUAL_RULES] = cleanManualRules.joinToString("\n")
+            }
+            val existingSubsByUrl = AdBlockSubscriptionCodec.parseList(prefs[KEY_AD_BLOCKER_SUBSCRIPTIONS])
+                .associateBy { it.url.trim().lowercase() }
+            val restoredSubs = backup.adBlockerSubscriptions
+                .filter { AdBlockSubscriptionCodec.isValidSubscriptionUrl(it.url) }
+                .distinctBy { it.url.trim().lowercase() }
+                .map { sub ->
+                    val existing = existingSubsByUrl[sub.url.trim().lowercase()]
+                    AdBlockSubscription(
+                        id = existing?.id ?: AdBlockSubscriptionCodec.generateStableId(sub.url),
+                        name = sub.name.trim().ifEmpty { sub.url.trim() },
+                        url = sub.url.trim(),
+                        enabled = sub.enabled,
+                        ruleCount = existing?.ruleCount ?: 0,
+                        lastUpdatedEpochMs = existing?.lastUpdatedEpochMs ?: 0L
+                    )
+                }
+            val serializedSubs = AdBlockSubscriptionCodec.serializeList(restoredSubs)
+            if (serializedSubs.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_SUBSCRIPTIONS)
+            } else {
+                prefs[KEY_AD_BLOCKER_SUBSCRIPTIONS] = serializedSubs
+            }
             prefs[KEY_WEB_DARK_MODE] = backup.webDarkModeEnabled
             prefs[KEY_SOUND_ON_COMPLETE] = backup.soundOnComplete
             prefs[KEY_THEME_MODE] = backup.themeMode.name
             prefs[KEY_USE_DYNAMIC_COLOR] = backup.useDynamicColor
             prefs[KEY_APP_LANGUAGE] = backup.appLanguage.name
             prefs[KEY_NOTIFY_UPDATES] = backup.notifyUpdates
+            prefs[KEY_PROXY_TYPE] = backup.proxyType.name
+            val cleanProxyHost = backup.proxyHost.trim()
+            if (cleanProxyHost.isEmpty()) {
+                prefs.remove(KEY_PROXY_HOST)
+            } else {
+                prefs[KEY_PROXY_HOST] = cleanProxyHost
+            }
+            val cleanProxyPort = backup.proxyPort.coerceIn(0, ProxyConfig.MAX_PORT)
+            if (cleanProxyPort <= 0) {
+                prefs.remove(KEY_PROXY_PORT)
+            } else {
+                prefs[KEY_PROXY_PORT] = cleanProxyPort
+            }
+            val cleanProxyUser = backup.proxyUsername.trim()
+            if (cleanProxyUser.isEmpty()) {
+                prefs.remove(KEY_PROXY_USERNAME)
+            } else {
+                prefs[KEY_PROXY_USERNAME] = cleanProxyUser
+            }
+            // Never restore plaintext proxy password from JSON backup
+            prefs.remove(KEY_PROXY_PASSWORD)
         }
     }
 
@@ -327,6 +456,11 @@ class SettingsRepository(context: Context) {
             AppLanguage.entries.firstOrNull { it.name == name }
         } ?: AppLanguage.SYSTEM
 
+        val proxyTypeName = this[KEY_PROXY_TYPE]
+        val parsedProxyType = proxyTypeName?.let { name ->
+            ProxyType.entries.firstOrNull { it.name == name }
+        } ?: ProxyType.NONE
+
         return AppSettings(
             defaultThreadCount = (this[KEY_DEFAULT_THREAD_COUNT] ?: AppSettings.DEFAULT_THREAD_COUNT)
                 .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
@@ -345,6 +479,15 @@ class SettingsRepository(context: Context) {
             clipboardMonitorEnabled = this[KEY_CLIPBOARD_MONITOR] ?: true,
             adBlockerDefaultEnabled = this[KEY_AD_BLOCKER_DEFAULT] ?: true,
             adBlockerWhitelistedDomains = this[KEY_AD_BLOCKER_WHITELIST].orEmpty(),
+            adBlockerManualRules = this[KEY_AD_BLOCKER_MANUAL_RULES]
+                ?.lineSequence()
+                ?.mapNotNull { AdBlockRuleParser.normalizeManualRule(it) }
+                ?.distinct()
+                ?.toList()
+                .orEmpty(),
+            adBlockerSubscriptions = AdBlockSubscriptionCodec.parseList(
+                this[KEY_AD_BLOCKER_SUBSCRIPTIONS]
+            ),
             webDarkModeEnabled = this[KEY_WEB_DARK_MODE] ?: false,
             soundOnComplete = this[KEY_SOUND_ON_COMPLETE] ?: true,
             themeMode = parsedTheme,
@@ -354,7 +497,12 @@ class SettingsRepository(context: Context) {
             lastUpdateCheckMs = (this[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
             dismissedUpdateVersion = this[KEY_DISMISSED_UPDATE_VERSION],
             customDownloadTreeUri = this[KEY_CUSTOM_DOWNLOAD_TREE_URI]?.takeIf { it.isNotBlank() },
-            customDownloadFolderLabel = this[KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL]?.takeIf { it.isNotBlank() }
+            customDownloadFolderLabel = this[KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL]?.takeIf { it.isNotBlank() },
+            proxyType = parsedProxyType,
+            proxyHost = this[KEY_PROXY_HOST].orEmpty().trim(),
+            proxyPort = (this[KEY_PROXY_PORT] ?: 0).coerceIn(0, ProxyConfig.MAX_PORT),
+            proxyUsername = this[KEY_PROXY_USERNAME].orEmpty().trim(),
+            proxyPassword = this[KEY_PROXY_PASSWORD].orEmpty()
         )
     }
 
@@ -373,6 +521,8 @@ class SettingsRepository(context: Context) {
         private val KEY_CLIPBOARD_MONITOR = booleanPreferencesKey("clipboard_monitor")
         private val KEY_AD_BLOCKER_DEFAULT = booleanPreferencesKey("ad_blocker_default")
         private val KEY_AD_BLOCKER_WHITELIST = stringSetPreferencesKey("ad_blocker_whitelist_domains")
+        private val KEY_AD_BLOCKER_MANUAL_RULES = stringPreferencesKey("ad_blocker_manual_rules")
+        private val KEY_AD_BLOCKER_SUBSCRIPTIONS = stringPreferencesKey("ad_blocker_subscriptions_json")
         private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
         private val KEY_SOUND_ON_COMPLETE = booleanPreferencesKey("sound_on_complete")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
@@ -384,5 +534,10 @@ class SettingsRepository(context: Context) {
         private val KEY_SCHEDULED_START_TIME_MS = longPreferencesKey("scheduled_start_time_ms")
         private val KEY_CUSTOM_DOWNLOAD_TREE_URI = stringPreferencesKey("custom_download_tree_uri")
         private val KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL = stringPreferencesKey("custom_download_folder_label")
+        private val KEY_PROXY_TYPE = stringPreferencesKey("proxy_type")
+        private val KEY_PROXY_HOST = stringPreferencesKey("proxy_host")
+        private val KEY_PROXY_PORT = intPreferencesKey("proxy_port")
+        private val KEY_PROXY_USERNAME = stringPreferencesKey("proxy_username")
+        private val KEY_PROXY_PASSWORD = stringPreferencesKey("proxy_password")
     }
 }

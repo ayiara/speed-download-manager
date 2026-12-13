@@ -95,6 +95,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.ui.settings.AboutScreen
+import com.sdm.speeddownloadmanager.ui.settings.AdBlockManagementScreen
 import com.sdm.speeddownloadmanager.ui.settings.AppearanceLanguageSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.BrowserPrivacySettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.ConnectionsSettingsScreen
@@ -365,12 +366,18 @@ fun SettingsRoute(
                             SettingsDestination.CONNECTIONS -> {
                                 ConnectionsSettingsScreen(
                                     settings = uiState.settings,
+                                    proxyTestState = uiState.proxyTestState,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onDefaultThreadCountChange = viewModel::setDefaultThreadCount,
                                     onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
                                     onSpeedLimitChange = viewModel::setSpeedLimitKBps,
+                                    onSaveProxyConfig = { config ->
+                                        viewModel.saveProxyConfig(config, onShowMessage)
+                                    },
+                                    onTestProxyConnection = viewModel::testProxyConnection,
+                                    onClearProxyTestState = viewModel::clearProxyTestState,
                                     onMaxRetriesChange = viewModel::setMaxRetries,
                                     onConnectTimeoutChange = viewModel::setConnectTimeoutSec
                                 )
@@ -412,6 +419,9 @@ fun SettingsRoute(
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onAdBlockerDefaultChange = viewModel::setAdBlockerDefaultEnabled,
+                                    onOpenAdBlockManagement = {
+                                        handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
+                                    },
                                     onRemoveWhitelistDomain = { domain ->
                                         viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
                                     },
@@ -420,6 +430,43 @@ fun SettingsRoute(
                                     },
                                     onClipboardMonitorChange = viewModel::setClipboardMonitorEnabled,
                                     onSoundOnCompleteChange = viewModel::setSoundOnComplete
+                                )
+                            }
+
+                            SettingsDestination.ADBLOCK_FILTERS -> {
+                                AdBlockManagementScreen(
+                                    uiState = uiState,
+                                    highlightKey = highlightKey,
+                                    onClearHighlight = onClearHighlight,
+                                    onNavigateBack = handleNavigateBack,
+                                    onAddSubscription = { name, url ->
+                                        viewModel.addAdBlockSubscription(name, url, onShowMessage)
+                                    },
+                                    onToggleSubscription = viewModel::toggleAdBlockSubscription,
+                                    onRefreshSubscription = { id ->
+                                        viewModel.refreshAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onRefreshAllSubscriptions = {
+                                        viewModel.refreshAllAdBlockSubscriptions(onShowMessage)
+                                    },
+                                    onDeleteSubscription = { id ->
+                                        viewModel.deleteAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onAddManualRule = { input ->
+                                        viewModel.addAdBlockManualRule(input, onShowMessage)
+                                    },
+                                    onRemoveManualRule = { rule ->
+                                        viewModel.removeAdBlockManualRule(rule, onShowMessage)
+                                    },
+                                    onAddWhitelistDomain = { input ->
+                                        viewModel.addAdBlockerWhitelistDomain(input, onShowMessage)
+                                    },
+                                    onRemoveWhitelistDomain = { domain ->
+                                        viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
+                                    },
+                                    onClearWhitelist = {
+                                        viewModel.clearAdBlockerWhitelist(onShowMessage)
+                                    }
                                 )
                             }
 

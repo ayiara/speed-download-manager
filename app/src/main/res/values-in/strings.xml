@@ -850,4 +850,86 @@
     <string name="settings_backup_restore_success">Memulihkan %1$d pengaturan dan %2$d markah baru (%3$d duplikat dilewati)</string>
     <string name="settings_backup_restore_success_no_dups">Memulihkan %1$d pengaturan dan %2$d markah</string>
     <string name="settings_backup_restore_failed">Gagal menerapkan cadangan.</string>
+
+    <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
+    <string name="dialog_add_advanced_headers">Lanjutan (Header Kustom)</string>
+    <string name="dialog_add_headers_count">%1$d dikonfigurasi</string>
+    <string name="dialog_add_headers_hint">Header HTTP opsional yang dikirim pada unduhan ini (mis. Referer, Cookie, Authorization).</string>
+    <string name="dialog_add_header_name_label">Nama header</string>
+    <string name="dialog_add_header_value_label">Nilai</string>
+    <string name="dialog_add_header_add">Tambah header</string>
+    <string name="dialog_add_header_error_blank_name">Nama header tidak boleh kosong</string>
+    <string name="dialog_add_header_error_invalid">Nama header tidak valid atau mengandung karakter baris baru terlarang</string>
+    <string name="cd_remove_header_row">Hapus header</string>
+
+    <string name="settings_proxy_section">Server Proxy</string>
+    <string name="settings_proxy_title">Proxy Unduhan</string>
+    <string name="settings_proxy_desc">Arahkan lalu lintas unduhan melalui server proxy HTTP atau SOCKS5</string>
+    <string name="settings_proxy_type_none">Tidak Ada</string>
+    <string name="settings_proxy_type_http">HTTP</string>
+    <string name="settings_proxy_type_socks5">SOCKS5</string>
+    <string name="settings_proxy_host_label">Host proxy</string>
+    <string name="settings_proxy_host_placeholder">127.0.0.1 atau proxy.example.com</string>
+    <string name="settings_proxy_port_label">Port</string>
+    <string name="settings_proxy_username_label">Nama pengguna (opsional)</string>
+    <string name="settings_proxy_password_label">Kata sandi (opsional)</string>
+    <string name="settings_proxy_error_host">Masukkan host atau alamat IP yang valid</string>
+    <string name="settings_proxy_error_port">Port harus antara 1 dan 65535</string>
+    <string name="settings_proxy_test_button">Uji Proxy</string>
+    <string name="settings_proxy_testing">Menguji…</string>
+    <string name="settings_proxy_save_button">Simpan Proxy</string>
+    <string name="settings_proxy_saved">Pengaturan proxy disimpan</string>
+    <string name="settings_proxy_disabled">Proxy dinonaktifkan</string>
+    <string name="settings_proxy_test_success">Terhubung (%1$d ms, HTTP %2$d)</string>
+    <string name="settings_proxy_test_failed">Koneksi gagal: %1$s</string>
+    <string name="cd_toggle_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
+
+    <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
+    <string name="action_add">Tambah</string>
+    <string name="browser_pause_adblock_site">Jeda AdBlock di situs ini</string>
+    <string name="browser_resume_adblock_site">Lanjutkan AdBlock di situs ini</string>
+    <string name="browser_pause_adblock_tile">Jeda di situs</string>
+    <string name="browser_adblock_paused_site_desc">AdBlock dijeda di %1$s. Ketuk untuk melanjutkan.</string>
+    <string name="browser_adblock_active_site_desc">Ketuk untuk menjeda AdBlock di situs ini dan muat ulang.</string>
+
+    <string name="settings_adblock_manage_title">Kelola Daftar Filter &amp; Whitelist</string>
+    <string name="settings_adblock_manage_desc">%1$d daftar filter · %2$d aturan kustom · %3$d di-whitelist</string>
+    <string name="settings_adblock_builtin_section">Perlindungan Bawaan</string>
+    <string name="settings_adblock_builtin_title">Daftar Filter Bawaan SDM</string>
+    <string name="settings_adblock_builtin_status_active">Aktif · %1$d aturan bawaan</string>
+    <string name="settings_adblock_builtin_status_paused">Nonaktif · %1$d aturan bawaan</string>
+    <string name="settings_adblock_custom_active_summary">Aturan kustom aktif: %1$d diblokir · %2$d diizinkan</string>
+    <string name="settings_adblock_subscriptions_section">Langganan Daftar Filter Kustom</string>
+    <string name="settings_adblock_add_list">Tambah URL</string>
+    <string name="settings_adblock_refresh_all">Segarkan Semua</string>
+    <string name="settings_adblock_subscriptions_empty">Belum ada daftar filter kustom. Tambahkan URL format EasyList atau hosts (maks. 5 MB).</string>
+    <string name="settings_adblock_sub_meta">%1$d aturan · Diperbarui %2$s</string>
+    <string name="settings_adblock_sub_not_updated">Belum diunduh</string>
+    <string name="settings_adblock_add_dialog_title">Tambah URL Daftar Filter</string>
+    <string name="settings_adblock_add_dialog_name_label">Nama daftar (opsional)</string>
+    <string name="settings_adblock_add_dialog_name_placeholder">mis. AdGuard DNS Filter</string>
+    <string name="settings_adblock_add_dialog_url_label">URL daftar filter</string>
+    <string name="settings_adblock_add_dialog_url_placeholder">https://example.com/filters.txt</string>
+    <string name="settings_adblock_add_dialog_url_error">Masukkan URL http:// atau https:// yang valid</string>
+    <string name="settings_adblock_sub_added">Ditambahkan %1$s (%2$d aturan)</string>
+    <string name="settings_adblock_sub_updated">Diperbarui %1$s (%2$d aturan)</string>
+    <string name="settings_adblock_sub_deleted">Daftar filter dihapus</string>
+    <string name="settings_adblock_sub_failed">Gagal memuat daftar filter: %1$s</string>
+    <string name="settings_adblock_refresh_all_done">%1$d daftar diperbarui (%2$d aturan kustom aktif)</string>
+    <string name="settings_adblock_refresh_all_partial">%1$d daftar diperbarui, %2$d gagal</string>
+    <string name="settings_adblock_manual_section">Aturan Kustom Manual</string>
+    <string name="settings_adblock_manual_hint">Mendukung ||ads.example.com^, @@||safe.example.com^, 0.0.0.0 tracker.com, atau domain.com</string>
+    <string name="settings_adblock_manual_placeholder">||ads.example.com^ atau @@||safe.example.com^</string>
+    <string name="settings_adblock_manual_empty">Belum ada aturan manual.</string>
+    <string name="settings_adblock_manual_badge_allow">IZINKAN</string>
+    <string name="settings_adblock_manual_badge_block">BLOKIR</string>
+    <string name="settings_adblock_manual_added">Aturan ditambahkan: %1$s</string>
+    <string name="settings_adblock_manual_invalid">Sintaks aturan atau domain tidak valid</string>
+    <string name="settings_adblock_manual_removed">Aturan dihapus: %1$s</string>
+    <string name="settings_adblock_whitelist_input_placeholder">example.com</string>
+    <string name="settings_adblock_whitelist_added">%1$s ditambahkan ke whitelist</string>
+    <string name="settings_adblock_whitelist_invalid">Masukkan domain yang valid (mis. example.com)</string>
+    <string name="cd_refresh_filter_list">Segarkan daftar filter</string>
+    <string name="cd_delete_filter_list">Hapus daftar filter</string>
+    <string name="cd_remove_manual_rule">Hapus aturan manual</string>
 </resources>

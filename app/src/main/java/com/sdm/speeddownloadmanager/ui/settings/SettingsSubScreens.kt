@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FileDownload
@@ -37,6 +39,9 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,14 +75,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
+import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.NumericStepperRow
+import com.sdm.speeddownloadmanager.ui.ProxyTestUiState
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -103,12 +113,16 @@ private val SPEED_LIMIT_PRESETS = listOf(
 @Composable
 fun ConnectionsSettingsScreen(
     settings: AppSettings,
+    proxyTestState: ProxyTestUiState,
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onDefaultThreadCountChange: (Int) -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
+    onSaveProxyConfig: (ProxyConfig) -> Unit,
+    onTestProxyConnection: (ProxyConfig) -> Unit,
+    onClearProxyTestState: () -> Unit,
     onMaxRetriesChange: (Int) -> Unit,
     onConnectTimeoutChange: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -123,7 +137,8 @@ fun ConnectionsSettingsScreen(
                 SettingsHighlightKeys.THREADS -> 0
                 SettingsHighlightKeys.CONCURRENT -> 1
                 SettingsHighlightKeys.SPEED_LIMIT -> 2
-                SettingsHighlightKeys.ADVANCED_CONNECTION -> 3
+                SettingsHighlightKeys.PROXY -> 3
+                SettingsHighlightKeys.ADVANCED_CONNECTION -> 4
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -358,7 +373,19 @@ fun ConnectionsSettingsScreen(
                 }
             }
 
-            // Card 4: Advanced Connection Settings (Retry limit & Timeout)
+            // Card 4: Proxy Server Configuration
+            item(key = SettingsHighlightKeys.PROXY) {
+                ProxySettingsCard(
+                    savedConfig = settings.proxyConfig,
+                    proxyTestState = proxyTestState,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.PROXY,
+                    onSaveProxyConfig = onSaveProxyConfig,
+                    onTestProxyConnection = onTestProxyConnection,
+                    onClearProxyTestState = onClearProxyTestState
+                )
+            }
+
+            // Card 5: Advanced Connection Settings (Retry limit & Timeout)
             item(key = SettingsHighlightKeys.ADVANCED_CONNECTION) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSectionLabel(text = stringResource(R.string.settings_advanced_toggle))
@@ -407,6 +434,301 @@ fun ConnectionsSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ProxySettingsCard(
+    savedConfig: ProxyConfig,
+    proxyTestState: ProxyTestUiState,
+    isHighlighted: Boolean,
+    onSaveProxyConfig: (ProxyConfig) -> Unit,
+    onTestProxyConnection: (ProxyConfig) -> Unit,
+    onClearProxyTestState: () -> Unit
+) {
+    var selectedType by remember(savedConfig.type) { mutableStateOf(savedConfig.type) }
+    var hostInput by remember(savedConfig.host) { mutableStateOf(savedConfig.host) }
+    var portInput by remember(savedConfig.port) {
+        mutableStateOf(if (savedConfig.port > 0) savedConfig.port.toString() else "")
+    }
+    var usernameInput by remember(savedConfig.username) { mutableStateOf(savedConfig.username) }
+    var passwordInput by remember(savedConfig.password) { mutableStateOf(savedConfig.password) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var hostError by remember { mutableStateOf<String?>(null) }
+    var portError by remember { mutableStateOf<String?>(null) }
+
+    val hostErrorMsg = stringResource(R.string.settings_proxy_error_host)
+    val portErrorMsg = stringResource(R.string.settings_proxy_error_port)
+
+    fun buildCurrentConfig(): ProxyConfig {
+        val parsedPort = portInput.trim().toIntOrNull() ?: 0
+        return ProxyConfig(
+            type = selectedType,
+            host = hostInput.trim(),
+            port = parsedPort,
+            username = usernameInput.trim(),
+            password = passwordInput
+        )
+    }
+
+    fun validateFields(): ProxyConfig? {
+        val cfg = buildCurrentConfig()
+        if (!cfg.isEnabled) {
+            hostError = null
+            portError = null
+            return cfg
+        }
+        hostError = if (!cfg.isHostValid) hostErrorMsg else null
+        portError = if (!cfg.isPortValid) portErrorMsg else null
+        return if (cfg.isValid) cfg else null
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel(text = stringResource(R.string.settings_proxy_section))
+        SettingsGroupCard(
+            isHighlighted = isHighlighted,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VpnLock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_proxy_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_proxy_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                val proxyTypes = listOf(ProxyType.NONE, ProxyType.HTTP, ProxyType.SOCKS5)
+                val segmentedColors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    proxyTypes.forEachIndexed { index, type ->
+                        val label = when (type) {
+                            ProxyType.NONE -> stringResource(R.string.settings_proxy_type_none)
+                            ProxyType.HTTP -> stringResource(R.string.settings_proxy_type_http)
+                            ProxyType.SOCKS5 -> stringResource(R.string.settings_proxy_type_socks5)
+                        }
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = proxyTypes.size
+                            ),
+                            onClick = {
+                                selectedType = type
+                                hostError = null
+                                portError = null
+                                onClearProxyTestState()
+                                if (type == ProxyType.NONE && savedConfig.isEnabled) {
+                                    onSaveProxyConfig(buildCurrentConfig().copy(type = ProxyType.NONE))
+                                } else if (type != ProxyType.NONE && portInput.isBlank()) {
+                                    portInput = if (type == ProxyType.SOCKS5) {
+                                        ProxyConfig.DEFAULT_SOCKS_PORT.toString()
+                                    } else {
+                                        ProxyConfig.DEFAULT_HTTP_PORT.toString()
+                                    }
+                                }
+                            },
+                            selected = selectedType == type,
+                            colors = segmentedColors
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = selectedType != ProxyType.NONE) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            OutlinedTextField(
+                                value = hostInput,
+                                onValueChange = {
+                                    hostInput = it
+                                    hostError = null
+                                    onClearProxyTestState()
+                                },
+                                label = { Text(stringResource(R.string.settings_proxy_host_label)) },
+                                placeholder = { Text(stringResource(R.string.settings_proxy_host_placeholder)) },
+                                singleLine = true,
+                                isError = hostError != null,
+                                supportingText = hostError?.let { err -> { Text(err) } },
+                                colors = SdmTheme.outlinedTextFieldColors(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = portInput,
+                                onValueChange = { input ->
+                                    portInput = input.filter { it.isDigit() }.take(5)
+                                    portError = null
+                                    onClearProxyTestState()
+                                },
+                                label = { Text(stringResource(R.string.settings_proxy_port_label)) },
+                                singleLine = true,
+                                isError = portError != null,
+                                supportingText = portError?.let { err -> { Text(err) } },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = SdmTheme.outlinedTextFieldColors(),
+                                modifier = Modifier.width(116.dp)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = usernameInput,
+                            onValueChange = {
+                                usernameInput = it
+                                onClearProxyTestState()
+                            },
+                            label = { Text(stringResource(R.string.settings_proxy_username_label)) },
+                            singleLine = true,
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = {
+                                passwordInput = it
+                                onClearProxyTestState()
+                            },
+                            label = { Text(stringResource(R.string.settings_proxy_password_label)) },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(R.string.cd_toggle_password_visibility)
+                                    )
+                                }
+                            },
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val valid = validateFields() ?: return@OutlinedButton
+                                    onTestProxyConnection(valid)
+                                },
+                                enabled = proxyTestState !is ProxyTestUiState.Testing,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (proxyTestState is ProxyTestUiState.Testing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_proxy_testing))
+                                } else {
+                                    Text(stringResource(R.string.settings_proxy_test_button))
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    val valid = validateFields() ?: return@Button
+                                    onSaveProxyConfig(valid)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_proxy_save_button))
+                            }
+                        }
+
+                        when (proxyTestState) {
+                            is ProxyTestUiState.Success -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SdmTheme.colors.successContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_proxy_test_success,
+                                            proxyTestState.latencyMs,
+                                            proxyTestState.statusCode
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = SdmTheme.colors.onSuccessContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            is ProxyTestUiState.Failure -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_proxy_test_failed,
+                                            proxyTestState.errorMessage
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            ProxyTestUiState.Idle,
+                            ProxyTestUiState.Testing -> Unit
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -748,6 +1070,7 @@ fun BrowserPrivacySettingsScreen(
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onAdBlockerDefaultChange: (Boolean) -> Unit,
+    onOpenAdBlockManagement: () -> Unit,
     onRemoveWhitelistDomain: (String) -> Unit,
     onClearWhitelist: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
@@ -802,6 +1125,49 @@ fun BrowserPrivacySettingsScreen(
                         onCheckedChange = onAdBlockerDefaultChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_DEFAULT
                     )
+
+                    SettingsGroupDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenAdBlockManagement)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_adblock_manage_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_adblock_manage_desc,
+                                    settings.adBlockerSubscriptions.size,
+                                    settings.adBlockerManualRules.size,
+                                    settings.adBlockerWhitelistedDomains.size
+                                ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     SettingsGroupDivider()
 

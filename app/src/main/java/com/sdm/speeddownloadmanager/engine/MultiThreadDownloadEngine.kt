@@ -11,6 +11,7 @@ import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -37,7 +38,6 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -101,19 +101,16 @@ class MultiThreadDownloadEngine(
     private val repository: DownloadRepository,
     private val fileExporter: FileExporter,
     private val settingsRepository: SettingsRepository,
-    private val bandwidthLimiter: BandwidthLimiter
+    private val bandwidthLimiter: BandwidthLimiter,
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
 
+    private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
+        DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
+    }
+
     private fun resolveSessionClient(): OkHttpClient {
-        val timeoutSec = settingsRepository.currentSettings.connectTimeoutSec
-            .coerceIn(AppSettings.MIN_CONNECT_TIMEOUT_SEC, AppSettings.MAX_CONNECT_TIMEOUT_SEC)
-        return if (timeoutSec == AppSettings.DEFAULT_CONNECT_TIMEOUT_SEC) {
-            okHttpClient
-        } else {
-            okHttpClient.newBuilder()
-                .connectTimeout(timeoutSec.toLong(), TimeUnit.SECONDS)
-                .build()
-        }
+        return clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
     }
 
     suspend fun downloadTask(
@@ -226,6 +223,7 @@ class MultiThreadDownloadEngine(
 
                 try {
                     val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
+                    val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
                     if (incompleteStates.isNotEmpty()) {
                         runAdaptiveWorkerPool(
                             sessionClient = sessionClient,
@@ -234,6 +232,7 @@ class MultiThreadDownloadEngine(
                             cookie = initialTask.cookie,
                             referer = initialTask.referer,
                             userAgent = initialTask.userAgent,
+                            customHeaders = customHeaders,
                             tempFile = tempFile,
                             trackedChunks = trackedChunks,
                             incompleteStates = incompleteStates,
@@ -322,6 +321,7 @@ class MultiThreadDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         tempFile: File,
         trackedChunks: CopyOnWriteArrayList<TrackedChunkState>,
         incompleteStates: List<TrackedChunkState>,
@@ -476,6 +476,7 @@ class MultiThreadDownloadEngine(
                     cookie = cookie,
                     referer = referer,
                     userAgent = userAgent,
+                    customHeaders = customHeaders,
                     tempFile = tempFile,
                     chunkState = nextChunk,
                     stateLock = queueMutex,
@@ -717,6 +718,7 @@ class MultiThreadDownloadEngine(
             cookie = task.cookie,
             referer = task.referer,
             userAgent = task.userAgent,
+            customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson),
             client = sessionClient
         )
         val totalBytes = probe.totalBytes
@@ -860,6 +862,7 @@ class MultiThreadDownloadEngine(
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
+        customHeaders: Map<String, String> = emptyMap(),
         client: OkHttpClient = resolveSessionClient()
     ): ProbeResult {
         var totalBytes = -1L
@@ -872,7 +875,12 @@ class MultiThreadDownloadEngine(
             .head()
             .header("Accept-Encoding", "identity")
             .header("Cache-Control", "no-cache")
-            .applySessionHeaders(cookie = cookie, referer = referer, userAgent = userAgent)
+            .applySessionHeaders(
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                customHeaders = customHeaders
+            )
             .build()
 
         val headCall = client.newCall(headRequest)
@@ -901,10 +909,15 @@ class MultiThreadDownloadEngine(
             val rangeProbeRequest = Request.Builder()
                 .url(url)
                 .get()
-                .header("Range", "bytes=0-0")
                 .header("Accept-Encoding", "identity")
                 .header("Cache-Control", "no-cache")
-                .applySessionHeaders(cookie = cookie, referer = referer, userAgent = userAgent)
+                .applySessionHeaders(
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    customHeaders = customHeaders
+                )
+                .header("Range", "bytes=0-0")
                 .build()
 
             val probeCall = client.newCall(rangeProbeRequest)
@@ -984,6 +997,7 @@ class MultiThreadDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         tempFile: File,
         chunkState: TrackedChunkState,
         stateLock: Mutex,
@@ -1011,6 +1025,7 @@ class MultiThreadDownloadEngine(
                     cookie = cookie,
                     referer = referer,
                     userAgent = userAgent,
+                    customHeaders = customHeaders,
                     tempFile = tempFile,
                     chunkState = chunkState,
                     stateLock = stateLock,
@@ -1090,6 +1105,7 @@ class MultiThreadDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String>,
         tempFile: File,
         chunkState: TrackedChunkState,
         stateLock: Mutex,
@@ -1129,7 +1145,12 @@ class MultiThreadDownloadEngine(
             .get()
             .header("Accept-Encoding", "identity")
             .header("Cache-Control", "no-cache")
-            .applySessionHeaders(cookie = cookie, referer = referer, userAgent = userAgent)
+            .applySessionHeaders(
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                customHeaders = customHeaders
+            )
 
         if (isRetry) {
             requestBuilder.header("Connection", "close")
@@ -1413,13 +1434,15 @@ class MultiThreadDownloadEngine(
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Request.Builder {
         val sanitizedUserAgent = sanitizeHeaderValue(userAgent)
             ?: BrowserUserAgentProvider.getMobileUserAgent(context)
         header("User-Agent", sanitizedUserAgent)
         sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
         sanitizeHeaderValue(referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
     }
 

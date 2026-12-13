@@ -3,11 +3,13 @@ package com.sdm.speeddownloadmanager.util
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -55,13 +57,29 @@ class BackupManagerTest {
             clipboardMonitorEnabled = false,
             adBlockerDefaultEnabled = false,
             adBlockerWhitelistedDomains = setOf("example.com", "docs.android.com"),
+            adBlockerManualRules = listOf("||ads.custom.test^", "@@||safe.custom.test^"),
+            adBlockerSubscriptions = listOf(
+                AdBlockSubscription(
+                    id = "sub_1",
+                    name = "EasyList Sample",
+                    url = "https://filters.example.com/easylist.txt",
+                    enabled = true,
+                    ruleCount = 42,
+                    lastUpdatedEpochMs = 1_735_000_000_000L
+                )
+            ),
             webDarkModeEnabled = true,
             soundOnComplete = false,
             themeMode = AppThemeMode.DARK,
             useDynamicColor = true,
             appLanguage = AppLanguage.INDONESIAN,
             notifyUpdates = false,
-            // Transient / device-local fields that must NEVER be exported
+            proxyType = ProxyType.HTTP,
+            proxyHost = "proxy.example.com",
+            proxyPort = 8080,
+            proxyUsername = "proxyuser",
+            // Sensitive secret & transient/device-local fields that must NEVER be exported
+            proxyPassword = "UltraSecretProxyPassword123!",
             lastUpdateCheckMs = 1_700_000_000_000L,
             dismissedUpdateVersion = "1.9.9",
             customDownloadTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FSecret",
@@ -79,12 +97,14 @@ class BackupManagerTest {
             exportedAtEpochMs = 1_735_689_600_000L // 2025-01-01T00:00:00Z
         )
 
-        // Ensure transient / device-local keys are never serialized
+        // Ensure transient, device-local, and sensitive secret keys are never serialized
         assertFalse(json.contains("customDownloadTreeUri"))
         assertFalse(json.contains("customDownloadFolderLabel"))
         assertFalse(json.contains("lastUpdateCheckMs"))
         assertFalse(json.contains("dismissedUpdateVersion"))
         assertFalse(json.contains("Download/Secret"))
+        assertFalse(json.contains("proxyPassword"))
+        assertFalse(json.contains("UltraSecretProxyPassword123!"))
 
         val parsed = BackupManager.parse(json)
         assertTrue("Expected BackupParseResult.Success, got $parsed", parsed is BackupParseResult.Success)
@@ -108,12 +128,21 @@ class BackupManagerTest {
         assertEquals(false, restored.clipboardMonitorEnabled)
         assertEquals(false, restored.adBlockerDefaultEnabled)
         assertEquals(setOf("example.com", "docs.android.com"), restored.adBlockerWhitelistedDomains)
+        assertEquals(listOf("||ads.custom.test^", "@@||safe.custom.test^"), restored.adBlockerManualRules)
+        assertEquals(1, restored.adBlockerSubscriptions.size)
+        assertEquals("EasyList Sample", restored.adBlockerSubscriptions[0].name)
+        assertEquals("https://filters.example.com/easylist.txt", restored.adBlockerSubscriptions[0].url)
+        assertEquals(true, restored.adBlockerSubscriptions[0].enabled)
         assertEquals(true, restored.webDarkModeEnabled)
         assertEquals(false, restored.soundOnComplete)
         assertEquals(AppThemeMode.DARK, restored.themeMode)
         assertEquals(true, restored.useDynamicColor)
         assertEquals(AppLanguage.INDONESIAN, restored.appLanguage)
         assertEquals(false, restored.notifyUpdates)
+        assertEquals(ProxyType.HTTP, restored.proxyType)
+        assertEquals("proxy.example.com", restored.proxyHost)
+        assertEquals(8080, restored.proxyPort)
+        assertEquals("proxyuser", restored.proxyUsername)
 
         assertEquals(2, payload.bookmarks.size)
         assertEquals("Kotlin Docs", payload.bookmarks[0].title)

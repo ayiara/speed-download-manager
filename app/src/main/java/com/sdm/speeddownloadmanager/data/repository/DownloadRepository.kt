@@ -12,6 +12,7 @@ import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +54,7 @@ class DownloadRepository(
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
+        customHeadersJson: String = "",
         downloadType: DownloadType = DownloadType.DIRECT,
         totalSegments: Int = 0,
         audioPlaylistUrl: String? = null,
@@ -123,6 +125,7 @@ class DownloadRepository(
             cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
             referer = referer?.trim()?.takeIf { it.isNotEmpty() },
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            customHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson),
             downloadType = downloadType,
             totalSegments = totalSegments.coerceAtLeast(0),
             completedSegments = 0,

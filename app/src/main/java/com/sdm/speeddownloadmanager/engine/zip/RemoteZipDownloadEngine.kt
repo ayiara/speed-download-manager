@@ -13,11 +13,13 @@ import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +37,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
@@ -51,8 +52,13 @@ class RemoteZipDownloadEngine(
     private val repository: DownloadRepository,
     private val fileExporter: FileExporter,
     private val settingsRepository: SettingsRepository,
-    private val bandwidthLimiter: BandwidthLimiter
+    private val bandwidthLimiter: BandwidthLimiter,
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
+
+    private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
+        DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
+    }
 
     suspend fun downloadTask(
         taskId: Long,
@@ -81,9 +87,7 @@ class RemoteZipDownloadEngine(
 
         val settings = settingsRepository.currentSettings
         val maxRetries = settings.maxRetries.coerceIn(1, 10)
-        val client = okHttpClient.newBuilder()
-            .connectTimeout(settings.connectTimeoutSec.toLong(), TimeUnit.SECONDS)
-            .build()
+        val client = clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
 
         val tempFile = task.tempFilePath
             .takeIf { it.isNotBlank() }
@@ -482,6 +486,11 @@ class RemoteZipDownloadEngine(
         header("Cache-Control", "no-cache")
         MultiThreadDownloadEngine.sanitizeHeaderValue(task.cookie)?.let { header("Cookie", it) }
         MultiThreadDownloadEngine.sanitizeHeaderValue(task.referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(
+            this,
+            CustomHeadersParser.parseJson(task.customHeadersJson),
+            skipProtectedHeaders = true
+        )
         return this
     }
 

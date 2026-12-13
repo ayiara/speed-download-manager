@@ -1821,7 +1821,9 @@ private fun createConfiguredWebView(
                     }
                 }
 
-                if (viewModel.isAdBlockerEffectiveForTab(tabId) && AdBlocker.shouldBlockResource(reqUrl)) {
+                if (viewModel.isAdBlockerEffectiveForTab(tabId) &&
+                    AdBlocker.shouldBlockResource(reqUrl, viewModel.pageUrlSnapshot(tabId))
+                ) {
                     viewModel.onAdBlocked(tabId)
                     AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId]: $reqUrl")
                     return AdBlocker.emptyWebResourceResponse()

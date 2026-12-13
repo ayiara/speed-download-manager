@@ -9,6 +9,7 @@ enum class SettingsDestination {
     NETWORK_POWER,
     APPEARANCE_LANGUAGE,
     BROWSER_PRIVACY,
+    ADBLOCK_FILTERS,
     STORAGE_DATA,
     ABOUT
 }
@@ -25,6 +26,7 @@ object SettingsHighlightKeys {
     const val THREADS = "threads"
     const val CONCURRENT = "concurrent"
     const val SPEED_LIMIT = "speed_limit"
+    const val PROXY = "proxy"
     const val ADVANCED_CONNECTION = "advanced_connection"
     const val WIFI_ONLY = "wifi_only"
     const val AUTO_RESUME = "auto_resume"
@@ -34,6 +36,7 @@ object SettingsHighlightKeys {
     const val DYNAMIC_COLOR = "dynamic_color"
     const val LANGUAGE = "language"
     const val ADBLOCK_DEFAULT = "adblock_default"
+    const val ADBLOCK_FILTERS = "adblock_filters"
     const val ADBLOCK_WHITELIST = "adblock_whitelist"
     const val CLIPBOARD = "clipboard"
     const val NOTIFICATION_SOUND = "notification_sound"
@@ -71,6 +74,13 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
         keywords = listOf("speed", "kecepatan", "limit", "limiter", "batas", "bandwidth", "throttle", "kbps", "mbps", "unlimited")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.PROXY,
+        titleRes = R.string.settings_proxy_title,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("proxy", "socks", "socks5", "http", "host", "port", "auth", "tunnel", "server")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.ADVANCED_CONNECTION,
@@ -142,11 +152,18 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("adblock", "adblocker", "ads", "iklan", "popup", "pop-up", "browser", "privacy", "privasi", "tracker")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.ADBLOCK_FILTERS,
+        titleRes = R.string.settings_adblock_manage_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.ADBLOCK_FILTERS,
+        keywords = listOf("adblock", "filter", "list", "lists", "subscription", "easylist", "hosts", "rules", "aturan", "daftar", "blokir", "iklan")
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.ADBLOCK_WHITELIST,
         titleRes = R.string.settings_whitelist_title,
         categoryTitleRes = R.string.settings_hub_browser_title,
-        destination = SettingsDestination.BROWSER_PRIVACY,
-        keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow")
+        destination = SettingsDestination.ADBLOCK_FILTERS,
+        keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow", "pause", "jeda")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLIPBOARD,

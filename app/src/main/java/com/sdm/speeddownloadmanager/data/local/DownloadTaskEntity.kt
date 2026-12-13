@@ -26,6 +26,7 @@ data class DownloadTaskEntity(
     val cookie: String? = null,
     val referer: String? = null,
     val userAgent: String? = null,
+    val customHeadersJson: String = "",
     val downloadType: DownloadType = DownloadType.DIRECT,
     val totalSegments: Int = 0,
     val completedSegments: Int = 0,

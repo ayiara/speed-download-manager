@@ -246,7 +246,8 @@ fun DownloadListScreen(
         userAgent: String?,
         sourcePageUrl: String?,
         category: String?,
-        targetSubdir: String?
+        targetSubdir: String?,
+        customHeadersJson: String
     ) -> Unit,
     onClipboardDownloadClick: () -> Unit,
     onClipboardDismissClick: () -> Unit,
@@ -2441,7 +2442,7 @@ private fun DownloadListScreenPreview() {
             onSelectTab = {},
             onOpenAddDialog = {},
             onDismissAddDialog = {},
-            onConfirmAddDownload = { _, _, _, _, _, _, _, _, _ -> },
+            onConfirmAddDownload = { _, _, _, _, _, _, _, _, _, _ -> },
             onClipboardDownloadClick = {},
             onClipboardDismissClick = {},
             onPauseClick = {},
