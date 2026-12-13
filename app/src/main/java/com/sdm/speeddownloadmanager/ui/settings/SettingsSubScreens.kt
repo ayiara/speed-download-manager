@@ -1,0 +1,1201 @@
+package com.sdm.speeddownloadmanager.ui.settings
+
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.data.settings.AppLanguage
+import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.ui.FormatUtils
+import com.sdm.speeddownloadmanager.ui.NumericStepperRow
+import com.sdm.speeddownloadmanager.ui.SettingsUiState
+import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
+import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
+import com.sdm.speeddownloadmanager.ui.theme.tabular
+import kotlinx.coroutines.delay
+
+private data class SpeedPreset(val label: String, val kbps: Int)
+
+private val SPEED_LIMIT_PRESETS = listOf(
+    SpeedPreset("256 KB/s", 256),
+    SpeedPreset("512 KB/s", 512),
+    SpeedPreset("1 MB/s", 1024),
+    SpeedPreset("2 MB/s", 2048),
+    SpeedPreset("5 MB/s", 5120),
+    SpeedPreset("10 MB/s", 10240)
+)
+
+// =============================================================================
+// 1. Connections & Speed Sub-Page
+// =============================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ConnectionsSettingsScreen(
+    settings: AppSettings,
+    highlightKey: String?,
+    onClearHighlight: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onDefaultThreadCountChange: (Int) -> Unit,
+    onMaxConcurrentChange: (Int) -> Unit,
+    onSpeedLimitChange: (Int) -> Unit,
+    onMaxRetriesChange: (Int) -> Unit,
+    onConnectTimeoutChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    var activeHighlight by remember { mutableStateOf(highlightKey) }
+
+    LaunchedEffect(highlightKey) {
+        if (highlightKey != null) {
+            activeHighlight = highlightKey
+            val targetIndex = when (highlightKey) {
+                SettingsHighlightKeys.THREADS -> 0
+                SettingsHighlightKeys.CONCURRENT -> 1
+                SettingsHighlightKeys.SPEED_LIMIT -> 2
+                SettingsHighlightKeys.ADVANCED_CONNECTION -> 3
+                else -> -1
+            }
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            delay(1_600L)
+            activeHighlight = null
+            onClearHighlight()
+        }
+    }
+
+    var lastNonZeroSpeedKBps by remember {
+        mutableIntStateOf(if (settings.speedLimitKBps > 0) settings.speedLimitKBps else 1024)
+    }
+    LaunchedEffect(settings.speedLimitKBps) {
+        if (settings.speedLimitKBps > 0) {
+            lastNonZeroSpeedKBps = settings.speedLimitKBps
+        }
+    }
+
+    var customSpeedInput by remember(settings.speedLimitKBps) {
+        mutableStateOf(
+            if (settings.speedLimitKBps > 0) settings.speedLimitKBps.toString() else ""
+        )
+    }
+    var customSpeedError by remember { mutableStateOf<String?>(null) }
+    val minSpeedErrorMsg = stringResource(R.string.settings_speed_custom_error)
+
+    SettingsSubPageScaffold(
+        title = stringResource(R.string.settings_hub_connections_title),
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Card 1: Default Threads (Preset Chips 1, 4, 8, 16 + Stepper -/+)
+            item(key = SettingsHighlightKeys.THREADS) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.THREADS,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    ThreadSelectorControl(
+                        threadCount = settings.defaultThreadCount,
+                        onThreadCountChange = onDefaultThreadCountChange,
+                        title = stringResource(R.string.settings_default_threads),
+                        helperText = stringResource(R.string.settings_default_threads_desc)
+                    )
+                }
+            }
+
+            // Card 2: Max Concurrent Downloads (Segmented Button 1..5)
+            item(key = SettingsHighlightKeys.CONCURRENT) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.CONCURRENT,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_max_concurrent),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = settings.maxConcurrentDownloads.toString(),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        val options = (AppSettings.MIN_CONCURRENT..AppSettings.MAX_CONCURRENT).toList()
+                        val segmentedColors = SdmTheme.segmentedButtonColors()
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            options.forEachIndexed { index, count ->
+                                val isSelected = settings.maxConcurrentDownloads == count
+                                SegmentedButton(
+                                    selected = isSelected,
+                                    onClick = { onMaxConcurrentChange(count) },
+                                    colors = segmentedColors,
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = options.size
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = count.toString(),
+                                            style = MaterialTheme.typography.labelLarge.tabular(),
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = stringResource(R.string.settings_max_concurrent_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Card 3: Global Speed Limit (Switch + Preset Chips + Custom Input)
+            item(key = SettingsHighlightKeys.SPEED_LIMIT) {
+                val isSpeedLimitEnabled = settings.speedLimitKBps > 0
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.SPEED_LIMIT
+                ) {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_speed_limit),
+                        subtitle = if (isSpeedLimitEnabled) {
+                            stringResource(
+                                R.string.settings_speed_limit_active,
+                                formatSpeedLimit(settings.speedLimitKBps)
+                            )
+                        } else {
+                            stringResource(R.string.settings_speed_limit_unlimited)
+                        },
+                        checked = isSpeedLimitEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                onSpeedLimitChange(lastNonZeroSpeedKBps.coerceAtLeast(64))
+                            } else {
+                                onSpeedLimitChange(0)
+                            }
+                        }
+                    )
+
+                    AnimatedVisibility(visible = isSpeedLimitEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
+
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SPEED_LIMIT_PRESETS.forEach { preset ->
+                                    val isSelected = settings.speedLimitKBps == preset.kbps
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            customSpeedError = null
+                                            onSpeedLimitChange(preset.kbps)
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = isSelected,
+                                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                            selectedBorderColor = MaterialTheme.colorScheme.primary,
+                                            borderWidth = 1.dp,
+                                            selectedBorderWidth = 1.dp
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.labelMedium.tabular(),
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = customSpeedInput,
+                                    onValueChange = { input ->
+                                        val digitsOnly = input.filter { it.isDigit() }.take(6)
+                                        customSpeedInput = digitsOnly
+                                        customSpeedError = null
+                                    },
+                                    label = { Text(stringResource(R.string.settings_speed_custom_label)) },
+                                    placeholder = { Text(stringResource(R.string.settings_speed_custom_placeholder)) },
+                                    singleLine = true,
+                                    isError = customSpeedError != null,
+                                    supportingText = customSpeedError?.let { err -> { Text(err) } },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    colors = SdmTheme.outlinedTextFieldColors(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val parsed = customSpeedInput.toIntOrNull()
+                                        if (parsed == null || parsed < 16) {
+                                            customSpeedError = minSpeedErrorMsg
+                                        } else {
+                                            customSpeedError = null
+                                            onSpeedLimitChange(
+                                                parsed.coerceAtMost(AppSettings.MAX_SPEED_LIMIT_KBPS)
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Text(stringResource(R.string.action_apply))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Advanced Connection Settings (Retry limit & Timeout)
+            item(key = SettingsHighlightKeys.ADVANCED_CONNECTION) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsSectionLabel(text = stringResource(R.string.settings_advanced_toggle))
+                    SettingsGroupCard(
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.ADVANCED_CONNECTION,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            NumericStepperRow(
+                                title = stringResource(R.string.settings_max_retries),
+                                valueLabel = stringResource(
+                                    R.string.settings_max_retries_value,
+                                    settings.maxRetries
+                                ),
+                                subtitle = stringResource(R.string.settings_max_retries_desc),
+                                value = settings.maxRetries,
+                                minValue = AppSettings.MIN_RETRIES,
+                                maxValue = AppSettings.MAX_RETRIES,
+                                step = 1,
+                                onValueChange = onMaxRetriesChange
+                            )
+
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
+
+                            NumericStepperRow(
+                                title = stringResource(R.string.settings_connect_timeout),
+                                valueLabel = stringResource(
+                                    R.string.settings_connect_timeout_value,
+                                    settings.connectTimeoutSec
+                                ),
+                                subtitle = stringResource(R.string.settings_connect_timeout_desc),
+                                value = settings.connectTimeoutSec,
+                                minValue = AppSettings.MIN_CONNECT_TIMEOUT_SEC,
+                                maxValue = AppSettings.MAX_CONNECT_TIMEOUT_SEC,
+                                step = 5,
+                                onValueChange = onConnectTimeoutChange
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+// =============================================================================
+// 2. Network & Power Sub-Page
+// =============================================================================
+@Composable
+fun NetworkPowerSettingsScreen(
+    uiState: SettingsUiState,
+    highlightKey: String?,
+    onClearHighlight: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit,
+    onAutoResumeNetworkChange: (Boolean) -> Unit,
+    onPauseLowBatteryChange: (Boolean) -> Unit,
+    onOpenBatteryOptimizationSettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val settings = uiState.settings
+    val listState = rememberLazyListState()
+    var activeHighlight by remember { mutableStateOf(highlightKey) }
+
+    LaunchedEffect(highlightKey) {
+        if (highlightKey != null) {
+            activeHighlight = highlightKey
+            val targetIndex = when (highlightKey) {
+                SettingsHighlightKeys.WIFI_ONLY,
+                SettingsHighlightKeys.AUTO_RESUME,
+                SettingsHighlightKeys.LOW_BATTERY -> 0
+                SettingsHighlightKeys.BATTERY_OPTIMIZATION -> 1
+                else -> -1
+            }
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            delay(1_600L)
+            activeHighlight = null
+            onClearHighlight()
+        }
+    }
+
+    SettingsSubPageScaffold(
+        title = stringResource(R.string.settings_hub_network_title),
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "network_toggles") {
+                SettingsGroupCard {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_wifi_only),
+                        subtitle = stringResource(R.string.settings_wifi_only_desc),
+                        checked = settings.wifiOnly,
+                        onCheckedChange = onWifiOnlyChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.WIFI_ONLY
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_auto_resume),
+                        subtitle = stringResource(R.string.settings_auto_resume_desc),
+                        checked = settings.autoResumeOnNetworkRestore,
+                        onCheckedChange = onAutoResumeNetworkChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.AUTO_RESUME
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_low_battery),
+                        subtitle = stringResource(R.string.settings_low_battery_desc),
+                        checked = settings.pauseOnLowBattery,
+                        onCheckedChange = onPauseLowBatteryChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.LOW_BATTERY
+                    )
+                }
+            }
+
+            item(key = SettingsHighlightKeys.BATTERY_OPTIMIZATION) {
+                val isUnrestricted = uiState.isIgnoringBatteryOptimizations
+                val batteryBg = if (isUnrestricted) {
+                    SdmTheme.colors.successContainer
+                } else {
+                    SdmTheme.colors.warningContainer
+                }
+                val batteryFg = if (isUnrestricted) {
+                    SdmTheme.colors.onSuccessContainer
+                } else {
+                    SdmTheme.colors.onWarningContainer
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = batteryBg,
+                    border = BorderStroke(
+                        width = if (activeHighlight == SettingsHighlightKeys.BATTERY_OPTIMIZATION) 1.5.dp else 1.dp,
+                        color = if (activeHighlight == SettingsHighlightKeys.BATTERY_OPTIMIZATION) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            batteryFg.copy(alpha = 0.25f)
+                        }
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isUnrestricted) {
+                                    Icons.Rounded.BatteryChargingFull
+                                } else {
+                                    Icons.Rounded.BatteryAlert
+                                },
+                                contentDescription = null,
+                                tint = batteryFg,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_battery_opt_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = batteryFg
+                                )
+                                Text(
+                                    text = if (isUnrestricted) {
+                                        stringResource(R.string.settings_battery_opt_unrestricted)
+                                    } else {
+                                        stringResource(R.string.settings_battery_opt_restricted)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = batteryFg.copy(alpha = 0.92f)
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenBatteryOptimizationSettings,
+                            border = BorderStroke(1.dp, batteryFg.copy(alpha = 0.65f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = batteryFg.copy(alpha = 0.12f),
+                                contentColor = batteryFg
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_battery_opt_action),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+// =============================================================================
+// 3. Appearance & Language Sub-Page
+// =============================================================================
+@Composable
+fun AppearanceLanguageSettingsScreen(
+    settings: AppSettings,
+    highlightKey: String?,
+    onClearHighlight: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    onUseDynamicColorChange: (Boolean) -> Unit,
+    onAppLanguageChange: (AppLanguage) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    var activeHighlight by remember { mutableStateOf(highlightKey) }
+
+    LaunchedEffect(highlightKey) {
+        if (highlightKey != null) {
+            activeHighlight = highlightKey
+            val targetIndex = when (highlightKey) {
+                SettingsHighlightKeys.THEME,
+                SettingsHighlightKeys.DYNAMIC_COLOR -> 0
+                SettingsHighlightKeys.LANGUAGE -> 1
+                else -> -1
+            }
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            delay(1_600L)
+            activeHighlight = null
+            onClearHighlight()
+        }
+    }
+
+    SettingsSubPageScaffold(
+        title = stringResource(R.string.settings_hub_appearance_title),
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Card 1: Theme & Material You
+            item(key = SettingsHighlightKeys.THEME) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.THEME
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_theme_label),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        val modes = AppThemeMode.entries
+                        val segmentedColors = SdmTheme.segmentedButtonColors()
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            modes.forEachIndexed { index, mode ->
+                                val isSelected = settings.themeMode == mode
+                                SegmentedButton(
+                                    selected = isSelected,
+                                    onClick = { onThemeModeChange(mode) },
+                                    colors = segmentedColors,
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = modes.size
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = themeModeLabel(mode),
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SettingsGroupDivider()
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_dynamic_color),
+                            subtitle = stringResource(R.string.settings_dynamic_color_desc),
+                            checked = settings.useDynamicColor,
+                            onCheckedChange = onUseDynamicColorChange,
+                            isHighlighted = activeHighlight == SettingsHighlightKeys.DYNAMIC_COLOR
+                        )
+                    }
+                }
+            }
+
+            // Card 2: App Language
+            item(key = SettingsHighlightKeys.LANGUAGE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.LANGUAGE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_language_label),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        val languages = AppLanguage.entries
+                        val langSegmentedColors = SdmTheme.segmentedButtonColors()
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            languages.forEachIndexed { index, lang ->
+                                val isSelected = settings.appLanguage == lang
+                                SegmentedButton(
+                                    selected = isSelected,
+                                    onClick = { onAppLanguageChange(lang) },
+                                    colors = langSegmentedColors,
+                                    shape = SegmentedButtonDefaults.itemShape(
+                                        index = index,
+                                        count = languages.size
+                                    ),
+                                    label = {
+                                        Text(
+                                            text = appLanguageLabel(lang),
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+// =============================================================================
+// 4. Browser & Privacy Sub-Page
+// =============================================================================
+@Composable
+fun BrowserPrivacySettingsScreen(
+    settings: AppSettings,
+    highlightKey: String?,
+    onClearHighlight: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onAdBlockerDefaultChange: (Boolean) -> Unit,
+    onRemoveWhitelistDomain: (String) -> Unit,
+    onClearWhitelist: () -> Unit,
+    onClipboardMonitorChange: (Boolean) -> Unit,
+    onSoundOnCompleteChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    var activeHighlight by remember { mutableStateOf(highlightKey) }
+
+    LaunchedEffect(highlightKey) {
+        if (highlightKey != null) {
+            activeHighlight = highlightKey
+            val targetIndex = when (highlightKey) {
+                SettingsHighlightKeys.ADBLOCK_DEFAULT,
+                SettingsHighlightKeys.CLIPBOARD,
+                SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
+                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 1
+                else -> -1
+            }
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            delay(1_600L)
+            activeHighlight = null
+            onClearHighlight()
+        }
+    }
+
+    val sortedWhitelist = remember(settings.adBlockerWhitelistedDomains) {
+        settings.adBlockerWhitelistedDomains.sorted()
+    }
+
+    SettingsSubPageScaffold(
+        title = stringResource(R.string.settings_hub_browser_title),
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item(key = "browser_privacy_toggles") {
+                SettingsGroupCard {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_adblock_default),
+                        subtitle = stringResource(R.string.settings_adblock_default_desc),
+                        checked = settings.adBlockerDefaultEnabled,
+                        onCheckedChange = onAdBlockerDefaultChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_DEFAULT
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_clipboard_monitor),
+                        subtitle = stringResource(R.string.settings_clipboard_monitor_desc),
+                        checked = settings.clipboardMonitorEnabled,
+                        onCheckedChange = onClipboardMonitorChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.CLIPBOARD
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_sound_complete),
+                        subtitle = stringResource(R.string.settings_sound_complete_desc),
+                        checked = settings.soundOnComplete,
+                        onCheckedChange = onSoundOnCompleteChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.NOTIFICATION_SOUND
+                    )
+                }
+            }
+
+            // AdBlock Whitelist Management Card
+            item(key = SettingsHighlightKeys.ADBLOCK_WHITELIST) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_WHITELIST
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_whitelist_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (sortedWhitelist.isNotEmpty()) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.settings_whitelist_subtitle_count,
+                                        sortedWhitelist.size
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (sortedWhitelist.isNotEmpty()) {
+                            TextButton(onClick = onClearWhitelist) {
+                                Text(stringResource(R.string.settings_whitelist_clear_all))
+                            }
+                        }
+                    }
+
+                    if (sortedWhitelist.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.settings_whitelist_empty),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+                        )
+                    } else {
+                        sortedWhitelist.forEachIndexed { index, domain ->
+                            if (index > 0) {
+                                SettingsGroupDivider()
+                            } else {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = domain,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onRemoveWhitelistDomain(domain) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(
+                                            R.string.cd_remove_whitelist_domain,
+                                            domain
+                                        ),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+// =============================================================================
+// 5. Storage & Cleanup Sub-Page
+// =============================================================================
+@Composable
+fun StorageDataSettingsScreen(
+    uiState: SettingsUiState,
+    highlightKey: String?,
+    onClearHighlight: () -> Unit,
+    onNavigateBack: () -> Unit,
+    onAutoCategorizeChange: (Boolean) -> Unit,
+    onCleanCacheClick: () -> Unit,
+    onResetDefaults: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val settings = uiState.settings
+    val storage = uiState.storageInfo
+    val listState = rememberLazyListState()
+    var activeHighlight by remember { mutableStateOf(highlightKey) }
+    var showResetDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(highlightKey) {
+        if (highlightKey != null) {
+            activeHighlight = highlightKey
+            val targetIndex = when (highlightKey) {
+                SettingsHighlightKeys.INTERNAL_STORAGE -> 0
+                SettingsHighlightKeys.AUTO_FOLDERS,
+                SettingsHighlightKeys.CLEAR_CACHE -> 1
+                SettingsHighlightKeys.RESET_DEFAULTS -> 2
+                else -> -1
+            }
+            if (targetIndex >= 0) {
+                listState.animateScrollToItem(targetIndex)
+            }
+            delay(1_600L)
+            activeHighlight = null
+            onClearHighlight()
+        }
+    }
+
+    SettingsSubPageScaffold(
+        title = stringResource(R.string.settings_hub_storage_title),
+        onNavigateBack = onNavigateBack,
+        modifier = modifier
+    ) { innerPadding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Card 1: Internal Storage
+            item(key = SettingsHighlightKeys.INTERNAL_STORAGE) {
+                val isStorageHigh = storage.usedFraction >= 0.85f
+                val accentColor = if (isStorageHigh) {
+                    SdmTheme.colors.warning
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.INTERNAL_STORAGE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_storage_free),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_storage_free_value,
+                                    FormatUtils.formatBytes(storage.availableBytes)
+                                ),
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { storage.usedFraction },
+                            color = accentColor,
+                            trackColor = SdmTheme.colors.segmentTrack,
+                            drawStopIndicator = {},
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+
+                        Text(
+                            text = stringResource(
+                                R.string.settings_storage_used,
+                                FormatUtils.formatBytes(storage.usedBytes),
+                                FormatUtils.formatBytes(storage.totalBytes)
+                            ),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Card 2: Auto-categorize folders + Clear cache & temp files
+            item(key = SettingsHighlightKeys.CLEAR_CACHE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_CACHE
+                ) {
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_auto_categorize),
+                        subtitle = if (settings.autoCategorizeFolders) {
+                            stringResource(R.string.settings_auto_categorize_on)
+                        } else {
+                            stringResource(R.string.settings_auto_categorize_off)
+                        },
+                        checked = settings.autoCategorizeFolders,
+                        onCheckedChange = onAutoCategorizeChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.AUTO_FOLDERS
+                    )
+
+                    SettingsGroupDivider()
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onCleanCacheClick,
+                            enabled = !uiState.isCleaningCache,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (uiState.isCleaningCache) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_cleaning_cache),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.CleaningServices,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_clean_cache_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = uiState.lastCleanupSummary ?: stringResource(
+                                R.string.settings_clean_cache_subtitle,
+                                FormatUtils.formatBytes(uiState.estimatedCacheBytes)
+                            ),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = if (uiState.lastCleanupSummary != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Card 3: Separated Reset to defaults section at bottom
+            item(key = SettingsHighlightKeys.RESET_DEFAULTS) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    SettingsSectionLabel(text = stringResource(R.string.settings_danger_zone))
+                    SettingsGroupCard(
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.RESET_DEFAULTS,
+                        contentPadding = PaddingValues(16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_reset_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = { showResetDialog = true },
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_reset_button),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+
+    if (showResetDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(stringResource(R.string.settings_reset_dialog_title))
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_reset_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetDialog = false
+                        onResetDefaults()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(stringResource(R.string.action_reset))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+}

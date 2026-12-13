@@ -1,0 +1,135 @@
+package com.sdm.speeddownloadmanager
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.ViewModelProvider
+import com.sdm.speeddownloadmanager.browser.BrowserViewModel
+import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.ui.DownloadViewModel
+import com.sdm.speeddownloadmanager.ui.MainScreen
+import com.sdm.speeddownloadmanager.ui.SettingsViewModel
+import com.sdm.speeddownloadmanager.ui.readHttpUrlFromClipboard
+import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
+import com.sdm.speeddownloadmanager.util.IntentUrlExtractor
+import com.sdm.speeddownloadmanager.util.LocaleHelper
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var downloadViewModel: DownloadViewModel
+    private lateinit var browserViewModel: BrowserViewModel
+    private lateinit var settingsViewModel: SettingsViewModel
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val viewModelProvider = ViewModelProvider(this)
+        downloadViewModel = viewModelProvider[DownloadViewModel::class.java]
+        browserViewModel = viewModelProvider[BrowserViewModel::class.java]
+        settingsViewModel = viewModelProvider[SettingsViewModel::class.java]
+
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        }
+
+        val settingsRepository = (application as SpeedDownloadApp).settingsRepository
+
+        setContent {
+            val appSettings by settingsRepository.settingsFlow.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (appSettings.themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(
+                        lightScrim = Color.TRANSPARENT,
+                        darkScrim = Color.TRANSPARENT
+                    ) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(
+                        lightScrim = Color.TRANSPARENT,
+                        darkScrim = Color.TRANSPARENT
+                    ) { darkTheme }
+                )
+                onDispose {}
+            }
+
+            SpeedDownloadManagerTheme(
+                darkTheme = darkTheme,
+                dynamicColor = appSettings.useDynamicColor
+            ) {
+                val context = LocalContext.current
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    // Service gracefully skips notification updates if permission is denied
+                }
+
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+
+                MainScreen(
+                    downloadViewModel = downloadViewModel,
+                    browserViewModel = browserViewModel,
+                    settingsViewModel = settingsViewModel
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        val app = application as? SpeedDownloadApp ?: return
+        if (hasFocus && ::downloadViewModel.isInitialized && app.settingsRepository.currentSettings.clipboardMonitorEnabled) {
+            val clipboardUrl = runCatching { readHttpUrlFromClipboard(this) }.getOrNull()
+            downloadViewModel.onClipboardUrlDetected(clipboardUrl)
+        }
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val extractedUrl = IntentUrlExtractor.extractUrl(intent) ?: return
+        downloadViewModel.handleExternalUrl(extractedUrl)
+    }
+}

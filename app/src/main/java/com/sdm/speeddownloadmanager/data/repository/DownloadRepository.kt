@@ -1,0 +1,533 @@
+package com.sdm.speeddownloadmanager.data.repository
+
+import android.content.Context
+import androidx.core.net.toUri
+import com.sdm.speeddownloadmanager.data.local.DownloadChunkEntity
+import com.sdm.speeddownloadmanager.data.local.DownloadDao
+import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
+import com.sdm.speeddownloadmanager.data.local.HlsSegmentEntity
+import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
+import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.util.AppLog
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+import java.net.URLDecoder
+
+class DownloadRepository(
+    private val downloadDao: DownloadDao,
+    private val appContext: Context? = null,
+    private val fileExporter: FileExporter? = null
+) {
+    private val _runtimeMetrics = MutableStateFlow<Map<Long, DownloadRuntimeMetrics>>(emptyMap())
+    val runtimeMetrics: StateFlow<Map<Long, DownloadRuntimeMetrics>> = _runtimeMetrics.asStateFlow()
+
+    fun observeAllTasks(): Flow<List<DownloadTaskEntity>> = downloadDao.observeAllTasks()
+
+    fun observeTask(taskId: Long): Flow<DownloadTaskEntity?> = downloadDao.observeTaskById(taskId)
+
+    suspend fun getTask(taskId: Long): DownloadTaskEntity? = downloadDao.getTaskById(taskId)
+
+    suspend fun getAllTasks(): List<DownloadTaskEntity> = downloadDao.getAllTasks()
+
+    suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity> =
+        downloadDao.getTasksByStatuses(statuses)
+
+    suspend fun getChunks(taskId: Long): List<DownloadChunkEntity> = downloadDao.getChunksForTask(taskId)
+
+    suspend fun getHlsSegments(taskId: Long): List<HlsSegmentEntity> =
+        downloadDao.getHlsSegmentsForTask(taskId)
+
+    suspend fun createTask(
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        downloadType: DownloadType = DownloadType.DIRECT,
+        totalSegments: Int = 0,
+        audioPlaylistUrl: String? = null,
+        sourcePageUrl: String? = null,
+        trimStartSec: Double? = null,
+        trimEndSec: Double? = null,
+        remoteZipEntryName: String? = null,
+        remoteZipLocalHeaderOffset: Long? = null,
+        remoteZipCompressedSize: Long? = null,
+        remoteZipUncompressedSize: Long? = null,
+        remoteZipMethod: Int? = null,
+        remoteZipCrc32: Long? = null
+    ): Long {
+        val cleanUrl = url.trim()
+        val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: when (downloadType) {
+                DownloadType.HLS -> inferHlsFileNameFromUrl(cleanUrl)
+                DownloadType.REMOTE_ZIP_ENTRY -> remoteZipEntryName?.substringAfterLast('/')
+                    ?.takeIf { it.isNotBlank() } ?: inferFileNameFromUrl(cleanUrl)
+                DownloadType.DIRECT -> inferFileNameFromUrl(cleanUrl)
+            }
+        val initialFileName = sanitizeFileName(rawFileName).let { sanitized ->
+            if (downloadType == DownloadType.HLS && !sanitized.endsWith(".mp4", ignoreCase = true)) {
+                "$sanitized.mp4"
+            } else {
+                sanitized
+            }
+        }
+        val clampedThreads = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
+            1
+        } else {
+            threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+        }
+        val initialTotalBytes = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
+            remoteZipUncompressedSize?.takeIf { it >= 0L } ?: -1L
+        } else {
+            -1L
+        }
+        val entity = DownloadTaskEntity(
+            url = cleanUrl,
+            fileName = initialFileName,
+            mimeType = if (downloadType == DownloadType.HLS) "video/mp4" else "application/octet-stream",
+            totalBytes = initialTotalBytes,
+            threadCount = clampedThreads,
+            supportsRange = downloadType == DownloadType.HLS || downloadType == DownloadType.REMOTE_ZIP_ENTRY,
+            status = DownloadStatus.QUEUED,
+            cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
+            referer = referer?.trim()?.takeIf { it.isNotEmpty() },
+            userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            downloadType = downloadType,
+            totalSegments = totalSegments.coerceAtLeast(0),
+            completedSegments = 0,
+            audioPlaylistUrl = audioPlaylistUrl?.trim()?.takeIf { it.isNotEmpty() },
+            sourcePageUrl = sourcePageUrl?.trim()?.takeIf { it.isNotEmpty() },
+            trimStartSec = trimStartSec,
+            trimEndSec = trimEndSec,
+            remoteZipEntryName = remoteZipEntryName?.takeIf { it.isNotBlank() },
+            remoteZipLocalHeaderOffset = remoteZipLocalHeaderOffset,
+            remoteZipCompressedSize = remoteZipCompressedSize,
+            remoteZipUncompressedSize = remoteZipUncompressedSize,
+            remoteZipMethod = remoteZipMethod,
+            remoteZipCrc32 = remoteZipCrc32
+        )
+        return downloadDao.insertTask(entity)
+    }
+
+    suspend fun updateTaskMetadata(
+        taskId: Long,
+        fileName: String,
+        mimeType: String,
+        tempFilePath: String,
+        totalBytes: Long,
+        supportsRange: Boolean,
+        threadCount: Int
+    ) {
+        downloadDao.updateTaskMetadata(
+            taskId = taskId,
+            fileName = sanitizeFileName(fileName),
+            mimeType = mimeType.ifBlank { "application/octet-stream" },
+            tempFilePath = tempFilePath,
+            totalBytes = totalBytes,
+            supportsRange = supportsRange,
+            threadCount = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+        )
+    }
+
+    suspend fun replaceChunks(taskId: Long, chunks: List<DownloadChunkEntity>): List<DownloadChunkEntity> {
+        downloadDao.replaceChunksForTask(taskId, chunks)
+        return downloadDao.getChunksForTask(taskId)
+    }
+
+    suspend fun insertSingleChunk(chunk: DownloadChunkEntity): Long {
+        return downloadDao.insertSingleChunk(chunk)
+    }
+
+    suspend fun updateChunkProgress(
+        chunkId: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean
+    ) {
+        downloadDao.updateChunkProgress(
+            chunkId = chunkId,
+            downloadedBytes = downloadedBytes,
+            isCompleted = isCompleted
+        )
+    }
+
+    suspend fun updateChunkBounds(
+        chunkId: Long,
+        endByte: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean
+    ) {
+        downloadDao.updateChunkBounds(
+            chunkId = chunkId,
+            endByte = endByte,
+            downloadedBytes = downloadedBytes,
+            isCompleted = isCompleted
+        )
+    }
+
+    suspend fun splitChunkForWorkStealing(
+        donorChunkId: Long,
+        donorNewEndByte: Long,
+        donorDownloadedBytes: Long,
+        stolenChunk: DownloadChunkEntity
+    ): Long {
+        return downloadDao.splitChunkForWorkStealing(
+            donorChunkId = donorChunkId,
+            donorNewEndByte = donorNewEndByte,
+            donorDownloadedBytes = donorDownloadedBytes,
+            stolenChunk = stolenChunk
+        )
+    }
+
+    suspend fun replaceHlsSegments(
+        taskId: Long,
+        segments: List<HlsSegmentEntity>
+    ): List<HlsSegmentEntity> {
+        downloadDao.replaceHlsSegmentsForTask(taskId, segments)
+        return downloadDao.getHlsSegmentsForTask(taskId)
+    }
+
+    suspend fun markHlsSegmentCompleted(
+        segmentId: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean = true
+    ) {
+        downloadDao.markHlsSegmentCompleted(
+            segmentId = segmentId,
+            downloadedBytes = downloadedBytes,
+            isCompleted = isCompleted
+        )
+    }
+
+    suspend fun updateTaskHlsMetadata(
+        taskId: Long,
+        totalSegments: Int,
+        completedSegments: Int,
+        tempDirPath: String,
+        mimeType: String = "video/mp4"
+    ) {
+        downloadDao.updateTaskHlsMetadata(
+            taskId = taskId,
+            totalSegments = totalSegments,
+            completedSegments = completedSegments,
+            tempFilePath = tempDirPath,
+            mimeType = mimeType
+        )
+    }
+
+    suspend fun updateTaskHlsProgress(
+        taskId: Long,
+        completedSegments: Int,
+        totalSegments: Int,
+        downloadedBytes: Long
+    ) {
+        downloadDao.updateTaskHlsProgress(
+            taskId = taskId,
+            completedSegments = completedSegments,
+            totalSegments = totalSegments,
+            downloadedBytes = downloadedBytes
+        )
+    }
+
+    suspend fun updateTaskFileNameAndMime(
+        taskId: Long,
+        fileName: String,
+        mimeType: String
+    ) {
+        downloadDao.updateTaskFileNameAndMime(
+            taskId = taskId,
+            fileName = sanitizeFileName(fileName),
+            mimeType = mimeType
+        )
+    }
+
+    suspend fun updateTaskProgress(taskId: Long, downloadedBytes: Long) {
+        downloadDao.updateTaskProgress(taskId = taskId, downloadedBytes = downloadedBytes)
+    }
+
+    suspend fun updateTaskStatus(
+        taskId: Long,
+        status: DownloadStatus,
+        errorMessage: String? = null
+    ) {
+        downloadDao.updateTaskStatus(
+            taskId = taskId,
+            status = status,
+            errorMessage = errorMessage
+        )
+        if (!status.isActive) {
+            clearRuntimeMetrics(taskId)
+        }
+    }
+
+    suspend fun refreshTaskUrl(taskId: Long, newUrl: String) {
+        val task = downloadDao.getTaskById(taskId) ?: return
+        val nextStatus = if (task.status == DownloadStatus.COMPLETED) {
+            DownloadStatus.COMPLETED
+        } else {
+            DownloadStatus.PAUSED
+        }
+        val trimmedUrl = newUrl.trim()
+        if (task.downloadType == DownloadType.HLS && trimmedUrl != task.url) {
+            // Flush both Room segment rows and on-disk hls_task_<id> contents so old segments never mix with the new link/resolution
+            downloadDao.deleteHlsSegmentsForTask(taskId)
+            deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
+            downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
+        }
+        downloadDao.updateTaskUrl(
+            taskId = taskId,
+            newUrl = trimmedUrl,
+            newStatus = nextStatus
+        )
+    }
+
+    suspend fun refreshTaskUrlAndSession(
+        taskId: Long,
+        newUrl: String,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?
+    ) {
+        val task = downloadDao.getTaskById(taskId) ?: return
+        val nextStatus = if (task.status == DownloadStatus.COMPLETED) {
+            DownloadStatus.COMPLETED
+        } else {
+            DownloadStatus.PAUSED
+        }
+        val trimmedUrl = newUrl.trim()
+        if (task.downloadType == DownloadType.HLS && trimmedUrl != task.url) {
+            downloadDao.deleteHlsSegmentsForTask(taskId)
+            deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
+            downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
+        }
+        downloadDao.updateTaskUrlAndSession(
+            taskId = taskId,
+            newUrl = trimmedUrl,
+            cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
+            referer = referer?.trim()?.takeIf { it.isNotEmpty() },
+            userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            newStatus = nextStatus
+        )
+    }
+
+    suspend fun markTaskCompleted(
+        taskId: Long,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        exportedUri: String,
+        fileName: String? = null,
+        exportedRelativePath: String? = null
+    ) {
+        val resolvedName = fileName?.takeIf { it.isNotBlank() }
+            ?: downloadDao.getTaskById(taskId)?.fileName
+            ?: "download_$taskId"
+        downloadDao.markTaskCompleted(
+            taskId = taskId,
+            fileName = resolvedName,
+            downloadedBytes = downloadedBytes,
+            totalBytes = totalBytes,
+            exportedUri = exportedUri,
+            exportedRelativePath = exportedRelativePath
+        )
+        clearRuntimeMetrics(taskId)
+    }
+
+    suspend fun deleteTask(taskId: Long) {
+        val task = downloadDao.getTaskById(taskId)
+        if (task != null && task.tempFilePath.isNotBlank()) {
+            runCatching {
+                val target = File(task.tempFilePath)
+                if (target.exists()) {
+                    if (target.isDirectory) {
+                        target.deleteRecursively()
+                    } else {
+                        target.delete()
+                    }
+                }
+            }
+        }
+        deleteHlsTaskDirectory(taskId, task?.tempFilePath)
+        downloadDao.deleteTaskById(taskId)
+        clearRuntimeMetrics(taskId)
+    }
+
+    suspend fun cleanupOrphanedTempFiles(tempDownloadsDir: File) {
+        if (!tempDownloadsDir.exists() || !tempDownloadsDir.isDirectory) return
+        val tasks = downloadDao.getAllTasks()
+        val validTaskIds = tasks.mapTo(HashSet(tasks.size)) { it.id }
+        val validCanonicalPaths = tasks.mapNotNullTo(HashSet(tasks.size)) { task ->
+            task.tempFilePath.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching { File(path).canonicalPath }.getOrNull()
+            }
+        }
+
+        val entries = tempDownloadsDir.listFiles() ?: return
+        var removedCount = 0
+        for (entry in entries) {
+            val canonical = runCatching { entry.canonicalPath }.getOrNull()
+            if (canonical != null && canonical in validCanonicalPaths) continue
+
+            val name = entry.name
+            when {
+                entry.isDirectory && name.startsWith("hls_task_") -> {
+                    val taskId = name.removePrefix("hls_task_").toLongOrNull()
+                    if (taskId == null || taskId !in validTaskIds) {
+                        if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+                            removedCount++
+                        }
+                    }
+                }
+                entry.isFile && (name.endsWith(".part") || name.endsWith(".tmp")) -> {
+                    val taskId = PART_TASK_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    if (taskId == null || taskId !in validTaskIds) {
+                        if (runCatching { entry.delete() }.getOrDefault(false)) {
+                            removedCount++
+                        }
+                    }
+                }
+            }
+        }
+
+        if (removedCount > 0) {
+            AppLog.d(TAG, "Auto-cleanup menghapus $removedCount file/folder yatim di temp_downloads")
+        }
+    }
+
+    private fun deleteHlsTaskDirectoryContents(taskId: Long, tempFilePath: String?) {
+        val candidates = LinkedHashSet<File>()
+        if (!tempFilePath.isNullOrBlank()) {
+            val target = File(tempFilePath)
+            if (target.exists() && target.isDirectory) {
+                candidates.add(target)
+            }
+        }
+        val ctx = appContext
+        val exporter = fileExporter
+        if (ctx != null && exporter != null) {
+            val hlsDir = exporter.getHlsTaskDir(ctx, taskId, createIfMissing = false)
+            if (hlsDir.exists() && hlsDir.isDirectory) {
+                candidates.add(hlsDir)
+            }
+        }
+        for (dir in candidates) {
+            runCatching {
+                dir.listFiles()?.forEach { child ->
+                    if (child.isDirectory) child.deleteRecursively() else child.delete()
+                }
+            }
+        }
+    }
+
+    private fun deleteHlsTaskDirectory(taskId: Long, tempFilePath: String?) {
+        if (!tempFilePath.isNullOrBlank()) {
+            runCatching {
+                val target = File(tempFilePath)
+                if (target.exists() && target.isDirectory) {
+                    target.deleteRecursively()
+                }
+            }
+        }
+        val ctx = appContext
+        val exporter = fileExporter
+        if (ctx != null && exporter != null) {
+            runCatching {
+                val hlsDir = exporter.getHlsTaskDir(ctx, taskId, createIfMissing = false)
+                if (hlsDir.exists()) {
+                    hlsDir.deleteRecursively()
+                }
+            }
+        }
+    }
+
+    suspend fun deleteCompletedTasks(): Int {
+        return downloadDao.deleteCompletedTasks()
+    }
+
+    suspend fun recoverInterruptedTasks() {
+        downloadDao.markInterruptedTasksPaused()
+    }
+
+    fun updateRuntimeMetrics(taskId: Long, metrics: DownloadRuntimeMetrics) {
+        _runtimeMetrics.update { current ->
+            val nextHistory = if (metrics.speedHistoryBps.isNotEmpty()) {
+                metrics.speedHistoryBps.takeLast(MAX_SPEED_HISTORY_SAMPLES)
+            } else {
+                val previousHistory = current[taskId]?.speedHistoryBps.orEmpty()
+                val clampedSpeed = metrics.speedBytesPerSec.coerceAtLeast(0L)
+                val prevSize = previousHistory.size
+                val targetSize = (prevSize + 1).coerceAtMost(MAX_SPEED_HISTORY_SAMPLES)
+                val startOffset = (prevSize + 1 - targetSize).coerceAtLeast(0)
+                ArrayList<Long>(targetSize).apply {
+                    for (i in startOffset until prevSize) {
+                        add(previousHistory[i])
+                    }
+                    add(clampedSpeed)
+                }
+            }
+            current + (taskId to metrics.copy(speedHistoryBps = nextHistory))
+        }
+    }
+
+    fun clearRuntimeMetrics(taskId: Long) {
+        _runtimeMetrics.update { current ->
+            if (taskId in current) current - taskId else current
+        }
+    }
+
+    companion object {
+        private const val TAG = "SDM_REPO"
+        private val PART_TASK_ID_REGEX = Regex("^task_(\\d+)_.*\\.(?:part|tmp)$")
+        const val MAX_SPEED_HISTORY_SAMPLES = 30
+
+        fun inferFileNameFromUrl(url: String): String {
+            val parsed = runCatching { url.toUri() }.getOrNull()
+            val lastSegment = parsed?.lastPathSegment
+                ?.substringAfterLast('/')
+                ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            return lastSegment ?: "download_${System.currentTimeMillis()}.bin"
+        }
+
+        fun inferHlsFileNameFromUrl(url: String): String {
+            val parsed = runCatching { url.toUri() }.getOrNull()
+            val segments = parsed?.pathSegments
+                ?.mapNotNull { seg ->
+                    runCatching { URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                }
+                .orEmpty()
+
+            val last = segments.lastOrNull().orEmpty()
+            val strippedLast = last
+                .replace(Regex("\\.m3u8?$", RegexOption.IGNORE_CASE), "")
+                .trim()
+
+            val genericNames = setOf("index", "master", "playlist", "manifest", "chunklist", "stream", "video", "hls")
+            val candidate = if (strippedLast.isNotBlank() && strippedLast.lowercase() !in genericNames) {
+                strippedLast
+            } else {
+                segments.dropLast(1).lastOrNull { it.lowercase() !in genericNames }
+                    ?: strippedLast.takeIf { it.isNotBlank() }
+                    ?: "hls_video_${System.currentTimeMillis()}"
+            }
+            return "${sanitizeFileName(candidate)}.mp4"
+        }
+
+        fun sanitizeFileName(rawName: String): String {
+            val cleaned = rawName
+                .trim()
+                .replace(Regex("[\\\\/:*?\"<>|\\r\\n\\t]+"), "_")
+                .trim('.', ' ')
+            return cleaned.ifEmpty { "download_${System.currentTimeMillis()}.bin" }
+        }
+    }
+}

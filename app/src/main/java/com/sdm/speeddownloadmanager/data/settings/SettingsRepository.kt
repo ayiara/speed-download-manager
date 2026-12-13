@@ -1,0 +1,316 @@
+package com.sdm.speeddownloadmanager.data.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.sdm.speeddownloadmanager.util.AppLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import java.io.IOException
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "sdm_app_settings"
+)
+
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
+enum class AppLanguage {
+    SYSTEM,
+    ENGLISH,
+    INDONESIAN
+}
+
+data class AppSettings(
+    val defaultThreadCount: Int = DEFAULT_THREAD_COUNT,
+    val maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT,
+    val speedLimitKBps: Int = DEFAULT_SPEED_LIMIT_KBPS,
+    val maxRetries: Int = DEFAULT_MAX_RETRIES,
+    val connectTimeoutSec: Int = DEFAULT_CONNECT_TIMEOUT_SEC,
+    val wifiOnly: Boolean = false,
+    val autoResumeOnNetworkRestore: Boolean = true,
+    val pauseOnLowBattery: Boolean = false,
+    val autoCategorizeFolders: Boolean = true,
+    val clipboardMonitorEnabled: Boolean = true,
+    val adBlockerDefaultEnabled: Boolean = true,
+    val adBlockerWhitelistedDomains: Set<String> = emptySet(),
+    val webDarkModeEnabled: Boolean = false,
+    val soundOnComplete: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val useDynamicColor: Boolean = false,
+    val appLanguage: AppLanguage = AppLanguage.SYSTEM,
+    val notifyUpdates: Boolean = true,
+    val lastUpdateCheckMs: Long = 0L,
+    val dismissedUpdateVersion: String? = null
+) {
+    companion object {
+        const val MIN_THREADS = 1
+        const val MAX_THREADS = 16
+        const val DEFAULT_THREAD_COUNT = 4
+
+        const val MIN_CONCURRENT = 1
+        const val MAX_CONCURRENT = 5
+        const val DEFAULT_MAX_CONCURRENT = 2
+
+        const val DEFAULT_SPEED_LIMIT_KBPS = 0
+        const val MAX_SPEED_LIMIT_KBPS = 102_400 // 100 MB/s
+
+        const val MIN_RETRIES = 1
+        const val MAX_RETRIES = 10
+        const val DEFAULT_MAX_RETRIES = 3
+
+        const val MIN_CONNECT_TIMEOUT_SEC = 10
+        const val MAX_CONNECT_TIMEOUT_SEC = 60
+        const val DEFAULT_CONNECT_TIMEOUT_SEC = 20
+    }
+}
+
+class SettingsRepository(context: Context) {
+
+    private val dataStore: DataStore<Preferences> = context.applicationContext.settingsDataStore
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val safePreferencesFlow = dataStore.data.catch { exception ->
+        if (exception is IOException) {
+            AppLog.w(TAG, "Gagal membaca DataStore preferensi, menggunakan nilai default", exception)
+            emit(emptyPreferences())
+        } else {
+            throw exception
+        }
+    }
+
+    val settingsFlow: StateFlow<AppSettings> = safePreferencesFlow
+        .map { prefs -> prefs.toAppSettings() }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = AppSettings()
+        )
+
+    val scheduledStartTimeMs: StateFlow<Long?> = safePreferencesFlow
+        .map { prefs -> prefs[KEY_SCHEDULED_START_TIME_MS]?.takeIf { it > 0L } }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = null
+        )
+
+    val currentSettings: AppSettings
+        get() = settingsFlow.value
+
+    suspend fun setDefaultThreadCount(value: Int) {
+        val clamped = value.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+        dataStore.edit { it[KEY_DEFAULT_THREAD_COUNT] = clamped }
+    }
+
+    suspend fun setMaxConcurrentDownloads(value: Int) {
+        val clamped = value.coerceIn(AppSettings.MIN_CONCURRENT, AppSettings.MAX_CONCURRENT)
+        dataStore.edit { it[KEY_MAX_CONCURRENT_DOWNLOADS] = clamped }
+    }
+
+    suspend fun setSpeedLimitKBps(value: Int) {
+        val clamped = value.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+        dataStore.edit { it[KEY_SPEED_LIMIT_KBPS] = clamped }
+    }
+
+    suspend fun setMaxRetries(value: Int) {
+        val clamped = value.coerceIn(AppSettings.MIN_RETRIES, AppSettings.MAX_RETRIES)
+        dataStore.edit { it[KEY_MAX_RETRIES] = clamped }
+    }
+
+    suspend fun setConnectTimeoutSec(value: Int) {
+        val clamped = value.coerceIn(
+            AppSettings.MIN_CONNECT_TIMEOUT_SEC,
+            AppSettings.MAX_CONNECT_TIMEOUT_SEC
+        )
+        dataStore.edit { it[KEY_CONNECT_TIMEOUT_SEC] = clamped }
+    }
+
+    suspend fun setWifiOnly(enabled: Boolean) {
+        dataStore.edit { it[KEY_WIFI_ONLY] = enabled }
+    }
+
+    suspend fun setAutoResumeOnNetworkRestore(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_RESUME_NETWORK] = enabled }
+    }
+
+    suspend fun setPauseOnLowBattery(enabled: Boolean) {
+        dataStore.edit { it[KEY_PAUSE_LOW_BATTERY] = enabled }
+    }
+
+    suspend fun setAutoCategorizeFolders(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_CATEGORIZE_FOLDERS] = enabled }
+    }
+
+    suspend fun setClipboardMonitorEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_CLIPBOARD_MONITOR] = enabled }
+    }
+
+    suspend fun setAdBlockerDefaultEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_AD_BLOCKER_DEFAULT] = enabled }
+    }
+
+    suspend fun toggleAdBlockerWhitelistDomain(normalizedDomain: String): Boolean {
+        val clean = normalizedDomain.trim().lowercase()
+        if (clean.isEmpty()) return false
+        var nowWhitelisted = false
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_AD_BLOCKER_WHITELIST].orEmpty()
+            val updated = if (clean in current) {
+                nowWhitelisted = false
+                current - clean
+            } else {
+                nowWhitelisted = true
+                current + clean
+            }
+            prefs[KEY_AD_BLOCKER_WHITELIST] = updated
+        }
+        return nowWhitelisted
+    }
+
+    suspend fun clearAdBlockerWhitelist() {
+        dataStore.edit { it.remove(KEY_AD_BLOCKER_WHITELIST) }
+    }
+
+    suspend fun setWebDarkModeEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_WEB_DARK_MODE] = enabled }
+    }
+
+    suspend fun setSoundOnComplete(enabled: Boolean) {
+        dataStore.edit { it[KEY_SOUND_ON_COMPLETE] = enabled }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        dataStore.edit { it[KEY_USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        dataStore.edit { it[KEY_APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun setNotifyUpdates(enabled: Boolean) {
+        dataStore.edit { it[KEY_NOTIFY_UPDATES] = enabled }
+    }
+
+    suspend fun setLastUpdateCheckMs(epochMs: Long) {
+        dataStore.edit { it[KEY_LAST_UPDATE_CHECK_MS] = epochMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setDismissedUpdateVersion(version: String?) {
+        dataStore.edit { prefs ->
+            val clean = version?.trim()
+            if (clean.isNullOrEmpty()) {
+                prefs.remove(KEY_DISMISSED_UPDATE_VERSION)
+            } else {
+                prefs[KEY_DISMISSED_UPDATE_VERSION] = clean
+            }
+        }
+    }
+
+    suspend fun setScheduledStartTimeMs(epochMs: Long?) {
+        dataStore.edit { prefs ->
+            if (epochMs == null || epochMs <= 0L) {
+                prefs.remove(KEY_SCHEDULED_START_TIME_MS)
+            } else {
+                prefs[KEY_SCHEDULED_START_TIME_MS] = epochMs
+            }
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        dataStore.edit { prefs ->
+            val preservedSchedule = prefs[KEY_SCHEDULED_START_TIME_MS]
+            prefs.clear()
+            if (preservedSchedule != null) {
+                prefs[KEY_SCHEDULED_START_TIME_MS] = preservedSchedule
+            }
+        }
+    }
+
+    private fun Preferences.toAppSettings(): AppSettings {
+        val themeName = this[KEY_THEME_MODE]
+        val parsedTheme = themeName?.let { name ->
+            AppThemeMode.entries.firstOrNull { it.name == name }
+        } ?: AppThemeMode.SYSTEM
+
+        val langName = this[KEY_APP_LANGUAGE]
+        val parsedLanguage = langName?.let { name ->
+            AppLanguage.entries.firstOrNull { it.name == name }
+        } ?: AppLanguage.SYSTEM
+
+        return AppSettings(
+            defaultThreadCount = (this[KEY_DEFAULT_THREAD_COUNT] ?: AppSettings.DEFAULT_THREAD_COUNT)
+                .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
+            maxConcurrentDownloads = (this[KEY_MAX_CONCURRENT_DOWNLOADS] ?: AppSettings.DEFAULT_MAX_CONCURRENT)
+                .coerceIn(AppSettings.MIN_CONCURRENT, AppSettings.MAX_CONCURRENT),
+            speedLimitKBps = (this[KEY_SPEED_LIMIT_KBPS] ?: AppSettings.DEFAULT_SPEED_LIMIT_KBPS)
+                .coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+            maxRetries = (this[KEY_MAX_RETRIES] ?: AppSettings.DEFAULT_MAX_RETRIES)
+                .coerceIn(AppSettings.MIN_RETRIES, AppSettings.MAX_RETRIES),
+            connectTimeoutSec = (this[KEY_CONNECT_TIMEOUT_SEC] ?: AppSettings.DEFAULT_CONNECT_TIMEOUT_SEC)
+                .coerceIn(AppSettings.MIN_CONNECT_TIMEOUT_SEC, AppSettings.MAX_CONNECT_TIMEOUT_SEC),
+            wifiOnly = this[KEY_WIFI_ONLY] ?: false,
+            autoResumeOnNetworkRestore = this[KEY_AUTO_RESUME_NETWORK] ?: true,
+            pauseOnLowBattery = this[KEY_PAUSE_LOW_BATTERY] ?: false,
+            autoCategorizeFolders = this[KEY_AUTO_CATEGORIZE_FOLDERS] ?: true,
+            clipboardMonitorEnabled = this[KEY_CLIPBOARD_MONITOR] ?: true,
+            adBlockerDefaultEnabled = this[KEY_AD_BLOCKER_DEFAULT] ?: true,
+            adBlockerWhitelistedDomains = this[KEY_AD_BLOCKER_WHITELIST].orEmpty(),
+            webDarkModeEnabled = this[KEY_WEB_DARK_MODE] ?: false,
+            soundOnComplete = this[KEY_SOUND_ON_COMPLETE] ?: true,
+            themeMode = parsedTheme,
+            useDynamicColor = this[KEY_USE_DYNAMIC_COLOR] ?: false,
+            appLanguage = parsedLanguage,
+            notifyUpdates = this[KEY_NOTIFY_UPDATES] ?: true,
+            lastUpdateCheckMs = (this[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
+            dismissedUpdateVersion = this[KEY_DISMISSED_UPDATE_VERSION]
+        )
+    }
+
+    companion object {
+        private const val TAG = "SDM_SETTINGS"
+
+        private val KEY_DEFAULT_THREAD_COUNT = intPreferencesKey("default_thread_count")
+        private val KEY_MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+        private val KEY_SPEED_LIMIT_KBPS = intPreferencesKey("speed_limit_kbps")
+        private val KEY_MAX_RETRIES = intPreferencesKey("max_retries")
+        private val KEY_CONNECT_TIMEOUT_SEC = intPreferencesKey("connect_timeout_sec")
+        private val KEY_WIFI_ONLY = booleanPreferencesKey("wifi_only")
+        private val KEY_AUTO_RESUME_NETWORK = booleanPreferencesKey("auto_resume_network")
+        private val KEY_PAUSE_LOW_BATTERY = booleanPreferencesKey("pause_low_battery")
+        private val KEY_AUTO_CATEGORIZE_FOLDERS = booleanPreferencesKey("auto_categorize_folders")
+        private val KEY_CLIPBOARD_MONITOR = booleanPreferencesKey("clipboard_monitor")
+        private val KEY_AD_BLOCKER_DEFAULT = booleanPreferencesKey("ad_blocker_default")
+        private val KEY_AD_BLOCKER_WHITELIST = stringSetPreferencesKey("ad_blocker_whitelist_domains")
+        private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
+        private val KEY_SOUND_ON_COMPLETE = booleanPreferencesKey("sound_on_complete")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
+        private val KEY_NOTIFY_UPDATES = booleanPreferencesKey("notify_updates")
+        private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        private val KEY_DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
+        private val KEY_SCHEDULED_START_TIME_MS = longPreferencesKey("scheduled_start_time_ms")
+    }
+}

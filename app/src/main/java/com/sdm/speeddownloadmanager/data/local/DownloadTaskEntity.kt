@@ -1,0 +1,42 @@
+package com.sdm.speeddownloadmanager.data.local
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import com.sdm.speeddownloadmanager.engine.DownloadType
+
+@Entity(tableName = "download_tasks")
+data class DownloadTaskEntity(
+    @PrimaryKey(autoGenerate = true)
+    val id: Long = 0L,
+    val url: String,
+    val fileName: String,
+    val mimeType: String = "application/octet-stream",
+    val tempFilePath: String = "",
+    val exportedUri: String? = null,
+    val exportedRelativePath: String? = null,
+    val totalBytes: Long = -1L,
+    val downloadedBytes: Long = 0L,
+    val threadCount: Int = 4,
+    val supportsRange: Boolean = false,
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val errorMessage: String? = null,
+    val cookie: String? = null,
+    val referer: String? = null,
+    val userAgent: String? = null,
+    val downloadType: DownloadType = DownloadType.DIRECT,
+    val totalSegments: Int = 0,
+    val completedSegments: Int = 0,
+    val audioPlaylistUrl: String? = null,
+    val sourcePageUrl: String? = null,
+    val trimStartSec: Double? = null,
+    val trimEndSec: Double? = null,
+    val remoteZipEntryName: String? = null,
+    val remoteZipLocalHeaderOffset: Long? = null,
+    val remoteZipCompressedSize: Long? = null,
+    val remoteZipUncompressedSize: Long? = null,
+    val remoteZipMethod: Int? = null,
+    val remoteZipCrc32: Long? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

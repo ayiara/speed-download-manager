@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.SpeedDownloadManager" parent="android:Theme.Material.NoActionBar" />
+
+    <style name="Theme.SpeedDownloadManager.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0B0F14</item>
+        <item name="windowSplashScreenIconBackgroundColor">#0D3B6E</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_brand_logo</item>
+        <item name="postSplashScreenTheme">@style/Theme.SpeedDownloadManager</item>
+    </style>
+</resources>

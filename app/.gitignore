@@ -1,0 +1,8 @@
+/build/
+/release/
+*.apk
+*.aab
+*.jks
+*.keystore
+keystore.properties
+signing.properties

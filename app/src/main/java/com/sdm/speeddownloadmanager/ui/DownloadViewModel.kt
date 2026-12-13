@@ -1,0 +1,1654 @@
+package com.sdm.speeddownloadmanager.ui
+
+import android.app.Application
+import android.app.NotificationManager
+import android.os.SystemClock
+import androidx.annotation.StringRes
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.SpeedDownloadApp
+import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
+import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
+import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
+import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
+import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
+import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
+import com.sdm.speeddownloadmanager.engine.zip.RemoteZipArchive
+import com.sdm.speeddownloadmanager.engine.zip.RemoteZipEntry
+import com.sdm.speeddownloadmanager.engine.zip.ZipPeekError
+import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
+import com.sdm.speeddownloadmanager.service.DownloadForegroundService
+import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class MainNavigationTab(@param:StringRes val labelRes: Int) {
+    DOWNLOADS(R.string.nav_downloads),
+    BROWSER(R.string.nav_browser),
+    SETTINGS(R.string.nav_settings)
+}
+
+enum class DownloadFilterTab(@param:StringRes val labelRes: Int) {
+    ALL(R.string.filter_all),
+    ACTIVE(R.string.filter_active),
+    COMPLETED(R.string.filter_completed),
+    FAILED(R.string.filter_failed)
+}
+
+enum class DownloadCategoryFilter(@param:StringRes val labelRes: Int) {
+    ALL(R.string.category_all),
+    VIDEO(R.string.category_video),
+    AUDIO(R.string.category_audio),
+    ARCHIVE(R.string.category_archive),
+    APP(R.string.category_app),
+    DOCUMENT(R.string.category_document),
+    OTHER(R.string.category_other);
+
+    companion object {
+        private val VIDEO_EXTENSIONS = setOf(
+            "mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "flv", "3gp", "m3u8"
+        )
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma"
+        )
+        private val ARCHIVE_EXTENSIONS = setOf(
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso"
+        )
+        private val APP_EXTENSIONS = setOf(
+            "apk", "xapk", "apkm", "apks", "aab"
+        )
+        private val DOCUMENT_EXTENSIONS = setOf(
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "epub", "md", "rtf",
+            "odt", "ods", "odp"
+        )
+
+        fun classify(
+            fileName: String,
+            mimeType: String?,
+            downloadType: DownloadType
+        ): DownloadCategoryFilter {
+            if (downloadType == DownloadType.HLS) return VIDEO
+
+            val extension = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+            if (extension.isNotEmpty() && extension != fileName.lowercase(Locale.US)) {
+                when (extension) {
+                    in VIDEO_EXTENSIONS -> return VIDEO
+                    in AUDIO_EXTENSIONS -> return AUDIO
+                    in ARCHIVE_EXTENSIONS -> return ARCHIVE
+                    in APP_EXTENSIONS -> return APP
+                    in DOCUMENT_EXTENSIONS -> return DOCUMENT
+                }
+            }
+
+            val normalizedMime = mimeType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.US)
+                .orEmpty()
+
+            return when {
+                normalizedMime.startsWith("video/") -> VIDEO
+                normalizedMime.startsWith("audio/") -> AUDIO
+                normalizedMime == "application/vnd.android.package-archive" -> APP
+                normalizedMime == "application/pdf" ||
+                    normalizedMime.startsWith("text/") ||
+                    normalizedMime.contains("word") ||
+                    normalizedMime.contains("excel") ||
+                    normalizedMime.contains("powerpoint") ||
+                    normalizedMime.contains("spreadsheet") ||
+                    normalizedMime.contains("presentation") ||
+                    normalizedMime.contains("document") ||
+                    normalizedMime.contains("epub") -> DOCUMENT
+                normalizedMime.contains("zip") ||
+                    normalizedMime.contains("rar") ||
+                    normalizedMime.contains("7z") ||
+                    normalizedMime.contains("tar") ||
+                    normalizedMime.contains("gzip") ||
+                    normalizedMime.contains("compressed") -> ARCHIVE
+                else -> OTHER
+            }
+        }
+    }
+}
+
+enum class DownloadSortOrder(@param:StringRes val labelRes: Int) {
+    NEWEST(R.string.sort_newest),
+    NAME_ASC(R.string.sort_name_asc),
+    SIZE_DESC(R.string.sort_size_desc)
+}
+
+data class SmartReAuthTarget(
+    val taskId: Long,
+    val fileName: String,
+    val sourcePageUrl: String
+)
+
+data class DownloadItemUiModel(
+    val id: Long,
+    val url: String,
+    val fileName: String,
+    val mimeType: String,
+    val totalBytes: Long,
+    val downloadedBytes: Long,
+    val configuredThreads: Int,
+    val activeThreads: Int,
+    val supportsRange: Boolean,
+    val status: DownloadStatus,
+    val downloadType: DownloadType,
+    val totalSegments: Int,
+    val completedSegments: Int,
+    val speedBytesPerSec: Long,
+    val etaSeconds: Long?,
+    val errorMessage: String?,
+    val exportedUri: String?,
+    val exportedRelativePath: String? = null,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L,
+    val sourcePageUrl: String? = null,
+    val trimStartSec: Double? = null,
+    val trimEndSec: Double? = null,
+    val remoteZipEntryName: String? = null,
+    val chunkProgresses: List<Float> = emptyList(),
+    val speedHistoryBps: List<Long> = emptyList(),
+    val category: DownloadCategoryFilter = DownloadCategoryFilter.classify(
+        fileName = fileName,
+        mimeType = mimeType,
+        downloadType = downloadType
+    )
+) {
+    val percent: Int
+        get() = when {
+            status == DownloadStatus.COMPLETED -> 100
+            status == DownloadStatus.MERGING -> 100
+            downloadType == DownloadType.HLS -> {
+                if (totalSegments > 0) {
+                    ((completedSegments * 100L) / totalSegments.toLong()).toInt().coerceIn(0, 100)
+                } else {
+                    0
+                }
+            }
+            totalBytes > 0L -> FormatUtils.calculatePercent(downloadedBytes, totalBytes)
+            else -> 0
+        }
+
+    val progressFraction: Float?
+        get() = when {
+            status == DownloadStatus.COMPLETED -> 1f
+            status == DownloadStatus.MERGING -> null
+            downloadType == DownloadType.HLS -> {
+                if (totalSegments > 0) {
+                    (completedSegments.toFloat() / totalSegments.toFloat()).coerceIn(0f, 1f)
+                } else {
+                    null
+                }
+            }
+            totalBytes > 0L -> (downloadedBytes.toDouble() / totalBytes.toDouble())
+                .toFloat()
+                .coerceIn(0f, 1f)
+            else -> null
+        }
+
+    val isTrimmedHls: Boolean
+        get() = downloadType == DownloadType.HLS &&
+            trimStartSec != null &&
+            trimEndSec != null &&
+            trimEndSec > trimStartSec
+}
+
+data class DownloadListUiState(
+    val activeMainTab: MainNavigationTab = MainNavigationTab.DOWNLOADS,
+    val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
+    val selectedCategory: DownloadCategoryFilter = DownloadCategoryFilter.ALL,
+    val availableCategories: List<DownloadCategoryFilter> = emptyList(),
+    val tabItemCount: Int = 0,
+    val selectedTaskIds: Set<Long> = emptySet(),
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val sortOrder: DownloadSortOrder = DownloadSortOrder.NEWEST,
+    val items: List<DownloadItemUiModel> = emptyList(),
+    val allCount: Int = 0,
+    val activeCount: Int = 0,
+    val downloadingCount: Int = 0,
+    val queuedCount: Int = 0,
+    val completedCount: Int = 0,
+    val failedCount: Int = 0,
+    val hasStartableTasks: Boolean = false,
+    val totalSpeedBytesPerSec: Long = 0L,
+    val globalSpeedHistoryBps: List<Long> = emptyList(),
+    val speedLimitKBps: Int = 0,
+    val autoCategorizeFolders: Boolean = true,
+    val defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
+    val wifiOnly: Boolean = false,
+    val scheduledStartTimeMs: Long? = null,
+    val isAddDialogVisible: Boolean = false,
+    val prefilledAddRequest: PrefilledDownloadRequest? = null,
+    val isBatchDialogVisible: Boolean = false,
+    val isScheduleDialogVisible: Boolean = false,
+    val hlsDialogState: HlsDialogState? = null,
+    val zipPeekState: ZipPeekState? = null,
+    val reAuthTarget: SmartReAuthTarget? = null,
+    val clipboardBannerUrl: String? = null,
+    val refreshUrlTarget: DownloadItemUiModel? = null,
+    val snackbarEvent: SnackbarEvent? = null
+) {
+    val isMultiSelectMode: Boolean
+        get() = selectedTaskIds.isNotEmpty()
+
+    val hasLiveDownloads: Boolean
+        get() = downloadingCount > 0 || queuedCount > 0
+}
+
+data class SnackbarEvent(
+    val id: Long,
+    val message: String
+)
+
+private data class LocalUiFlags(
+    val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
+    val selectedCategory: DownloadCategoryFilter = DownloadCategoryFilter.ALL,
+    val selectedTaskIds: Set<Long> = emptySet(),
+    val searchQuery: String = "",
+    val isSearchActive: Boolean = false,
+    val sortOrder: DownloadSortOrder = DownloadSortOrder.NEWEST,
+    val isAddDialogVisible: Boolean = false,
+    val prefilledAddRequest: PrefilledDownloadRequest? = null,
+    val isBatchDialogVisible: Boolean = false,
+    val isScheduleDialogVisible: Boolean = false,
+    val hlsDialogState: HlsDialogState? = null,
+    val zipPeekState: ZipPeekState? = null,
+    val reAuthTarget: SmartReAuthTarget? = null,
+    val clipboardBannerUrl: String? = null,
+    val refreshUrlTargetId: Long? = null,
+    val snackbarEvent: SnackbarEvent? = null
+)
+
+class DownloadViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app: SpeedDownloadApp = application as SpeedDownloadApp
+    private val repository = app.repository
+    private val settingsRepository = app.settingsRepository
+    private val hlsPlaylistParser = app.hlsPlaylistParser
+    private val remoteZipInspector = app.remoteZipInspector
+
+    private val _activeMainTab = MutableStateFlow(MainNavigationTab.DOWNLOADS)
+    val activeMainTabFlow: StateFlow<MainNavigationTab> = _activeMainTab.asStateFlow()
+
+    private val localFlags = MutableStateFlow(LocalUiFlags())
+    private val nextSnackbarId = AtomicLong(0L)
+    private val globalSpeedHistoryFlow = MutableStateFlow<List<Long>>(emptyList())
+    private val dismissedClipboardUrls = mutableSetOf<String>()
+    private val sessionAddedUrls = mutableSetOf<String>()
+    private var hlsInspectJob: Job? = null
+    private var zipPeekJob: Job? = null
+    private var lastGlobalSpeedSampleMs = 0L
+    private var lastNonZeroSpeedLimitKBps: Int = DEFAULT_QUICK_SPEED_LIMIT_KBPS
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.settingsFlow.collect { settings ->
+                if (settings.speedLimitKBps > 0) {
+                    lastNonZeroSpeedLimitKBps = settings.speedLimitKBps
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            repository.runtimeMetrics.collect { metricsMap ->
+                if (metricsMap.isEmpty()) {
+                    lastGlobalSpeedSampleMs = 0L
+                    if (globalSpeedHistoryFlow.value.isNotEmpty()) {
+                        globalSpeedHistoryFlow.value = emptyList()
+                    }
+                    return@collect
+                }
+                val now = SystemClock.elapsedRealtime()
+                val shouldRecord = lastGlobalSpeedSampleMs == 0L ||
+                    (now - lastGlobalSpeedSampleMs) >= GLOBAL_SPARKLINE_SAMPLE_INTERVAL_MS
+                if (shouldRecord) {
+                    lastGlobalSpeedSampleMs = now
+                    val aggregateSpeed = metricsMap.values.sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
+                    globalSpeedHistoryFlow.update { prev ->
+                        val prevSize = prev.size
+                        val targetSize = (prevSize + 1).coerceAtMost(DownloadRepository.MAX_SPEED_HISTORY_SAMPLES)
+                        val startOffset = (prevSize + 1 - targetSize).coerceAtLeast(0)
+                        ArrayList<Long>(targetSize).apply {
+                            for (i in startOffset until prevSize) {
+                                add(prev[i])
+                            }
+                            add(aggregateSpeed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val runtimeTelemetryFlow = combine(
+        repository.runtimeMetrics,
+        globalSpeedHistoryFlow
+    ) { metricsMap, globalHistory ->
+        metricsMap to globalHistory
+    }
+
+    val uiState: StateFlow<DownloadListUiState> = combine(
+        repository.observeAllTasks(),
+        runtimeTelemetryFlow,
+        localFlags,
+        settingsRepository.settingsFlow,
+        settingsRepository.scheduledStartTimeMs
+    ) { tasks, telemetryPair, flags, settings, scheduledTimeMs ->
+        val (metricsMap, globalSpeedHistory) = telemetryPair
+        val allModels = tasks.map { task ->
+            task.toUiModel(metricsMap[task.id])
+        }
+        val activeModels = allModels.filter {
+            it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.FAILED
+        }
+        val completedModels = allModels.filter { it.status == DownloadStatus.COMPLETED }
+        val failedModels = allModels.filter { it.status == DownloadStatus.FAILED }
+
+        val downloadingCount = allModels.count {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.MERGING
+        }
+        val queuedCount = allModels.count { it.status == DownloadStatus.QUEUED }
+        val hasStartableTasks = allModels.any {
+            it.status == DownloadStatus.PAUSED ||
+                it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.FAILED
+        }
+
+        val tabFiltered = when (flags.selectedTab) {
+            DownloadFilterTab.ALL -> allModels
+            DownloadFilterTab.ACTIVE -> activeModels
+            DownloadFilterTab.COMPLETED -> completedModels
+            DownloadFilterTab.FAILED -> failedModels
+        }
+
+        val populatedCategoriesSet = tabFiltered.mapTo(HashSet()) { it.category }
+        val availableCategories = DownloadCategoryFilter.entries
+            .filter { it != DownloadCategoryFilter.ALL && it in populatedCategoriesSet }
+
+        val effectiveCategory = if (
+            flags.selectedCategory == DownloadCategoryFilter.ALL ||
+            flags.selectedCategory in populatedCategoriesSet
+        ) {
+            flags.selectedCategory
+        } else {
+            DownloadCategoryFilter.ALL
+        }
+
+        val categoryFiltered = if (effectiveCategory == DownloadCategoryFilter.ALL) {
+            tabFiltered
+        } else {
+            tabFiltered.filter { it.category == effectiveCategory }
+        }
+
+        val query = flags.searchQuery.trim()
+        val searchFiltered = if (query.isEmpty()) {
+            categoryFiltered
+        } else {
+            categoryFiltered.filter { item ->
+                item.fileName.contains(query, ignoreCase = true) ||
+                    item.url.contains(query, ignoreCase = true)
+            }
+        }
+
+        val sortedItems = when (flags.sortOrder) {
+            DownloadSortOrder.NEWEST -> searchFiltered.sortedByDescending { it.createdAt }
+            DownloadSortOrder.NAME_ASC -> searchFiltered.sortedBy { it.fileName.lowercase() }
+            DownloadSortOrder.SIZE_DESC -> searchFiltered.sortedByDescending {
+                maxOf(it.totalBytes, it.downloadedBytes)
+            }
+        }
+
+        val totalSpeed = allModels
+            .filter { it.status == DownloadStatus.DOWNLOADING }
+            .sumOf { it.speedBytesPerSec }
+
+        val validIds = allModels.mapTo(HashSet(allModels.size)) { it.id }
+        val sanitizedSelection = if (flags.selectedTaskIds.isEmpty()) {
+            emptySet()
+        } else {
+            flags.selectedTaskIds.filterTo(LinkedHashSet()) { it in validIds }
+        }
+
+        val refreshTarget = flags.refreshUrlTargetId?.let { targetId ->
+            allModels.firstOrNull { it.id == targetId }
+        }
+
+        val effectiveClipboardUrl = if (settings.clipboardMonitorEnabled) {
+            flags.clipboardBannerUrl
+        } else {
+            null
+        }
+
+        val effectiveScheduleMs = scheduledTimeMs?.takeIf { it > System.currentTimeMillis() }
+
+        DownloadListUiState(
+            activeMainTab = _activeMainTab.value,
+            selectedTab = flags.selectedTab,
+            selectedCategory = effectiveCategory,
+            availableCategories = availableCategories,
+            tabItemCount = tabFiltered.size,
+            selectedTaskIds = sanitizedSelection,
+            searchQuery = flags.searchQuery,
+            isSearchActive = flags.isSearchActive,
+            sortOrder = flags.sortOrder,
+            items = sortedItems,
+            allCount = allModels.size,
+            activeCount = activeModels.size,
+            downloadingCount = downloadingCount,
+            queuedCount = queuedCount,
+            completedCount = completedModels.size,
+            failedCount = failedModels.size,
+            hasStartableTasks = hasStartableTasks,
+            totalSpeedBytesPerSec = totalSpeed,
+            globalSpeedHistoryBps = if (downloadingCount > 0) globalSpeedHistory else emptyList(),
+            speedLimitKBps = settings.speedLimitKBps,
+            autoCategorizeFolders = settings.autoCategorizeFolders,
+            defaultThreadCount = settings.defaultThreadCount,
+            wifiOnly = settings.wifiOnly,
+            scheduledStartTimeMs = effectiveScheduleMs,
+            isAddDialogVisible = flags.isAddDialogVisible,
+            prefilledAddRequest = flags.prefilledAddRequest,
+            isBatchDialogVisible = flags.isBatchDialogVisible,
+            isScheduleDialogVisible = flags.isScheduleDialogVisible,
+            hlsDialogState = flags.hlsDialogState,
+            zipPeekState = flags.zipPeekState,
+            reAuthTarget = flags.reAuthTarget,
+            clipboardBannerUrl = effectiveClipboardUrl,
+            refreshUrlTarget = refreshTarget,
+            snackbarEvent = flags.snackbarEvent
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = DownloadListUiState()
+    )
+
+    fun selectMainTab(tab: MainNavigationTab) {
+        if (_activeMainTab.value != tab) {
+            _activeMainTab.value = tab
+        }
+    }
+
+    fun selectTab(tab: DownloadFilterTab) {
+        localFlags.update {
+            it.copy(
+                selectedTab = tab,
+                selectedCategory = DownloadCategoryFilter.ALL
+            )
+        }
+    }
+
+    fun selectCategory(category: DownloadCategoryFilter) {
+        localFlags.update { it.copy(selectedCategory = category) }
+    }
+
+    fun toggleTaskSelection(taskId: Long) {
+        localFlags.update { current ->
+            val next = if (taskId in current.selectedTaskIds) {
+                current.selectedTaskIds - taskId
+            } else {
+                current.selectedTaskIds + taskId
+            }
+            current.copy(selectedTaskIds = next)
+        }
+    }
+
+    fun selectAllVisible() {
+        val visibleIds = uiState.value.items.mapTo(LinkedHashSet()) { it.id }
+        if (visibleIds.isEmpty()) return
+        localFlags.update { current ->
+            val allAlreadySelected = visibleIds.all { it in current.selectedTaskIds }
+            current.copy(
+                selectedTaskIds = if (allAlreadySelected) emptySet() else visibleIds
+            )
+        }
+    }
+
+    fun clearSelection() {
+        localFlags.update { it.copy(selectedTaskIds = emptySet()) }
+    }
+
+    fun pauseSelected() {
+        val selectedIds = localFlags.value.selectedTaskIds
+        if (selectedIds.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            var pausedCount = 0
+            selectedIds.forEach { taskId ->
+                val task = repository.getTask(taskId)
+                if (task?.status?.isActive == true) {
+                    DownloadForegroundService.pause(app, taskId)
+                    pausedCount++
+                }
+            }
+            showSnackbar(
+                if (pausedCount > 0) {
+                    app.getString(R.string.msg_selected_paused, pausedCount)
+                } else {
+                    app.getString(R.string.msg_selected_none_pausable)
+                }
+            )
+        }
+    }
+
+    fun resumeSelected() {
+        val selectedIds = localFlags.value.selectedTaskIds
+        if (selectedIds.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            var resumedCount = 0
+            selectedIds.forEach { taskId ->
+                val task = repository.getTask(taskId)
+                if (task?.status?.isResumable == true) {
+                    DownloadForegroundService.startOrResume(app, taskId)
+                    resumedCount++
+                }
+            }
+            showSnackbar(
+                if (resumedCount > 0) {
+                    app.getString(R.string.msg_selected_resumed, resumedCount)
+                } else {
+                    app.getString(R.string.msg_selected_none_resumable)
+                }
+            )
+        }
+    }
+
+    fun deleteSelected() {
+        val selectedIds = localFlags.value.selectedTaskIds
+        if (selectedIds.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val notificationManager = app.getSystemService(NotificationManager::class.java)
+            var deletedCount = 0
+            selectedIds.forEach { taskId ->
+                val task = repository.getTask(taskId) ?: return@forEach
+                if (task.status.isActive) {
+                    DownloadForegroundService.delete(app, taskId)
+                } else {
+                    notificationManager.cancel(DownloadForegroundService.statusNotificationId(taskId))
+                    runCatching {
+                        val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
+                        if (hlsDir.exists()) hlsDir.deleteRecursively()
+                    }
+                    repository.deleteTask(taskId)
+                }
+                deletedCount++
+            }
+            if (deletedCount > 0) {
+                showSnackbar(app.getString(R.string.msg_selected_deleted, deletedCount))
+            }
+        }
+    }
+
+    fun toggleQuickSpeedLimit() {
+        viewModelScope.launch {
+            val currentLimit = settingsRepository.currentSettings.speedLimitKBps
+            if (currentLimit > 0) {
+                lastNonZeroSpeedLimitKBps = currentLimit
+                settingsRepository.setSpeedLimitKBps(0)
+                showSnackbar(app.getString(R.string.msg_speed_limit_disabled))
+            } else {
+                val targetLimit = lastNonZeroSpeedLimitKBps
+                    .coerceIn(1, AppSettings.MAX_SPEED_LIMIT_KBPS)
+                settingsRepository.setSpeedLimitKBps(targetLimit)
+                showSnackbar(
+                    app.getString(
+                        R.string.msg_speed_limit_enabled,
+                        FormatUtils.formatSpeedLimitKBps(targetLimit)
+                    )
+                )
+            }
+        }
+    }
+
+    fun openSearch() {
+        localFlags.update { it.copy(isSearchActive = true) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        localFlags.update { it.copy(searchQuery = query) }
+    }
+
+    fun closeSearch() {
+        localFlags.update { it.copy(isSearchActive = false, searchQuery = "") }
+    }
+
+    fun setSortOrder(order: DownloadSortOrder) {
+        localFlags.update { it.copy(sortOrder = order) }
+    }
+
+    fun requestDownload(prefilledRequest: PrefilledDownloadRequest) {
+        val cleanUrl = prefilledRequest.url.trim()
+        val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
+        if (HlsPlaylistParser.isHlsUrl(cleanUrl)) {
+            inspectHlsPlaylist(
+                url = cleanUrl,
+                suggestedFileName = prefilledRequest.suggestedFileName,
+                initialThreadCount = defaultThreads,
+                cookie = prefilledRequest.cookie,
+                referer = prefilledRequest.referer,
+                userAgent = prefilledRequest.userAgent,
+                sourcePageUrl = prefilledRequest.sourcePageUrl
+            )
+        } else {
+            openAddDialog(prefilledRequest)
+        }
+    }
+
+    fun openAddDialog(prefilledRequest: PrefilledDownloadRequest? = null) {
+        localFlags.update {
+            it.copy(
+                isAddDialogVisible = true,
+                prefilledAddRequest = prefilledRequest
+            )
+        }
+    }
+
+    fun closeAddDialog() {
+        localFlags.update {
+            it.copy(
+                isAddDialogVisible = false,
+                prefilledAddRequest = null
+            )
+        }
+    }
+
+    fun openBatchDialog() {
+        localFlags.update { it.copy(isBatchDialogVisible = true) }
+    }
+
+    fun closeBatchDialog() {
+        localFlags.update { it.copy(isBatchDialogVisible = false) }
+    }
+
+    fun openScheduleDialog() {
+        localFlags.update { it.copy(isScheduleDialogVisible = true) }
+    }
+
+    fun closeScheduleDialog() {
+        localFlags.update { it.copy(isScheduleDialogVisible = false) }
+    }
+
+    fun dismissHlsDialog() {
+        hlsInspectJob?.cancel()
+        hlsInspectJob = null
+        localFlags.update { it.copy(hlsDialogState = null) }
+    }
+
+    // =========================================================================
+    // Remote ZIP Peek & Selective Download
+    // =========================================================================
+
+    fun peekZipArchive(
+        url: String,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        sourcePageUrl: String? = null
+    ) {
+        val cleanUrl = url.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        zipPeekJob?.cancel()
+        localFlags.update {
+            it.copy(
+                isAddDialogVisible = false,
+                prefilledAddRequest = null,
+                zipPeekState = ZipPeekState.Loading(url = cleanUrl)
+            )
+        }
+
+        zipPeekJob = viewModelScope.launch {
+            try {
+                val archive = remoteZipInspector.inspect(
+                    url = cleanUrl,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    sourcePageUrl = sourcePageUrl
+                )
+                localFlags.update {
+                    it.copy(zipPeekState = ZipPeekState.Ready(archive))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ZipPeekException) {
+                localFlags.update {
+                    it.copy(
+                        zipPeekState = ZipPeekState.Error(
+                            url = cleanUrl,
+                            error = e.error,
+                            httpCode = e.httpCode
+                        )
+                    )
+                }
+            } catch (_: IOException) {
+                localFlags.update {
+                    it.copy(
+                        zipPeekState = ZipPeekState.Error(
+                            url = cleanUrl,
+                            error = ZipPeekError.NETWORK_ERROR
+                        )
+                    )
+                }
+            } catch (_: Throwable) {
+                localFlags.update {
+                    it.copy(
+                        zipPeekState = ZipPeekState.Error(
+                            url = cleanUrl,
+                            error = ZipPeekError.UNKNOWN
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissZipPeek() {
+        zipPeekJob?.cancel()
+        zipPeekJob = null
+        localFlags.update { it.copy(zipPeekState = null) }
+    }
+
+    fun confirmZipEntriesDownload(
+        archive: RemoteZipArchive,
+        selectedEntries: List<RemoteZipEntry>
+    ) {
+        if (selectedEntries.isEmpty()) return
+
+        viewModelScope.launch {
+            selectedEntries.forEach { entry ->
+                repository.createTask(
+                    url = archive.url,
+                    customFileName = entry.fileName,
+                    threadCount = 1,
+                    cookie = archive.cookie,
+                    referer = archive.referer,
+                    userAgent = archive.userAgent,
+                    downloadType = DownloadType.REMOTE_ZIP_ENTRY,
+                    sourcePageUrl = archive.sourcePageUrl,
+                    remoteZipEntryName = entry.entryName,
+                    remoteZipLocalHeaderOffset = entry.localHeaderOffset,
+                    remoteZipCompressedSize = entry.compressedSize,
+                    remoteZipUncompressedSize = entry.uncompressedSize,
+                    remoteZipMethod = entry.compressionMethod,
+                    remoteZipCrc32 = entry.crc32
+                )
+            }
+
+            localFlags.update {
+                it.copy(
+                    zipPeekState = null,
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(R.string.zip_peek_added_snackbar, selectedEntries.size)
+                    )
+                )
+            }
+
+            DownloadForegroundService.startAll(app)
+        }
+    }
+
+    // =========================================================================
+    // One-Tap Smart Re-Auth
+    // =========================================================================
+
+    fun startSmartReAuth(taskId: Long) {
+        viewModelScope.launch {
+            val task = repository.getTask(taskId) ?: return@launch
+            val pageUrl = task.sourcePageUrl?.trim()?.takeIf { FormatUtils.isValidHttpUrl(it) }
+                ?: return@launch
+
+            _activeMainTab.value = MainNavigationTab.BROWSER
+            localFlags.update {
+                it.copy(
+                    refreshUrlTargetId = null,
+                    reAuthTarget = SmartReAuthTarget(
+                        taskId = task.id,
+                        fileName = task.fileName,
+                        sourcePageUrl = pageUrl
+                    )
+                )
+            }
+        }
+    }
+
+    fun cancelSmartReAuth() {
+        localFlags.update {
+            it.copy(
+                reAuthTarget = null,
+                snackbarEvent = createSnackbarEvent(app.getString(R.string.reauth_cancelled_snackbar))
+            )
+        }
+    }
+
+    fun completeSmartReAuth(
+        newUrl: String,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?
+    ) {
+        val target = localFlags.value.reAuthTarget ?: return
+        val cleanUrl = newUrl.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        viewModelScope.launch {
+            repository.refreshTaskUrlAndSession(
+                taskId = target.taskId,
+                newUrl = cleanUrl,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent
+            )
+            _activeMainTab.value = MainNavigationTab.DOWNLOADS
+            localFlags.update {
+                it.copy(
+                    reAuthTarget = null,
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(R.string.reauth_success_snackbar, target.fileName)
+                    )
+                )
+            }
+            DownloadForegroundService.startOrResume(app, target.taskId)
+        }
+    }
+
+    // =========================================================================
+    // External Intents & Clipboard Detection
+    // =========================================================================
+
+    fun handleExternalUrl(url: String) {
+        val cleanUrl = url.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) return
+
+        dismissedClipboardUrls.add(cleanUrl)
+        _activeMainTab.value = MainNavigationTab.DOWNLOADS
+        if (HlsPlaylistParser.isHlsUrl(cleanUrl)) {
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null,
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    }
+                )
+            }
+            inspectHlsPlaylist(
+                url = cleanUrl,
+                initialThreadCount = settingsRepository.currentSettings.defaultThreadCount
+            )
+        } else {
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = true,
+                    prefilledAddRequest = PrefilledDownloadRequest(
+                        url = cleanUrl,
+                        sourceLabel = app.getString(R.string.source_external_app)
+                    ),
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    }
+                )
+            }
+        }
+    }
+
+    fun onClipboardUrlDetected(url: String?) {
+        if (!settingsRepository.currentSettings.clipboardMonitorEnabled) {
+            return
+        }
+        val cleanUrl = url?.trim()?.takeIf { FormatUtils.isValidHttpUrl(it) } ?: return
+        if (cleanUrl in dismissedClipboardUrls || cleanUrl in sessionAddedUrls) {
+            return
+        }
+
+        localFlags.update { current ->
+            if (current.isAddDialogVisible && current.prefilledAddRequest?.url == cleanUrl) {
+                current
+            } else {
+                current.copy(clipboardBannerUrl = cleanUrl)
+            }
+        }
+    }
+
+    fun dismissClipboardBanner() {
+        localFlags.update { current ->
+            current.clipboardBannerUrl?.let { dismissedClipboardUrls.add(it) }
+            current.copy(clipboardBannerUrl = null)
+        }
+    }
+
+    fun downloadFromClipboardBanner() {
+        val bannerUrl = localFlags.value.clipboardBannerUrl ?: return
+        dismissedClipboardUrls.add(bannerUrl)
+        if (HlsPlaylistParser.isHlsUrl(bannerUrl)) {
+            localFlags.update { it.copy(clipboardBannerUrl = null) }
+            inspectHlsPlaylist(
+                url = bannerUrl,
+                initialThreadCount = settingsRepository.currentSettings.defaultThreadCount
+            )
+        } else {
+            localFlags.update { current ->
+                current.copy(
+                    clipboardBannerUrl = null,
+                    isAddDialogVisible = true,
+                    prefilledAddRequest = PrefilledDownloadRequest(
+                        url = bannerUrl,
+                        sourceLabel = app.getString(R.string.source_clipboard)
+                    )
+                )
+            }
+        }
+    }
+
+    fun openRefreshUrlDialog(taskId: Long) {
+        localFlags.update { it.copy(refreshUrlTargetId = taskId) }
+    }
+
+    fun closeRefreshUrlDialog() {
+        localFlags.update { it.copy(refreshUrlTargetId = null) }
+    }
+
+    fun consumeSnackbar(eventId: Long) {
+        localFlags.update { current ->
+            if (current.snackbarEvent?.id == eventId) {
+                current.copy(snackbarEvent = null)
+            } else {
+                current
+            }
+        }
+    }
+
+    // =========================================================================
+    // Add, Batch, Queue, Schedule & HLS Inspection
+    // =========================================================================
+
+    fun addDownload(
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        sourcePageUrl: String? = null
+    ) {
+        val cleanUrl = url.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        if (HlsPlaylistParser.isHlsUrl(cleanUrl)) {
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null,
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    }
+                )
+            }
+            inspectHlsPlaylist(
+                url = cleanUrl,
+                suggestedFileName = customFileName,
+                initialThreadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                sourcePageUrl = sourcePageUrl
+            )
+            return
+        }
+
+        sessionAddedUrls.add(cleanUrl)
+        dismissedClipboardUrls.add(cleanUrl)
+
+        viewModelScope.launch {
+            val taskId = repository.createTask(
+                url = cleanUrl,
+                customFileName = customFileName,
+                threadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                downloadType = DownloadType.DIRECT,
+                sourcePageUrl = sourcePageUrl
+            )
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null,
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    },
+                    snackbarEvent = if (_activeMainTab.value == MainNavigationTab.BROWSER) {
+                        createSnackbarEvent(app.getString(R.string.msg_added_to_queue))
+                    } else {
+                        current.snackbarEvent
+                    }
+                )
+            }
+            DownloadForegroundService.startOrResume(app, taskId)
+        }
+    }
+
+    fun addBatchDownloads(
+        urls: List<String>,
+        threadCount: Int,
+        startImmediately: Boolean
+    ) {
+        val validUrls = urls
+            .map { it.trim() }
+            .filter { FormatUtils.isValidHttpUrl(it) }
+            .distinct()
+
+        if (validUrls.isEmpty()) {
+            showSnackbar(app.getString(R.string.msg_batch_none_valid))
+            return
+        }
+
+        viewModelScope.launch {
+            val clampedThreads = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+            val createdIds = mutableListOf<Long>()
+            validUrls.forEach { url ->
+                sessionAddedUrls.add(url)
+                dismissedClipboardUrls.add(url)
+                val type = if (HlsPlaylistParser.isHlsUrl(url)) DownloadType.HLS else DownloadType.DIRECT
+                val id = repository.createTask(
+                    url = url,
+                    customFileName = null,
+                    threadCount = clampedThreads,
+                    downloadType = type
+                )
+                if (!startImmediately) {
+                    repository.updateTaskStatus(id, DownloadStatus.PAUSED, errorMessage = null)
+                }
+                createdIds.add(id)
+            }
+
+            localFlags.update {
+                it.copy(
+                    isBatchDialogVisible = false,
+                    snackbarEvent = createSnackbarEvent(
+                        if (startImmediately) {
+                            app.getString(R.string.msg_batch_started, createdIds.size)
+                        } else {
+                            app.getString(R.string.msg_batch_paused, createdIds.size)
+                        }
+                    )
+                )
+            }
+
+            if (startImmediately && createdIds.isNotEmpty()) {
+                DownloadForegroundService.startAll(app)
+            }
+        }
+    }
+
+    fun addBatchPrefilledDownloads(requests: List<PrefilledDownloadRequest>) {
+        val valid = requests
+            .mapNotNull { req ->
+                val cleanUrl = req.url.trim()
+                if (FormatUtils.isValidHttpUrl(cleanUrl)) req.copy(url = cleanUrl) else null
+            }
+            .distinctBy { it.url }
+
+        if (valid.isEmpty()) {
+            showSnackbar(app.getString(R.string.msg_batch_none_valid))
+            return
+        }
+
+        if (valid.size == 1) {
+            requestDownload(valid.first())
+            return
+        }
+
+        viewModelScope.launch {
+            val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
+                .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+            valid.forEach { req ->
+                sessionAddedUrls.add(req.url)
+                dismissedClipboardUrls.add(req.url)
+                val isHls = HlsPlaylistParser.isHlsUrl(req.url)
+                val resolvedName = if (isHls) {
+                    resolveInitialMp4Name(req.suggestedFileName, req.url)
+                } else {
+                    req.suggestedFileName
+                }
+                repository.createTask(
+                    url = req.url,
+                    customFileName = resolvedName,
+                    threadCount = defaultThreads,
+                    cookie = req.cookie,
+                    referer = req.referer,
+                    userAgent = req.userAgent,
+                    downloadType = if (isHls) DownloadType.HLS else DownloadType.DIRECT,
+                    sourcePageUrl = req.sourcePageUrl
+                )
+            }
+
+            localFlags.update {
+                it.copy(
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(R.string.msg_batch_started, valid.size)
+                    )
+                )
+            }
+            DownloadForegroundService.startAll(app)
+        }
+    }
+
+    fun startAllDownloads() {
+        viewModelScope.launch {
+            val candidates = repository.getTasksByStatuses(
+                listOf(DownloadStatus.QUEUED, DownloadStatus.PAUSED, DownloadStatus.FAILED)
+            )
+            if (candidates.isEmpty()) {
+                showSnackbar(app.getString(R.string.msg_no_pending_downloads))
+            } else {
+                DownloadForegroundService.startAll(app)
+                showSnackbar(app.getString(R.string.msg_starting_downloads, candidates.size))
+            }
+        }
+    }
+
+    fun pauseAllDownloads() {
+        viewModelScope.launch {
+            val activeOrQueued = repository.getTasksByStatuses(
+                listOf(DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.MERGING)
+            )
+            DownloadForegroundService.pauseAll(app)
+            if (activeOrQueued.isNotEmpty()) {
+                showSnackbar(app.getString(R.string.msg_pausing_all))
+            } else {
+                showSnackbar(app.getString(R.string.msg_all_already_paused))
+            }
+        }
+    }
+
+    fun scheduleDownloads(hourOfDay: Int, minute: Int) {
+        viewModelScope.launch {
+            val wifiOnly = settingsRepository.currentSettings.wifiOnly
+            val targetEpochMs = ScheduledDownloadWorker.schedule(
+                context = app,
+                hourOfDay = hourOfDay,
+                minute = minute,
+                wifiOnly = wifiOnly
+            )
+            settingsRepository.setScheduledStartTimeMs(targetEpochMs)
+            localFlags.update {
+                it.copy(
+                    isScheduleDialogVisible = false,
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(
+                            R.string.msg_schedule_set,
+                            formatScheduledTime(app, targetEpochMs)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun cancelScheduledDownloads() {
+        viewModelScope.launch {
+            ScheduledDownloadWorker.cancel(app)
+            settingsRepository.setScheduledStartTimeMs(null)
+            localFlags.update {
+                it.copy(
+                    isScheduleDialogVisible = false,
+                    snackbarEvent = createSnackbarEvent(app.getString(R.string.msg_schedule_cancelled))
+                )
+            }
+        }
+    }
+
+    fun clearCompletedDownloads() {
+        viewModelScope.launch {
+            val removed = repository.deleteCompletedTasks()
+            if (removed > 0) {
+                showSnackbar(app.getString(R.string.msg_cleared_completed, removed))
+            } else {
+                showSnackbar(app.getString(R.string.msg_no_completed_to_clear))
+            }
+        }
+    }
+
+    fun inspectHlsPlaylist(
+        url: String,
+        suggestedFileName: String? = null,
+        initialThreadCount: Int = settingsRepository.currentSettings.defaultThreadCount,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        sourcePageUrl: String? = null
+    ) {
+        val cleanUrl = url.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        hlsInspectJob?.cancel()
+        localFlags.update {
+            it.copy(
+                isAddDialogVisible = false,
+                prefilledAddRequest = null,
+                hlsDialogState = HlsDialogState.Loading(url = cleanUrl)
+            )
+        }
+
+        val defaultMp4Name = resolveInitialMp4Name(suggestedFileName, cleanUrl)
+        val clampedThreads = initialThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+
+        hlsInspectJob = viewModelScope.launch {
+            try {
+                val result = hlsPlaylistParser.inspect(
+                    url = cleanUrl,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent
+                )
+
+                when (result) {
+                    is HlsInspectionResult.MasterPlaylist -> {
+                        if (result.isLiveStream) {
+                            localFlags.update {
+                                it.copy(
+                                    hlsDialogState = HlsDialogState.Error(
+                                        url = cleanUrl,
+                                        message = app.getString(R.string.hls_live_unsupported_title),
+                                        isLiveStream = true
+                                    )
+                                )
+                            }
+                        } else {
+                            localFlags.update {
+                                it.copy(
+                                    hlsDialogState = HlsDialogState.Ready(
+                                        originalUrl = cleanUrl,
+                                        inspection = result,
+                                        initialFileName = defaultMp4Name,
+                                        initialThreadCount = clampedThreads,
+                                        cookie = cookie,
+                                        referer = referer,
+                                        userAgent = userAgent,
+                                        sourcePageUrl = sourcePageUrl
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    is HlsInspectionResult.MediaPlaylist -> {
+                        when {
+                            result.isLiveStream -> {
+                                localFlags.update {
+                                    it.copy(
+                                        hlsDialogState = HlsDialogState.Error(
+                                            url = cleanUrl,
+                                            message = app.getString(R.string.hls_live_unsupported_title),
+                                            isLiveStream = true
+                                        )
+                                    )
+                                }
+                            }
+
+                            result.segments.isEmpty() -> {
+                                localFlags.update {
+                                    it.copy(
+                                        hlsDialogState = HlsDialogState.Error(
+                                            url = cleanUrl,
+                                            message = app.getString(R.string.error_hls_no_segments)
+                                        )
+                                    )
+                                }
+                            }
+
+                            result.segments.any { it.encryptionMethod == HlsEncryptionMethod.UNSUPPORTED } -> {
+                                localFlags.update {
+                                    it.copy(
+                                        hlsDialogState = HlsDialogState.Error(
+                                            url = cleanUrl,
+                                            message = app.getString(R.string.error_hls_drm_unsupported)
+                                        )
+                                    )
+                                }
+                            }
+
+                            else -> {
+                                localFlags.update {
+                                    it.copy(
+                                        hlsDialogState = HlsDialogState.Ready(
+                                            originalUrl = cleanUrl,
+                                            inspection = result,
+                                            initialFileName = defaultMp4Name,
+                                            initialThreadCount = clampedThreads,
+                                            cookie = cookie,
+                                            referer = referer,
+                                            userAgent = userAgent,
+                                            sourcePageUrl = sourcePageUrl
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                localFlags.update {
+                    it.copy(
+                        hlsDialogState = HlsDialogState.Error(
+                            url = cleanUrl,
+                            message = e.message ?: app.getString(R.string.hls_error_title)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmHlsDownload(
+        selectedMediaUrl: String,
+        selectedAudioUrl: String?,
+        fileName: String,
+        threadCount: Int,
+        knownTotalSegments: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String? = null,
+        trimStartSec: Double? = null,
+        trimEndSec: Double? = null
+    ) {
+        val cleanUrl = selectedMediaUrl.trim()
+        val cleanAudioUrl = selectedAudioUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        val isTrimmed = trimStartSec != null && trimEndSec != null && trimEndSec > trimStartSec
+
+        hlsInspectJob?.cancel()
+        hlsInspectJob = viewModelScope.launch {
+            try {
+                var resolvedTotalSegments = if (isTrimmed) 0 else knownTotalSegments
+                var targetPlaylistUrl = cleanUrl
+                var resolvedAudioUrl = cleanAudioUrl
+
+                if (resolvedTotalSegments <= 0 || cleanAudioUrl != null) {
+                    localFlags.update { current ->
+                        val ready = current.hlsDialogState as? HlsDialogState.Ready
+                        if (ready != null) {
+                            current.copy(hlsDialogState = ready.copy(isConfirming = true))
+                        } else {
+                            current
+                        }
+                    }
+
+                    val resolved = hlsPlaylistParser.resolveMediaPlaylists(
+                        url = cleanUrl,
+                        explicitAudioPlaylistUrl = cleanAudioUrl,
+                        cookie = cookie,
+                        referer = referer,
+                        userAgent = userAgent
+                    )
+                    val mediaPlaylist = resolved.videoPlaylist
+                    val audioPlaylist = resolved.audioPlaylist
+
+                    if (mediaPlaylist.isLiveStream) {
+                        localFlags.update {
+                            it.copy(
+                                hlsDialogState = HlsDialogState.Error(
+                                    url = cleanUrl,
+                                    message = app.getString(R.string.hls_live_unsupported_title),
+                                    isLiveStream = true
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+
+                    if (mediaPlaylist.segments.isEmpty()) {
+                        localFlags.update {
+                            it.copy(
+                                hlsDialogState = HlsDialogState.Error(
+                                    url = cleanUrl,
+                                    message = app.getString(R.string.error_hls_no_segments)
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+
+                    val hasUnsupportedEncryption = mediaPlaylist.segments.any {
+                        it.encryptionMethod == HlsEncryptionMethod.UNSUPPORTED
+                    } || (audioPlaylist?.segments?.any {
+                        it.encryptionMethod == HlsEncryptionMethod.UNSUPPORTED
+                    } == true)
+                    if (hasUnsupportedEncryption) {
+                        localFlags.update {
+                            it.copy(
+                                hlsDialogState = HlsDialogState.Error(
+                                    url = cleanUrl,
+                                    message = app.getString(R.string.error_hls_drm_unsupported)
+                                )
+                            )
+                        }
+                        return@launch
+                    }
+
+                    resolvedTotalSegments = if (isTrimmed) {
+                        0
+                    } else {
+                        mediaPlaylist.segments.size + (audioPlaylist?.segments?.size ?: 0)
+                    }
+                    targetPlaylistUrl = mediaPlaylist.playlistUrl
+                    resolvedAudioUrl = resolved.audioPlaylistUrl
+                }
+
+                sessionAddedUrls.add(targetPlaylistUrl)
+                dismissedClipboardUrls.add(targetPlaylistUrl)
+                val originalUrl = (localFlags.value.hlsDialogState as? HlsDialogState.Ready)?.originalUrl
+                if (originalUrl != null) {
+                    sessionAddedUrls.add(originalUrl)
+                    dismissedClipboardUrls.add(originalUrl)
+                }
+
+                val taskId = repository.createTask(
+                    url = targetPlaylistUrl,
+                    customFileName = fileName,
+                    threadCount = threadCount,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    downloadType = DownloadType.HLS,
+                    totalSegments = resolvedTotalSegments,
+                    audioPlaylistUrl = resolvedAudioUrl,
+                    sourcePageUrl = sourcePageUrl,
+                    trimStartSec = trimStartSec,
+                    trimEndSec = trimEndSec
+                )
+
+                localFlags.update { current ->
+                    current.copy(
+                        hlsDialogState = null,
+                        snackbarEvent = if (_activeMainTab.value == MainNavigationTab.BROWSER) {
+                            createSnackbarEvent(app.getString(R.string.msg_hls_added_to_queue))
+                        } else {
+                            current.snackbarEvent
+                        }
+                    )
+                }
+
+                DownloadForegroundService.startOrResume(app, taskId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                localFlags.update {
+                    it.copy(
+                        hlsDialogState = HlsDialogState.Error(
+                            url = cleanUrl,
+                            message = e.message ?: app.getString(R.string.hls_error_title)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun pauseDownload(taskId: Long) {
+        DownloadForegroundService.pause(app, taskId)
+    }
+
+    fun resumeDownload(taskId: Long) {
+        DownloadForegroundService.startOrResume(app, taskId)
+    }
+
+    fun refreshUrl(taskId: Long, newUrl: String, autoResume: Boolean) {
+        val cleanUrl = newUrl.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        viewModelScope.launch {
+            repository.refreshTaskUrl(taskId, cleanUrl)
+            localFlags.update {
+                it.copy(
+                    refreshUrlTargetId = null,
+                    snackbarEvent = createSnackbarEvent(
+                        if (autoResume) {
+                            app.getString(R.string.msg_link_updated_resuming)
+                        } else {
+                            app.getString(R.string.msg_link_updated)
+                        }
+                    )
+                )
+            }
+            if (autoResume) {
+                DownloadForegroundService.startOrResume(app, taskId)
+            }
+        }
+    }
+
+    fun deleteDownload(taskId: Long) {
+        viewModelScope.launch {
+            val task = repository.getTask(taskId)
+            if (task?.status?.isActive == true) {
+                DownloadForegroundService.delete(app, taskId)
+            } else {
+                val notificationManager = app.getSystemService(NotificationManager::class.java)
+                notificationManager.cancel(DownloadForegroundService.statusNotificationId(taskId))
+                runCatching {
+                    val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
+                    if (hlsDir.exists()) hlsDir.deleteRecursively()
+                }
+                repository.deleteTask(taskId)
+            }
+            showSnackbar(app.getString(R.string.msg_task_deleted))
+        }
+    }
+
+    fun showMessage(message: String) {
+        showSnackbar(message)
+    }
+
+    private fun createSnackbarEvent(message: String): SnackbarEvent =
+        SnackbarEvent(id = nextSnackbarId.incrementAndGet(), message = message)
+
+    private fun showSnackbar(message: String) {
+        localFlags.update { it.copy(snackbarEvent = createSnackbarEvent(message)) }
+    }
+
+    private fun resolveInitialMp4Name(suggestedFileName: String?, url: String): String {
+        val cleaned = suggestedFileName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.replace(Regex("\\.m3u8?$", RegexOption.IGNORE_CASE), "")
+            ?.trim()
+        val genericNames = setOf("index", "master", "playlist", "manifest", "chunklist", "stream", "video", "hls")
+        if (!cleaned.isNullOrBlank() && cleaned.lowercase() !in genericNames) {
+            val sanitized = DownloadRepository.sanitizeFileName(cleaned)
+            return if (sanitized.endsWith(".mp4", ignoreCase = true)) sanitized else "$sanitized.mp4"
+        }
+        return DownloadRepository.inferHlsFileNameFromUrl(url)
+    }
+
+    private fun DownloadTaskEntity.toUiModel(metrics: DownloadRuntimeMetrics?): DownloadItemUiModel {
+        return DownloadItemUiModel(
+            id = id,
+            url = url,
+            fileName = fileName,
+            mimeType = mimeType,
+            totalBytes = totalBytes,
+            downloadedBytes = downloadedBytes,
+            configuredThreads = threadCount,
+            activeThreads = metrics?.activeThreads ?: 0,
+            supportsRange = supportsRange,
+            status = status,
+            downloadType = downloadType,
+            totalSegments = totalSegments,
+            completedSegments = completedSegments,
+            speedBytesPerSec = metrics?.speedBytesPerSec ?: 0L,
+            etaSeconds = metrics?.etaSeconds,
+            errorMessage = errorMessage,
+            exportedUri = exportedUri,
+            exportedRelativePath = exportedRelativePath,
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+            sourcePageUrl = sourcePageUrl,
+            trimStartSec = trimStartSec,
+            trimEndSec = trimEndSec,
+            remoteZipEntryName = remoteZipEntryName,
+            chunkProgresses = metrics?.chunkProgresses.orEmpty(),
+            speedHistoryBps = metrics?.speedHistoryBps.orEmpty(),
+            category = DownloadCategoryFilter.classify(
+                fileName = fileName,
+                mimeType = mimeType,
+                downloadType = downloadType
+            )
+        )
+    }
+
+    companion object {
+        private const val GLOBAL_SPARKLINE_SAMPLE_INTERVAL_MS = 450L
+        private const val DEFAULT_QUICK_SPEED_LIMIT_KBPS = 1024
+    }
+}

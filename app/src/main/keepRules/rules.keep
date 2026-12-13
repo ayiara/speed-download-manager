@@ -1,0 +1,139 @@
+# =============================================================================
+# Speed Download Manager - R8 Keep Rules (Release Hardening)
+# AGP automatically combines all keep rule files in src/main/keepRules.
+# =============================================================================
+
+# Preserve line numbers for readable release crash stack traces
+-keepattributes SourceFile,LineNumberTable
+
+# -----------------------------------------------------------------------------
+# 0. Kotlin Stdlib Multifile Facade Chains
+# Prevent R8 (AGP 9 default repackaging) from splitting package-private Kotlin
+# stdlib multifile facade inheritance chains across different packages.
+# -----------------------------------------------------------------------------
+-keep,allowshrinking class kotlin.text.StringsKt*
+-keep,allowshrinking class kotlin.text.CharsKt*
+-keep,allowshrinking class kotlin.collections.CollectionsKt*
+-keep,allowshrinking class kotlin.collections.ArraysKt*
+-keep,allowshrinking class kotlin.collections.MapsKt*
+-keep,allowshrinking class kotlin.collections.SetsKt*
+-keep,allowshrinking class kotlin.collections.GroupingKt*
+-keep,allowshrinking class kotlin.sequences.SequencesKt*
+-keep,allowshrinking class kotlin.io.FilesKt*
+-keep,allowshrinking class kotlin.comparisons.ComparisonsKt*
+-keep,allowshrinking class kotlin.ranges.RangesKt*
+-keep,allowshrinking class kotlin.math.MathKt*
+-keep,allowshrinking class kotlin.LazyKt*
+-keep,allowshrinking class kotlin.ExceptionsKt*
+
+# -----------------------------------------------------------------------------
+# 1. Android Application Components, ViewModels & App Startup Initializers
+# -----------------------------------------------------------------------------
+-keep class com.sdm.speeddownloadmanager.SpeedDownloadApp { *; }
+-keep class com.sdm.speeddownloadmanager.MainActivity { *; }
+-keep class com.sdm.speeddownloadmanager.service.DownloadForegroundService { *; }
+-keep class com.sdm.speeddownloadmanager.service.DownloadActionReceiver { *; }
+-keep class * implements androidx.startup.Initializer {
+    <init>();
+}
+-keepclassmembers class * extends androidx.lifecycle.AndroidViewModel {
+    public <init>(android.app.Application);
+}
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    public <init>();
+}
+
+# -----------------------------------------------------------------------------
+# 2. Room Database, Entities, DAOs & TypeConverters
+# -----------------------------------------------------------------------------
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep class com.sdm.speeddownloadmanager.data.local.AppDatabase { *; }
+-keep class com.sdm.speeddownloadmanager.data.local.*_Impl { *; }
+-keep class com.sdm.speeddownloadmanager.data.local.Converters { *; }
+-keep @androidx.room.Entity class com.sdm.speeddownloadmanager.data.local.** { *; }
+-keep @androidx.room.Dao interface com.sdm.speeddownloadmanager.data.local.** { *; }
+-keep class com.sdm.speeddownloadmanager.engine.DownloadStatus { *; }
+-keep class com.sdm.speeddownloadmanager.engine.DownloadType { *; }
+-dontwarn androidx.room.paging.**
+
+# -----------------------------------------------------------------------------
+# 3. Jetpack Media3 (Transformer + ExoPlayer HLS Transmuxing)
+# Media3 DefaultMediaSourceFactory loads HlsMediaSource$Factory via reflection.
+# -----------------------------------------------------------------------------
+-keep class androidx.media3.exoplayer.hls.HlsMediaSource$Factory {
+    <init>(androidx.media3.datasource.DataSource$Factory);
+    <init>(androidx.media3.exoplayer.hls.HlsDataSourceFactory);
+}
+-keep class androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory { *; }
+-keep class androidx.media3.transformer.Transformer { *; }
+-keep class androidx.media3.transformer.Transformer$Builder { *; }
+-keep class androidx.media3.transformer.DefaultMuxer$Factory { *; }
+-keep class androidx.media3.transformer.InAppMp4Muxer$Factory { *; }
+-keep class * implements androidx.media3.extractor.Extractor {
+    <init>(...);
+}
+-keep class * implements androidx.media3.muxer.Muxer$Factory {
+    <init>(...);
+}
+
+# -----------------------------------------------------------------------------
+# 4. OkHttp & Okio (Optional JVM TLS providers not present on Android)
+# -----------------------------------------------------------------------------
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+
+# -----------------------------------------------------------------------------
+# 5. Kotlin Coroutines (ServiceLoader & AtomicFieldUpdaters)
+# -----------------------------------------------------------------------------
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keepclassmembernames class kotlinx.** {
+    volatile <fields>;
+}
+
+# -----------------------------------------------------------------------------
+# 6. Preferences DataStore & WorkManager (ScheduledDownloadWorker)
+# -----------------------------------------------------------------------------
+-keep class com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.Worker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.InputMerger {
+    public <init>();
+}
+-keep class com.sdm.speeddownloadmanager.data.settings.AppThemeMode { *; }
+-keep class com.sdm.speeddownloadmanager.data.settings.AppLanguage { *; }
+-keep class com.sdm.speeddownloadmanager.ui.settings.SettingsDestination { *; }
+-keep class androidx.datastore.preferences.** { *; }
+-dontwarn androidx.datastore.**
+-dontwarn androidx.work.**
+
+# -----------------------------------------------------------------------------
+# 7. AndroidX WebKit (WebSettingsCompat / BoundaryInterface reflection)
+# -----------------------------------------------------------------------------
+-keep class androidx.webkit.** { *; }
+-keep class org.chromium.support_lib_boundary.** { *; }
+-dontwarn androidx.webkit.**
+-dontwarn org.chromium.support_lib_boundary.**
+
+# -----------------------------------------------------------------------------
+# 8. Strip verbose debug/verbose Android Log calls in Release builds
+# (AppLog also guards d/w/e with BuildConfig.DEBUG)
+# -----------------------------------------------------------------------------
+-assumenosideeffects class android.util.Log {
+    public static int d(...);
+    public static int v(...);
+}

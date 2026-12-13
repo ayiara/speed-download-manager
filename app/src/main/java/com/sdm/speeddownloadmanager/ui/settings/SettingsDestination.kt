@@ -1,0 +1,223 @@
+package com.sdm.speeddownloadmanager.ui.settings
+
+import androidx.annotation.StringRes
+import com.sdm.speeddownloadmanager.R
+
+enum class SettingsDestination {
+    HUB,
+    CONNECTIONS,
+    NETWORK_POWER,
+    APPEARANCE_LANGUAGE,
+    BROWSER_PRIVACY,
+    STORAGE_DATA,
+    ABOUT
+}
+
+data class SettingsSearchEntry(
+    val key: String,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val categoryTitleRes: Int,
+    val destination: SettingsDestination,
+    val keywords: List<String>
+)
+
+object SettingsHighlightKeys {
+    const val THREADS = "threads"
+    const val CONCURRENT = "concurrent"
+    const val SPEED_LIMIT = "speed_limit"
+    const val ADVANCED_CONNECTION = "advanced_connection"
+    const val WIFI_ONLY = "wifi_only"
+    const val AUTO_RESUME = "auto_resume"
+    const val LOW_BATTERY = "low_battery"
+    const val BATTERY_OPTIMIZATION = "battery_optimization"
+    const val THEME = "theme"
+    const val DYNAMIC_COLOR = "dynamic_color"
+    const val LANGUAGE = "language"
+    const val ADBLOCK_DEFAULT = "adblock_default"
+    const val ADBLOCK_WHITELIST = "adblock_whitelist"
+    const val CLIPBOARD = "clipboard"
+    const val NOTIFICATION_SOUND = "notification_sound"
+    const val INTERNAL_STORAGE = "internal_storage"
+    const val AUTO_FOLDERS = "auto_folders"
+    const val CLEAR_CACHE = "clear_cache"
+    const val RESET_DEFAULTS = "reset_defaults"
+    const val CHECK_UPDATES = "check_updates"
+    const val NOTIFY_UPDATES = "notify_updates"
+    const val LICENSES = "licenses"
+    const val GITHUB_REPO = "github_repo"
+}
+
+val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
+    // Connections & speed
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.THREADS,
+        titleRes = R.string.settings_default_threads,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("thread", "threads", "connection", "connections", "koneksi", "parallel", "paralel", "chunk", "part")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.CONCURRENT,
+        titleRes = R.string.settings_max_concurrent,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("concurrent", "max", "queue", "antrean", "bersamaan", "slot", "simultaneous", "maksimal")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.SPEED_LIMIT,
+        titleRes = R.string.settings_speed_limit,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("speed", "kecepatan", "limit", "limiter", "batas", "bandwidth", "throttle", "kbps", "mbps", "unlimited")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.ADVANCED_CONNECTION,
+        titleRes = R.string.settings_advanced_toggle,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("retry", "retries", "coba ulang", "timeout", "lanjutan", "advanced", "disconnect", "reconnect")
+    ),
+
+    // Network & power
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.WIFI_ONLY,
+        titleRes = R.string.settings_wifi_only,
+        categoryTitleRes = R.string.settings_hub_network_title,
+        destination = SettingsDestination.NETWORK_POWER,
+        keywords = listOf("wifi", "wi-fi", "cellular", "mobile data", "seluler", "kuota", "jaringan", "network")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.AUTO_RESUME,
+        titleRes = R.string.settings_auto_resume,
+        categoryTitleRes = R.string.settings_hub_network_title,
+        destination = SettingsDestination.NETWORK_POWER,
+        keywords = listOf("resume", "auto", "lanjutkan", "otomatis", "reconnect", "pulih", "network", "internet")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.LOW_BATTERY,
+        titleRes = R.string.settings_low_battery,
+        categoryTitleRes = R.string.settings_hub_network_title,
+        destination = SettingsDestination.NETWORK_POWER,
+        keywords = listOf("battery", "baterai", "low", "lemah", "15%", "power", "daya", "pause", "jeda")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.BATTERY_OPTIMIZATION,
+        titleRes = R.string.settings_battery_opt_title,
+        categoryTitleRes = R.string.settings_hub_network_title,
+        destination = SettingsDestination.NETWORK_POWER,
+        keywords = listOf("battery", "baterai", "optimization", "optimasi", "background", "latar belakang", "unrestricted", "doze", "daya")
+    ),
+
+    // Appearance & language
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.THEME,
+        titleRes = R.string.settings_theme_label,
+        categoryTitleRes = R.string.settings_hub_appearance_title,
+        destination = SettingsDestination.APPEARANCE_LANGUAGE,
+        keywords = listOf("theme", "tema", "dark", "gelap", "light", "terang", "mode", "appearance", "tampilan", "system", "sistem")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.DYNAMIC_COLOR,
+        titleRes = R.string.settings_dynamic_color,
+        categoryTitleRes = R.string.settings_hub_appearance_title,
+        destination = SettingsDestination.APPEARANCE_LANGUAGE,
+        keywords = listOf("material you", "dynamic", "color", "warna", "dinamis", "wallpaper", "accent", "aksen", "monet")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.LANGUAGE,
+        titleRes = R.string.settings_language_label,
+        categoryTitleRes = R.string.settings_hub_appearance_title,
+        destination = SettingsDestination.APPEARANCE_LANGUAGE,
+        keywords = listOf("language", "bahasa", "english", "indonesia", "indonesian", "locale", "terjemahan")
+    ),
+
+    // Browser & privacy
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.ADBLOCK_DEFAULT,
+        titleRes = R.string.settings_adblock_default,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf("adblock", "adblocker", "ads", "iklan", "popup", "pop-up", "browser", "privacy", "privasi", "tracker")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.ADBLOCK_WHITELIST,
+        titleRes = R.string.settings_whitelist_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.CLIPBOARD,
+        titleRes = R.string.settings_clipboard_monitor,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf("clipboard", "papan klip", "copy", "salin", "link", "tautan", "url", "detect", "deteksi")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.NOTIFICATION_SOUND,
+        titleRes = R.string.settings_sound_complete,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf("notification", "notifikasi", "sound", "suara", "alert", "ringtone", "selesai", "complete")
+    ),
+
+    // Storage & cleanup
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.INTERNAL_STORAGE,
+        titleRes = R.string.settings_storage_free,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("storage", "penyimpanan", "disk", "space", "ruang", "free", "tersisa", "internal", "memory")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.AUTO_FOLDERS,
+        titleRes = R.string.settings_auto_categorize,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("folder", "folders", "category", "categorize", "kategori", "downloads", "direktori", "otomatis")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.CLEAR_CACHE,
+        titleRes = R.string.settings_clean_cache_button,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("cache", "temp", "temporary", "sementara", "clear", "clean", "bersihkan", "hapus", "junk", "sampah")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.RESET_DEFAULTS,
+        titleRes = R.string.settings_reset_button,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("reset", "default", "defaults", "factory", "awal", "restore", "kembalikan")
+    ),
+
+    // About & updates
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.CHECK_UPDATES,
+        titleRes = R.string.settings_about_check_updates,
+        categoryTitleRes = R.string.settings_about_title,
+        destination = SettingsDestination.ABOUT,
+        keywords = listOf("update", "updates", "pembaruan", "versi", "version", "release", "rilis", "apk", "check", "periksa")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.NOTIFY_UPDATES,
+        titleRes = R.string.settings_about_notify_updates,
+        categoryTitleRes = R.string.settings_about_title,
+        destination = SettingsDestination.ABOUT,
+        keywords = listOf("notify", "update", "pembaruan", "notifikasi", "alert", "beri tahu")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.LICENSES,
+        titleRes = R.string.settings_about_licenses,
+        categoryTitleRes = R.string.settings_about_title,
+        destination = SettingsDestination.ABOUT,
+        keywords = listOf("license", "licenses", "lisensi", "open source", "mit", "apache", "legal", "about", "tentang")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.GITHUB_REPO,
+        titleRes = R.string.settings_about_github,
+        categoryTitleRes = R.string.settings_about_title,
+        destination = SettingsDestination.ABOUT,
+        keywords = listOf("github", "repo", "repository", "source", "code", "issues", "bug", "creator", "about", "tentang")
+    )
+)

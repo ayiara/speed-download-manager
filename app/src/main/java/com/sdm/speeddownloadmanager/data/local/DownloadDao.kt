@@ -1,0 +1,335 @@
+package com.sdm.speeddownloadmanager.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface DownloadDao {
+
+    @Query("SELECT * FROM download_tasks ORDER BY createdAt DESC")
+    fun observeAllTasks(): Flow<List<DownloadTaskEntity>>
+
+    @Query("SELECT * FROM download_tasks WHERE id = :taskId LIMIT 1")
+    fun observeTaskById(taskId: Long): Flow<DownloadTaskEntity?>
+
+    @Query("SELECT * FROM download_tasks WHERE id = :taskId LIMIT 1")
+    suspend fun getTaskById(taskId: Long): DownloadTaskEntity?
+
+    @Query("SELECT * FROM download_tasks WHERE status IN (:statuses) ORDER BY createdAt ASC")
+    suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTask(task: DownloadTaskEntity): Long
+
+    @Update
+    suspend fun updateTask(task: DownloadTaskEntity)
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET fileName = :fileName,
+            mimeType = :mimeType,
+            tempFilePath = :tempFilePath,
+            totalBytes = :totalBytes,
+            supportsRange = :supportsRange,
+            threadCount = :threadCount,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskMetadata(
+        taskId: Long,
+        fileName: String,
+        mimeType: String,
+        tempFilePath: String,
+        totalBytes: Long,
+        supportsRange: Boolean,
+        threadCount: Int,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET downloadedBytes = :downloadedBytes,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskProgress(
+        taskId: Long,
+        downloadedBytes: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET status = :status,
+            errorMessage = :errorMessage,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskStatus(
+        taskId: Long,
+        status: DownloadStatus,
+        errorMessage: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET url = :newUrl,
+            errorMessage = NULL,
+            status = :newStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskUrl(
+        taskId: Long,
+        newUrl: String,
+        newStatus: DownloadStatus,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET url = :newUrl,
+            cookie = :cookie,
+            referer = :referer,
+            userAgent = :userAgent,
+            errorMessage = NULL,
+            status = :newStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskUrlAndSession(
+        taskId: Long,
+        newUrl: String,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        newStatus: DownloadStatus,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET status = :status,
+            fileName = :fileName,
+            downloadedBytes = :downloadedBytes,
+            totalBytes = :totalBytes,
+            exportedUri = :exportedUri,
+            exportedRelativePath = :exportedRelativePath,
+            tempFilePath = '',
+            errorMessage = NULL,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun markTaskCompleted(
+        taskId: Long,
+        fileName: String,
+        status: DownloadStatus = DownloadStatus.COMPLETED,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        exportedUri: String,
+        exportedRelativePath: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET status = :pausedStatus,
+            updatedAt = :updatedAt
+        WHERE status IN (:activeStatuses)
+        """
+    )
+    suspend fun markInterruptedTasksPaused(
+        activeStatuses: List<DownloadStatus> = listOf(
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.QUEUED,
+            DownloadStatus.MERGING
+        ),
+        pausedStatus: DownloadStatus = DownloadStatus.PAUSED,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("DELETE FROM download_tasks WHERE id = :taskId")
+    suspend fun deleteTaskById(taskId: Long)
+
+    @Query("DELETE FROM download_tasks WHERE status = :completedStatus")
+    suspend fun deleteCompletedTasks(
+        completedStatus: DownloadStatus = DownloadStatus.COMPLETED
+    ): Int
+
+    @Query("SELECT * FROM download_tasks ORDER BY createdAt ASC")
+    suspend fun getAllTasks(): List<DownloadTaskEntity>
+
+    // Direct Chunks
+    @Query("SELECT * FROM download_chunks WHERE taskId = :taskId ORDER BY chunkIndex ASC")
+    suspend fun getChunksForTask(taskId: Long): List<DownloadChunkEntity>
+
+    @Query("SELECT * FROM download_chunks WHERE taskId = :taskId ORDER BY chunkIndex ASC")
+    fun observeChunksForTask(taskId: Long): Flow<List<DownloadChunkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChunks(chunks: List<DownloadChunkEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSingleChunk(chunk: DownloadChunkEntity): Long
+
+    @Query(
+        """
+        UPDATE download_chunks
+        SET downloadedBytes = :downloadedBytes,
+            isCompleted = :isCompleted
+        WHERE id = :chunkId
+        """
+    )
+    suspend fun updateChunkProgress(
+        chunkId: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean
+    )
+
+    @Query(
+        """
+        UPDATE download_chunks
+        SET endByte = :endByte,
+            downloadedBytes = :downloadedBytes,
+            isCompleted = :isCompleted
+        WHERE id = :chunkId
+        """
+    )
+    suspend fun updateChunkBounds(
+        chunkId: Long,
+        endByte: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean
+    )
+
+    @Transaction
+    suspend fun splitChunkForWorkStealing(
+        donorChunkId: Long,
+        donorNewEndByte: Long,
+        donorDownloadedBytes: Long,
+        stolenChunk: DownloadChunkEntity
+    ): Long {
+        updateChunkBounds(
+            chunkId = donorChunkId,
+            endByte = donorNewEndByte,
+            downloadedBytes = donorDownloadedBytes,
+            isCompleted = false
+        )
+        return insertSingleChunk(stolenChunk)
+    }
+
+    @Query("DELETE FROM download_chunks WHERE taskId = :taskId")
+    suspend fun deleteChunksForTask(taskId: Long)
+
+    @Transaction
+    suspend fun replaceChunksForTask(taskId: Long, chunks: List<DownloadChunkEntity>) {
+        deleteChunksForTask(taskId)
+        insertChunks(chunks)
+    }
+
+    // HLS Segments & Progress
+    @Query("SELECT * FROM hls_segments WHERE taskId = :taskId ORDER BY segmentIndex ASC")
+    suspend fun getHlsSegmentsForTask(taskId: Long): List<HlsSegmentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHlsSegments(segments: List<HlsSegmentEntity>)
+
+    @Query(
+        """
+        UPDATE hls_segments
+        SET downloadedBytes = :downloadedBytes,
+            isCompleted = :isCompleted
+        WHERE id = :segmentId
+        """
+    )
+    suspend fun markHlsSegmentCompleted(
+        segmentId: Long,
+        downloadedBytes: Long,
+        isCompleted: Boolean = true
+    )
+
+    @Query("DELETE FROM hls_segments WHERE taskId = :taskId")
+    suspend fun deleteHlsSegmentsForTask(taskId: Long)
+
+    @Transaction
+    suspend fun replaceHlsSegmentsForTask(taskId: Long, segments: List<HlsSegmentEntity>) {
+        deleteHlsSegmentsForTask(taskId)
+        if (segments.isNotEmpty()) {
+            insertHlsSegments(segments)
+        }
+    }
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET totalSegments = :totalSegments,
+            completedSegments = :completedSegments,
+            tempFilePath = :tempFilePath,
+            mimeType = :mimeType,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskHlsMetadata(
+        taskId: Long,
+        totalSegments: Int,
+        completedSegments: Int,
+        tempFilePath: String,
+        mimeType: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET completedSegments = :completedSegments,
+            totalSegments = :totalSegments,
+            downloadedBytes = :downloadedBytes,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskHlsProgress(
+        taskId: Long,
+        completedSegments: Int,
+        totalSegments: Int,
+        downloadedBytes: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET fileName = :fileName,
+            mimeType = :mimeType,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskFileNameAndMime(
+        taskId: Long,
+        fileName: String,
+        mimeType: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+}

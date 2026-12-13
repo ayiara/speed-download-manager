@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude Room database (contains private download URLs, session cookies, and headers) -->
+    <exclude domain="database" path="speed_download_manager.db" />
+    <exclude domain="database" path="speed_download_manager.db-wal" />
+    <exclude domain="database" path="speed_download_manager.db-shm" />
+
+    <!-- Exclude temporary .part files and HLS segment directories -->
+    <exclude domain="external" path="temp_downloads" />
+    <exclude domain="file" path="temp_downloads" />
+
+    <!-- Exclude WebView profile/cookies/cache and WorkManager database -->
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="database" path="androidx.work.workdb" />
+    <exclude domain="database" path="androidx.work.workdb-wal" />
+    <exclude domain="database" path="androidx.work.workdb-shm" />
+</full-backup-content>

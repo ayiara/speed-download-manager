@@ -1,0 +1,771 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Speed Download Manager</string>
+
+    <!-- Navigation & Tabs -->
+    <string name="nav_downloads">Unduhan</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_settings">Pengaturan</string>
+
+    <string name="filter_all">Semua</string>
+    <string name="filter_active">Aktif</string>
+    <string name="filter_completed">Selesai</string>
+
+    <string name="sort_newest">Terbaru</string>
+    <string name="sort_name_asc">Nama A–Z</string>
+    <string name="sort_size_desc">Ukuran terbesar</string>
+
+    <!-- Common Actions -->
+    <string name="action_download">Unduh</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_close">Tutup</string>
+    <string name="action_delete">Hapus</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_apply">Terapkan</string>
+    <string name="action_edit">Ubah</string>
+    <string name="action_clear">Bersihkan</string>
+    <string name="action_open">Buka</string>
+    <string name="action_copy">Salin</string>
+    <string name="action_got_it">Mengerti</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_manage">Kelola</string>
+    <string name="action_decrease">Kurangi</string>
+    <string name="action_increase">Tambah</string>
+    <string name="unknown">Tidak diketahui</string>
+
+    <!-- Download List Screen -->
+    <string name="downloads_title">Unduhan</string>
+    <string name="downloads_search_placeholder">Cari nama file atau URL…</string>
+    <string name="cd_close_search">Tutup pencarian</string>
+    <string name="cd_search_downloads">Cari unduhan</string>
+    <string name="cd_sort_downloads">Urutkan unduhan</string>
+    <string name="cd_more_actions">Menu lainnya</string>
+    <string name="cd_add_download">Tambah unduhan</string>
+
+    <string name="menu_start_all">Mulai semua</string>
+    <string name="menu_pause_all">Jeda semua</string>
+    <string name="menu_batch_download">Unduh massal</string>
+    <string name="menu_schedule_downloads">Jadwalkan unduhan</string>
+    <string name="menu_clear_completed">Hapus semua yang selesai</string>
+
+    <string name="banner_schedule_title">Jadwal unduhan aktif</string>
+    <string name="banner_schedule_subtitle">Mulai otomatis: %1$s</string>
+    <string name="banner_clipboard_title">Tautan terdeteksi di papan klip</string>
+
+    <!-- Download Status & Card -->
+    <string name="status_downloading">Mengunduh</string>
+    <string name="status_merging">Menggabungkan</string>
+    <string name="status_merging_mp4">Menggabungkan MP4</string>
+    <string name="status_queued">Antrean</string>
+    <string name="status_paused">Dijeda</string>
+    <string name="status_completed">Selesai</string>
+    <string name="status_failed">Gagal</string>
+    <string name="status_cancelled">Dibatalkan</string>
+
+    <string name="card_merging_video">Menggabungkan video…</string>
+    <string name="card_connecting">Menghubungkan…</string>
+    <string name="card_loading_segments">Memuat segmen • %1$s</string>
+    <string name="card_segments_progress">%1$d/%2$d segmen • %3$s</string>
+    <string name="card_threads_active">%1$d/%2$d thread aktif</string>
+    <string name="card_threads_count">%1$d thread</string>
+    <string name="card_remux_mp4">Remux MP4</string>
+    <string name="card_zip_entry_badge">Isi ZIP</string>
+
+    <string name="action_pause">Jeda</string>
+    <string name="action_resume">Lanjutkan</string>
+    <string name="action_retry">Coba lagi</string>
+    <string name="action_refresh_link">Perbarui tautan</string>
+    <string name="action_smart_reauth">Perbarui otomatis</string>
+
+    <!-- Empty States -->
+    <string name="empty_search_title">Tidak ada hasil ditemukan</string>
+    <string name="empty_search_subtitle">Coba kata kunci lain untuk nama file atau URL.</string>
+    <string name="empty_all_title">Belum ada unduhan</string>
+    <string name="empty_all_subtitle">Tambahkan tautan langsung atau buka Speed Browser untuk menangkap media dan file secara otomatis.</string>
+    <string name="empty_active_title">Tidak ada unduhan aktif</string>
+    <string name="empty_active_subtitle">Unduhan yang sedang berjalan, antre, atau dijeda akan tampil di sini.</string>
+    <string name="empty_completed_title">Belum ada unduhan selesai</string>
+    <string name="empty_completed_subtitle">File yang selesai diunduh otomatis disimpan ke folder Downloads.</string>
+    <string name="action_add_link">Tambah tautan</string>
+    <string name="action_open_browser">Buka browser</string>
+
+    <!-- Delete & Clear Completed Dialogs -->
+    <string name="dialog_delete_title">Hapus unduhan?</string>
+    <string name="dialog_delete_active_body">“%1$s” masih berjalan. Menghapusnya akan menghentikan proses unduhan dan menghapus data sementara.</string>
+    <string name="dialog_delete_completed_body">Hapus “%1$s” dari daftar? File yang sudah disimpan di folder Downloads tetap ada di perangkat Anda.</string>
+    <string name="dialog_delete_other_body">Hapus “%1$s” beserta file sementara yang belum selesai?</string>
+    <string name="dialog_clear_completed_title">Hapus semua yang selesai?</string>
+    <string name="dialog_clear_completed_body">Hapus %1$d item yang sudah selesai dari daftar? File di folder Downloads tidak akan dihapus.</string>
+    <string name="action_clear_list">Hapus daftar</string>
+
+    <!-- Add Download Dialog -->
+    <string name="dialog_add_title">Tambah unduhan</string>
+    <string name="dialog_add_session_hint">Header sesi browser (Cookie/Referer) aktif untuk tautan ini.</string>
+    <string name="dialog_add_url_label">URL unduhan</string>
+    <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
+    <string name="dialog_add_hls_detected">Playlist HLS (.m3u8) terdeteksi — pilihan kualitas akan dimuat saat Anda menekan Unduh.</string>
+    <string name="dialog_add_clipboard_detected">URL terdeteksi otomatis dari papan klip</string>
+    <string name="dialog_add_filename_label">Nama file (opsional)</string>
+    <string name="dialog_add_filename_auto">Otomatis dari URL atau server</string>
+    <string name="dialog_add_threads_label">Jumlah thread</string>
+    <string name="dialog_add_threads_value">%1$d koneksi</string>
+    <string name="dialog_add_threads_helper">Otomatis menyesuaikan jika server membatasi koneksi paralel.</string>
+    <string name="error_invalid_url">Masukkan URL http:// atau https:// yang valid</string>
+    <string name="cd_paste_clipboard">Tempel dari papan klip</string>
+    <string name="action_peek_zip">Intip isi ZIP</string>
+    <string name="source_external_app">Tautan diterima dari aplikasi lain</string>
+    <string name="source_clipboard">Terdeteksi dari papan klip</string>
+    <string name="source_browser_direct">Ditangkap dari Speed Browser</string>
+    <string name="source_browser_sniffer">Terdeteksi oleh Sniffer (%1$s)</string>
+
+    <!-- Batch Download Dialog -->
+    <string name="dialog_batch_title">Unduh massal</string>
+    <string name="dialog_batch_desc">Masukkan satu URL http:// atau https:// per baris untuk menambahkan banyak file ke antrean sekaligus.</string>
+    <string name="action_paste_clipboard">Tempel papan klip</string>
+    <string name="dialog_batch_urls_label">Daftar URL (1 per baris)</string>
+    <string name="dialog_batch_valid_count">URL valid terdeteksi: %1$d</string>
+    <string name="dialog_batch_ignored_count">%1$d baris dilewati</string>
+    <string name="dialog_batch_threads_label">Koneksi per file</string>
+    <string name="dialog_batch_start_now">Langsung mulai antrean sekarang</string>
+    <string name="action_add_count">Tambah (%1$d)</string>
+
+    <!-- Schedule Download Dialog -->
+    <string name="dialog_schedule_title">Jadwalkan unduhan</string>
+    <string name="dialog_schedule_desc">Pilih jam mulai otomatis untuk menjalankan seluruh tugas Antrean dan Dijeda.</string>
+    <string name="dialog_schedule_active">Jadwal aktif: %1$s</string>
+    <string name="action_cancel_schedule">Batalkan jadwal aktif</string>
+    <string name="dialog_schedule_wifi_note">Mode Khusus Wi-Fi aktif: jadwal otomatis menunggu jaringan Wi-Fi tersambung.</string>
+    <string name="action_set_schedule">Pasang jadwal</string>
+    <string name="schedule_today">Hari ini, %1$s</string>
+    <string name="schedule_tomorrow">Besok, %1$s</string>
+
+    <!-- Refresh URL Dialog -->
+    <string name="dialog_refresh_title">Perbarui tautan unduhan</string>
+    <string name="dialog_refresh_hls_hint">Segmen tersimpan (%1$s) akan dipertahankan tanpa mengunduh ulang dari awal.</string>
+    <string name="dialog_refresh_chunk_hint">Progres tersimpan (%1$s) akan dipertahankan tanpa mengunduh ulang dari awal.</string>
+    <string name="action_use_clipboard_url">Gunakan URL dari papan klip</string>
+    <string name="dialog_refresh_new_url_label">URL baru</string>
+    <string name="dialog_refresh_auto_resume">Langsung lanjutkan unduhan</string>
+    <string name="action_save_and_resume">Simpan &amp; lanjutkan</string>
+    <string name="dialog_refresh_smart_reauth_hint">Atau buka kembali halaman asal di Speed Browser untuk menangkap tautan baru otomatis.</string>
+
+    <!-- HLS Quality & Smart Trim Dialog -->
+    <string name="hls_loading_title">Memeriksa playlist HLS</string>
+    <string name="hls_loading_body">Mengambil daftar kualitas &amp; segmen video…</string>
+    <string name="hls_live_unsupported_title">Siaran langsung tidak didukung</string>
+    <string name="hls_error_title">Gagal memuat video HLS</string>
+    <string name="hls_choose_quality_title">Pilih kualitas video HLS</string>
+    <string name="hls_download_mp4_title">Unduh video HLS (.mp4)</string>
+    <string name="hls_session_hint">Cookie/Referer browser diteruskan ke playlist &amp; segmen.</string>
+    <string name="hls_variants_available">Tersedia %1$d pilihan kualitas</string>
+    <string name="hls_duration_suffix"> • Durasi %1$s</string>
+    <string name="hls_vod_summary_title">Ringkasan stream VOD</string>
+    <string name="hls_vod_summary_body">%1$d segmen • Durasi %2$s%3$s</string>
+    <string name="hls_output_filename_label">Nama file output (.mp4)</string>
+    <string name="hls_threads_helper">Segmen diunduh paralel lalu digabung menjadi MP4 tanpa re-encoding.</string>
+    <string name="hls_checking">Memeriksa…</string>
+    <string name="hls_download_mp4">Unduh MP4</string>
+    <string name="hls_standard_quality">Kualitas standar</string>
+
+    <!-- HLS Smart Trim -->
+    <string name="hls_trim_title">Potong video (Smart Trim)</string>
+    <string name="hls_trim_subtitle">Unduh hanya rentang klip yang dipilih untuk hemat waktu dan kuota.</string>
+    <string name="hls_trim_start">Mulai</string>
+    <string name="hls_trim_end">Akhir</string>
+    <string name="hls_trim_clip_duration">Durasi klip: %1$s</string>
+    <string name="hls_trim_est_size">Estimasi: ~%1$s dari ~%2$s</string>
+    <string name="hls_trim_est_size_exact">Estimasi: ~%1$s dari %2$s</string>
+
+    <!-- Remote ZIP Peek Sheet -->
+    <string name="zip_peek_title">Isi arsip ZIP</string>
+    <string name="zip_peek_loading">Membaca daftar isi ZIP dari server…</string>
+    <string name="zip_peek_search_placeholder">Cari file di dalam arsip…</string>
+    <string name="zip_peek_select_all">Pilih semua</string>
+    <string name="zip_peek_deselect_all">Batal pilih</string>
+    <string name="zip_peek_summary">%1$d file • Total %2$s</string>
+    <string name="zip_peek_selected_comparison">Terpilih: %1$s dari %2$s</string>
+    <string name="zip_peek_download_selected">Unduh terpilih (%1$d)</string>
+    <string name="zip_peek_empty">Tidak ada file yang cocok di dalam arsip ini.</string>
+    <string name="zip_peek_error_title">Gagal mengintip isi ZIP</string>
+    <string name="zip_peek_error_html">Tautan mengarah ke halaman web, bukan file ZIP langsung.</string>
+    <string name="zip_peek_error_not_zip">File ini bukan arsip ZIP yang valid (kemungkinan file uji dummy atau rusak).</string>
+    <string name="zip_peek_error_range_unsupported">Server tidak mendukung pembacaan parsial untuk mengintip isi ZIP.</string>
+    <string name="zip_peek_error_too_small">Ukuran file terlalu kecil untuk menjadi arsip ZIP yang valid.</string>
+    <string name="zip_peek_error_eocd_not_found">Struktur daftar isi ZIP tidak ditemukan. File mungkin tidak lengkap atau rusak.</string>
+    <string name="zip_peek_error_invalid_cd">Struktur direktori arsip ZIP tidak valid atau rusak.</string>
+    <string name="zip_peek_error_cd_too_large">Indeks isi arsip ZIP terlalu besar untuk diintip dari jarak jauh.</string>
+    <string name="zip_peek_error_http">Server menolak permintaan (HTTP %1$d). Coba perbarui tautan.</string>
+    <string name="zip_peek_error_network">Gangguan jaringan saat membaca arsip ZIP. Periksa koneksi lalu coba lagi.</string>
+    <string name="zip_peek_error_unknown">Tidak dapat membaca arsip ZIP jarak jauh ini.</string>
+    <string name="zip_peek_unsupported_method">Metode kompresi tidak didukung</string>
+    <string name="zip_peek_encrypted_entry">Terenkripsi / ber-password</string>
+    <string name="zip_peek_added_snackbar">%1$d file terpilih dari ZIP ditambahkan ke antrean</string>
+
+    <!-- Download Detail Sheet + Segment Map + Checksum Verifier -->
+    <string name="detail_title">Detail unduhan</string>
+    <string name="detail_type_hls">Video HLS (.m3u8)</string>
+    <string name="detail_type_direct">Unduhan multi-thread</string>
+    <string name="detail_type_zip_entry">File dari ZIP jarak jauh</string>
+    <string name="detail_source_url">URL sumber</string>
+    <string name="detail_copy_url">Salin URL</string>
+    <string name="detail_url_copied">URL disalin ke papan klip</string>
+    <string name="detail_size_segments">Ukuran &amp; segmen</string>
+    <string name="detail_size_progress">Ukuran &amp; progres</string>
+    <string name="detail_threads">Jumlah koneksi</string>
+    <string name="detail_threads_active_value">%1$d aktif dari %2$d koneksi</string>
+    <string name="detail_resume_support">Dukungan lanjutkan</string>
+    <string name="detail_resume_hls">Didukung (lanjut per segmen)</string>
+    <string name="detail_resume_range">Didukung (lanjut multi-bagian)</string>
+    <string name="detail_resume_single">Tidak didukung (satu koneksi)</string>
+    <string name="detail_resume_unknown">Belum terdeteksi</string>
+    <string name="detail_mime_type">Tipe file (MIME)</string>
+    <string name="detail_trim_range">Rentang potong</string>
+    <string name="detail_zip_entry_path">Jalur file dalam ZIP</string>
+    <string name="detail_export_location">Lokasi simpan</string>
+    <string name="action_open_file">Buka file</string>
+
+    <!-- Visual Segment Map -->
+    <string name="segment_map_title">Peta segmen</string>
+    <string name="segment_map_legend_active">%1$d blok • %2$d aktif</string>
+    <string name="segment_map_legend_blocks">%1$d blok</string>
+
+    <!-- Checksum Verifier -->
+    <string name="checksum_title">Verifikasi checksum (SHA-256 / MD5)</string>
+    <string name="checksum_compute_button">Hitung hash</string>
+    <string name="checksum_computing">Menghitung hash…</string>
+    <string name="checksum_sha256_label">SHA-256</string>
+    <string name="checksum_md5_label">MD5</string>
+    <string name="checksum_compare_label">Tempel hash pembanding (opsional)</string>
+    <string name="checksum_compare_placeholder">String hex SHA-256 atau MD5</string>
+    <string name="checksum_verified">Cocok (Verified)</string>
+    <string name="checksum_mismatch">Tidak cocok (Mismatch)</string>
+    <string name="checksum_copied">Hash disalin ke papan klip</string>
+    <string name="checksum_error">Gagal membaca file untuk menghitung hash.</string>
+
+    <!-- In-App Browser -->
+    <string name="browser_new_tab_title">Tab baru</string>
+    <string name="browser_address_hint">Cari atau ketik alamat web</string>
+    <string name="cd_browser_back">Kembali</string>
+    <string name="cd_browser_forward">Maju</string>
+    <string name="cd_browser_clear_url">Hapus URL</string>
+    <string name="cd_browser_stop">Hentikan</string>
+    <string name="cd_browser_reload">Muat ulang</string>
+    <string name="cd_browser_more">Menu lainnya</string>
+
+    <string name="browser_menu_new_tab">Tab baru</string>
+    <string name="browser_menu_bookmarks">Daftar bookmark</string>
+    <string name="browser_menu_history">Riwayat</string>
+
+    <string name="browser_brand_title">Speed Browser</string>
+    <string name="browser_brand_subtitle">Jelajahi web bebas pop-up dan tangkap tautan media secara otomatis.</string>
+    <string name="browser_shortcut_google">Google</string>
+    <string name="browser_shortcut_bookmarks">Bookmark (%1$d)</string>
+    <string name="browser_shortcut_history">Riwayat</string>
+    <string name="browser_bookmarks_section">Pintasan bookmark</string>
+    <string name="browser_bookmarks_empty_title">Belum ada pintasan tersimpan</string>
+    <string name="browser_bookmarks_empty_subtitle">Tambahkan situs favorit melalui menu ⋮ → Tambah bookmark agar muncul di sini.</string>
+
+    <!-- Smart Re-Auth Banner -->
+    <string name="reauth_banner_title">Mode perbarui tautan untuk %1$s</string>
+    <string name="reauth_banner_subtitle">Ketuk tautan unduh baru di halaman ini untuk melanjutkan otomatis.</string>
+    <string name="reauth_success_snackbar">Tautan &amp; sesi diperbarui untuk %1$s — melanjutkan unduhan</string>
+    <string name="reauth_cancelled_snackbar">Mode perbarui tautan dibatalkan</string>
+
+    <!-- Tab Switcher & Bookmarks/History -->
+    <string name="browser_tabs_title">Tab browser (%1$d/%2$d)</string>
+    <string name="browser_tabs_close_all">Tutup semua</string>
+    <string name="browser_tabs_new_page">Halaman tab baru</string>
+    <string name="browser_tabs_media_count">%1$d media</string>
+    <string name="browser_tabs_ads_blocked">%1$d iklan diblokir</string>
+    <string name="cd_close_tab">Tutup tab</string>
+
+    <string name="browser_bh_title">Bookmark &amp; Riwayat</string>
+    <string name="browser_bh_clear_all">Hapus semua</string>
+    <string name="browser_bh_clear_history_title">Hapus semua riwayat?</string>
+    <string name="browser_bh_clear_history_body">Seluruh riwayat penjelajahan In-App Browser akan dihapus permanen. Daftar Bookmark tidak akan terpengaruh.</string>
+    <string name="browser_bh_bookmarks_empty_title">Belum ada bookmark</string>
+    <string name="browser_bh_bookmarks_empty_subtitle">Buka menu ⋮ saat mengunjungi halaman web untuk menyimpannya ke Bookmark.</string>
+    <string name="browser_bh_history_search_hint">Cari riwayat atau URL…</string>
+    <string name="browser_bh_history_empty_title">Belum ada riwayat</string>
+    <string name="browser_bh_history_empty_subtitle">Halaman web yang Anda kunjungi di Speed Browser akan tercatat di sini.</string>
+    <string name="browser_bh_history_no_match_title">Tidak ditemukan</string>
+    <string name="browser_bh_history_no_match_subtitle">Tidak ada riwayat yang cocok dengan “%1$s”.</string>
+    <string name="cd_delete_bookmark">Hapus bookmark</string>
+    <string name="cd_delete_history">Hapus item riwayat</string>
+
+    <!-- Detected Media Sheet -->
+    <string name="detected_title">Media &amp; file terdeteksi</string>
+    <string name="detected_empty_subtitle">Belum ada tautan file yang tertangkap</string>
+    <string name="detected_count_subtitle">%1$d file siap diunduh di halaman ini</string>
+    <string name="detected_empty_title">Belum ada media terdeteksi</string>
+    <string name="detected_empty_body">Putar video/audio atau buka halaman yang memuat file unduhan agar sniffer menangkap tautannya secara otomatis.</string>
+    <string name="detected_checking_size">Memeriksa ukuran…</string>
+    <string name="detected_hls_badge">Video HLS</string>
+    <string name="detected_hls_audio_badge">Audio HLS</string>
+
+    <!-- Browser Snackbars -->
+    <string name="browser_popup_blocked">Pop-up diblokir</string>
+    <string name="browser_external_redirect_blocked">Redirect eksternal diblokir</string>
+    <string name="browser_ad_redirect_blocked">Pengalihan iklan diblokir</string>
+    <string name="browser_max_tabs_opened_active">Maksimal %1$d tab — tautan dibuka di tab aktif</string>
+    <string name="browser_max_tabs_reached">Maksimal %1$d tab sudah terbuka</string>
+    <string name="browser_desktop_on">Mode situs desktop diaktifkan</string>
+    <string name="browser_desktop_off">Mode mobile diaktifkan</string>
+    <string name="browser_adblock_enabled">AdBlocker diaktifkan</string>
+    <string name="browser_adblock_disabled">AdBlocker dinonaktifkan</string>
+    <string name="browser_bookmark_need_page">Buka halaman web terlebih dahulu untuk menambahkan bookmark</string>
+    <string name="browser_bookmark_removed">Bookmark dihapus</string>
+    <string name="browser_bookmark_saved">Disimpan ke Bookmark</string>
+    <string name="browser_history_cleared">Riwayat penjelajahan dibersihkan</string>
+
+    <!-- Browser Overhaul: Address Overlay, Site Shield, Context Sheet, Find, Grid Menu, Private Tabs -->
+    <string name="browser_paste_and_go">Tempel &amp; Buka</string>
+    <string name="browser_copy_url">Salin URL</string>
+    <string name="browser_share_page">Bagikan</string>
+    <string name="browser_search_google_for">Cari di Google untuk “%1$s”</string>
+    <string name="browser_go_to_url">Buka %1$s</string>
+    <string name="browser_suggestions_recent">Bookmark &amp; riwayat terbaru</string>
+    <string name="browser_url_copied">URL disalin ke papan klip</string>
+    <string name="browser_private_badge">Privat</string>
+    <string name="cd_browser_site_shield">Keamanan situs &amp; AdBlocker</string>
+    <string name="cd_browser_back_long_press">Kembali ke Tab Baru</string>
+    <string name="cd_browser_downloads">Unduhan</string>
+    <string name="cd_browser_downloads_active">Unduhan (%1$d aktif)</string>
+    <string name="cd_browser_tabs">Tab (%1$d)</string>
+    <string name="cd_browser_grabber">Media &amp; file (%1$d terdeteksi)</string>
+    <string name="cd_browser_address_close">Tutup bilah alamat</string>
+
+    <string name="browser_shield_title">Perisai &amp; keamanan situs</string>
+    <string name="browser_shield_secure">Koneksi aman (HTTPS)</string>
+    <string name="browser_shield_insecure">Tidak aman (HTTP)</string>
+    <string name="browser_shield_blocked_on_tab">%1$d iklan &amp; pelacak diblokir di tab ini</string>
+    <string name="browser_shield_whitelisted_status">AdBlocker dijeda di %1$s</string>
+    <string name="browser_whitelist_site">Whitelist situs ini</string>
+    <string name="browser_whitelist_site_desc">Izinkan iklan di domain ini jika halaman atau pemutar video bermasalah.</string>
+    <string name="browser_whitelist_added">AdBlocker dikecualikan untuk %1$s</string>
+    <string name="browser_whitelist_removed">AdBlocker aktif kembali untuk %1$s</string>
+    <string name="browser_whitelist_need_page">Buka situs web terlebih dahulu untuk whitelist</string>
+
+    <string name="browser_ctx_link_title">Opsi tautan</string>
+    <string name="browser_ctx_image_title">Opsi gambar</string>
+    <string name="browser_ctx_download_sdm">Unduh dengan Speed Download Manager</string>
+    <string name="browser_ctx_open_new_tab">Buka di tab baru</string>
+    <string name="browser_ctx_open_bg_tab">Buka di tab latar belakang</string>
+    <string name="browser_ctx_save_image">Simpan gambar</string>
+    <string name="browser_ctx_copy_link">Salin tautan</string>
+    <string name="browser_opened_bg_tab">Dibuka di tab latar belakang</string>
+    <string name="browser_image_saved_prompt">Gambar dari Speed Browser</string>
+
+    <string name="browser_fullscreen_media_pill">%1$d media</string>
+    <string name="cd_browser_exit_fullscreen">Keluar layar penuh</string>
+    <string name="browser_find_hint">Cari di halaman…</string>
+    <string name="cd_browser_find_prev">Hasil sebelumnya</string>
+    <string name="cd_browser_find_next">Hasil berikutnya</string>
+    <string name="cd_browser_find_close">Tutup cari di halaman</string>
+
+    <string name="detected_filter_all">Semua</string>
+    <string name="detected_filter_video">Video</string>
+    <string name="detected_filter_audio">Audio</string>
+    <string name="detected_filter_files">File / Arsip</string>
+    <string name="detected_filter_images">Gambar</string>
+    <string name="detected_multi_select">Pilih banyak</string>
+    <string name="detected_multi_done">Selesai</string>
+    <string name="detected_select_all">Pilih semua</string>
+    <string name="detected_deselect_all">Batal pilih</string>
+    <string name="detected_download_selected">Unduh terpilih (%1$d)</string>
+    <string name="detected_filter_empty">Tidak ada media di kategori ini</string>
+    <string name="cd_detected_copy_url">Salin URL media</string>
+    <string name="cd_detected_open_tab">Buka di tab baru</string>
+
+    <string name="browser_grid_new_tab">Tab baru</string>
+    <string name="browser_grid_home">Beranda</string>
+    <string name="browser_grid_private_tab">Privat</string>
+    <string name="browser_grid_bookmark">Bookmark</string>
+    <string name="browser_grid_bookmarked">Tersimpan</string>
+    <string name="browser_grid_share">Bagikan</string>
+    <string name="browser_grid_adblocker">AdBlocker</string>
+    <string name="browser_grid_adblocker_blocked">%1$d diblokir</string>
+    <string name="browser_grid_whitelist">Whitelist situs</string>
+    <string name="browser_grid_desktop">Mode Desktop</string>
+    <string name="browser_grid_web_dark">Mode Gelap Web</string>
+    <string name="browser_grid_find">Cari di halaman</string>
+    <string name="browser_grid_bookmarks">Bookmark</string>
+    <string name="browser_grid_history">Riwayat</string>
+    <string name="browser_grid_settings">Pengaturan</string>
+    <string name="browser_state_on">AKTIF</string>
+    <string name="browser_state_off">NONAKTIF</string>
+    <string name="browser_web_dark_on">Mode gelap web diaktifkan</string>
+    <string name="browser_web_dark_off">Mode gelap web dinonaktifkan</string>
+    <string name="browser_private_session_cleared">Data sesi privat dibersihkan</string>
+    <string name="browser_private_new_tab_title">Tab privat</string>
+    <string name="browser_private_new_tab_desc">Riwayat tidak dicatat. Cookie profil terpisah &amp; penyimpanan web dibersihkan otomatis saat semua tab privat ditutup.</string>
+    <string name="browser_private_new_tab_desc_limited">Riwayat tidak dicatat dan penyimpanan web dimatikan. Versi WebView perangkat ini belum mendukung profil cookie terpisah; sesi tab normal tetap aman.</string>
+    <string name="browser_renderer_crashed_title">Halaman terhenti tak terduga</string>
+    <string name="browser_renderer_crashed_subtitle">Renderer halaman web terhenti atau kehabisan memori. Unduhan aktif Anda tetap berjalan aman.</string>
+    <string name="browser_renderer_crashed_reload">Muat ulang halaman</string>
+    <string name="browser_renderer_crashed_snackbar">Renderer tab terhenti — ketuk Muat ulang untuk memulihkan</string>
+    <string name="browser_tabs_segment_normal">Tab Normal (%1$d)</string>
+    <string name="browser_tabs_segment_private">Tab Privat (%1$d)</string>
+    <string name="browser_no_normal_tabs">Tidak ada tab normal terbuka</string>
+    <string name="browser_tabs_normal_empty_subtitle">Buka tab baru untuk menjelajah web dan menangkap media.</string>
+    <string name="browser_no_private_tabs">Tidak ada tab privat terbuka</string>
+    <string name="browser_tabs_private_empty_subtitle">Buka tab privat untuk menjelajah tanpa mencatat riwayat.</string>
+    <string name="browser_tabs_new_private">Tab privat baru</string>
+    <string name="browser_tabs_desktop_chip">Desktop</string>
+    <string name="browser_share_chooser_title">Bagikan tautan lewat</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Pengaturan</string>
+
+    <string name="settings_default_threads">Default jumlah thread</string>
+    <string name="settings_default_threads_desc">4–8 koneksi memberikan keseimbangan terbaik antara kecepatan dan stabilitas server.</string>
+    <string name="settings_max_concurrent">Maksimal unduhan bersamaan</string>
+    <string name="settings_max_concurrent_desc">Tugas tambahan tetap berada di Antrean dan mulai otomatis saat slot kosong.</string>
+    <string name="settings_speed_limit">Batas kecepatan global</string>
+    <string name="settings_speed_limit_active">Aktif: %1$s (berlaku real-time)</string>
+    <string name="settings_speed_limit_unlimited">Tanpa batas — kecepatan penuh</string>
+    <string name="settings_speed_custom_label">Kustom (KB/s)</string>
+    <string name="settings_speed_custom_placeholder">Contoh: 1500</string>
+    <string name="settings_speed_custom_error">Minimal 16 KB/s</string>
+
+    <string name="settings_advanced_toggle">Pengaturan lanjutan</string>
+    <string name="settings_max_retries">Batas coba ulang</string>
+    <string name="settings_max_retries_value">%1$d kali</string>
+    <string name="settings_max_retries_desc">Jumlah percobaan ulang otomatis saat koneksi terputus.</string>
+    <string name="settings_connect_timeout">Timeout koneksi</string>
+    <string name="settings_connect_timeout_value">%1$d dtk</string>
+    <string name="settings_connect_timeout_desc">Batas waktu menunggu respons awal dari server sebelum mencoba ulang.</string>
+
+    <string name="settings_wifi_only">Hanya unduh via Wi-Fi</string>
+    <string name="settings_wifi_only_desc">Jeda otomatis pada data seluler dan lanjutkan saat Wi-Fi tersambung.</string>
+    <string name="settings_auto_resume">Lanjutkan otomatis saat internet pulih</string>
+    <string name="settings_auto_resume_desc">Melanjutkan tugas yang terjeda akibat putus jaringan sementara.</string>
+    <string name="settings_low_battery">Jeda otomatis saat baterai lemah (≤15%)</string>
+    <string name="settings_low_battery_desc" formatted="false">Hentikan sementara unduhan aktif bila baterai ≤15% dan tidak diisi daya.</string>
+
+    <string name="settings_battery_opt_title">Optimasi baterai Android</string>
+    <string name="settings_battery_opt_unrestricted">Tidak dibatasi — unduhan latar belakang tetap stabil.</string>
+    <string name="settings_battery_opt_restricted">Dibatasi sistem — pilih “Tidak Dibatasi” agar unduhan besar tidak terhenti.</string>
+    <string name="settings_battery_opt_action">Buka pengaturan baterai</string>
+    <string name="settings_battery_opt_error">Tidak dapat membuka pengaturan optimasi baterai pada perangkat ini.</string>
+
+    <string name="settings_storage_free">Penyimpanan internal</string>
+    <string name="settings_storage_free_value">%1$s tersisa</string>
+    <string name="settings_storage_used">Terpakai %1$s dari %2$s</string>
+    <string name="settings_auto_categorize">Kelompokkan folder otomatis</string>
+    <string name="settings_auto_categorize_on">Aktif • Disimpan ke Downloads/SpeedDownloadManager/&lt;Kategori&gt;</string>
+    <string name="settings_auto_categorize_off">Nonaktif • Semua file disimpan langsung di folder Downloads/</string>
+    <string name="settings_clean_cache_button">Bersihkan cache &amp; file sementara</string>
+    <string name="settings_clean_cache_subtitle">Ukuran cache &amp; file sementara saat ini: %1$s</string>
+    <string name="settings_cleaning_cache">Membersihkan…</string>
+    <string name="settings_clean_result_freed">Berhasil membebaskan %1$s cache &amp; file sementara</string>
+    <string name="settings_clean_result_empty">Penyimpanan sudah bersih — tidak ada cache atau file sementara yang tersisa</string>
+
+    <string name="settings_theme_label">Tema aplikasi</string>
+    <string name="theme_system">Sistem</string>
+    <string name="theme_light">Terang</string>
+    <string name="theme_dark">Gelap</string>
+
+    <string name="settings_language_label">Bahasa aplikasi</string>
+    <string name="language_system">Sistem</string>
+    <string name="language_english">English</string>
+    <string name="language_indonesian">Indonesia</string>
+
+    <string name="settings_dynamic_color">Warna dinamis Material You</string>
+    <string name="settings_dynamic_color_desc">Sesuaikan warna aksen dengan wallpaper (Android 12+).</string>
+
+    <string name="settings_clipboard_monitor">Deteksi tautan papan klip</string>
+    <string name="settings_clipboard_monitor_desc">Tampilkan banner cepat saat tautan unduhan tersalin di papan klip.</string>
+    <string name="settings_adblock_default">Aktifkan AdBlocker secara default</string>
+    <string name="settings_adblock_default_desc">Blokir iklan dan pop-up secara otomatis di Speed Browser.</string>
+    <string name="settings_sound_complete">Suara notifikasi</string>
+    <string name="settings_sound_complete_desc">Putar suara notifikasi saat unduhan selesai atau gagal.</string>
+
+    <string name="settings_about_github">Repositori GitHub</string>
+    <string name="settings_reset_button">Reset ke pengaturan awal</string>
+    <string name="settings_reset_dialog_title">Reset ke pengaturan awal?</string>
+    <string name="settings_reset_dialog_body">Semua preferensi performa, jaringan, penyimpanan, bahasa, dan tema akan dikembalikan ke nilai bawaan.</string>
+    <string name="settings_reset_done">Pengaturan dikembalikan ke nilai awal</string>
+    <string name="settings_open_link_error">Tidak ada aplikasi browser untuk membuka tautan ini.</string>
+
+    <!-- Settings Hub & Sub-Pages -->
+    <string name="settings_search_placeholder">Cari pengaturan</string>
+    <string name="settings_search_no_results_title">Pengaturan tidak ditemukan</string>
+    <string name="settings_search_no_results_subtitle">Coba kata kunci lain seperti kecepatan, Wi-Fi, tema, atau cache.</string>
+    <string name="cd_settings_clear_search">Hapus pencarian</string>
+    <string name="cd_settings_back">Kembali ke pengaturan</string>
+
+    <string name="settings_hub_connections_title">Koneksi &amp; kecepatan</string>
+    <string name="settings_hub_connections_summary">%1$d koneksi • Maks %2$d • %3$s</string>
+    <string name="settings_hub_speed_unlimited">Tanpa batas</string>
+
+    <string name="settings_hub_network_title">Jaringan &amp; daya</string>
+    <string name="settings_hub_network_summary">%1$s • %2$s</string>
+    <string name="settings_hub_wifi_on">Khusus Wi-Fi aktif</string>
+    <string name="settings_hub_wifi_off">Khusus Wi-Fi nonaktif</string>
+    <string name="settings_hub_battery_unrestricted">Baterai tidak dibatasi</string>
+    <string name="settings_hub_battery_restricted">Baterai dibatasi</string>
+
+    <string name="settings_hub_appearance_title">Tampilan &amp; bahasa</string>
+    <string name="settings_hub_appearance_summary">%1$s • %2$s</string>
+
+    <string name="settings_hub_browser_title">Browser &amp; privasi</string>
+    <string name="settings_hub_browser_summary">%1$s • %2$s</string>
+    <string name="settings_hub_adblock_on">AdBlocker aktif</string>
+    <string name="settings_hub_adblock_off">AdBlocker nonaktif</string>
+    <string name="settings_hub_clipboard_on">Papan klip aktif</string>
+    <string name="settings_hub_clipboard_off">Papan klip nonaktif</string>
+
+    <string name="settings_hub_storage_title">Penyimpanan &amp; pembersihan</string>
+    <string name="settings_hub_storage_summary">%1$s tersisa • %2$s</string>
+    <string name="settings_hub_autofolders_on">Folder otomatis aktif</string>
+    <string name="settings_hub_autofolders_off">Folder otomatis nonaktif</string>
+
+    <string name="settings_hub_about_title">Tentang</string>
+
+    <string name="settings_whitelist_title">Daftar whitelist situs AdBlock</string>
+    <string name="settings_whitelist_subtitle_count">%1$d situs diizinkan menampilkan iklan</string>
+    <string name="settings_whitelist_empty">Belum ada situs di whitelist. Anda dapat menambahkan situs dari menu Perisai Situs di Speed Browser.</string>
+    <string name="settings_whitelist_clear_all">Hapus semua</string>
+    <string name="cd_remove_whitelist_domain">Hapus %1$s dari whitelist</string>
+    <string name="settings_whitelist_removed">%1$s dihapus dari whitelist AdBlock</string>
+    <string name="settings_whitelist_cleared">Daftar whitelist AdBlock dibersihkan</string>
+
+    <string name="settings_danger_zone">Reset preferensi</string>
+    <string name="settings_reset_desc">Kembalikan seluruh pengaturan unduhan, jaringan, penyimpanan, tema, dan bahasa ke nilai bawaan.</string>
+
+    <!-- About & Updates Screen -->
+    <string name="settings_about_title">Tentang</string>
+    <string name="settings_about_creator_subtitle">Pembuat Speed Download Manager</string>
+    <string name="settings_about_version_open_source">v%1$s • Open-source</string>
+    <string name="settings_about_action_github">GitHub</string>
+    <string name="settings_about_action_issues">Masalah</string>
+    <string name="settings_about_action_releases">Rilis</string>
+    <string name="settings_about_group_updates">Pembaruan</string>
+    <string name="settings_about_check_updates">Periksa pembaruan</string>
+    <string name="settings_about_checking_updates">Memeriksa GitHub Releases…</string>
+    <string name="settings_about_check_updates_subtitle">Versi saat ini v%1$s</string>
+    <string name="settings_about_last_checked">Terakhir diperiksa %1$s</string>
+    <string name="settings_about_notify_updates">Beri tahu saat ada pembaruan</string>
+    <string name="settings_about_notify_updates_desc">Tampilkan pemberitahuan saat rilis terbaru tersedia di GitHub.</string>
+    <string name="settings_about_group_legal">Legal &amp; tautan</string>
+    <string name="settings_about_licenses">Lisensi open source</string>
+    <string name="settings_about_licenses_subtitle">Pustaka &amp; lisensi pihak ketiga</string>
+    <string name="settings_about_github_host">github.com</string>
+    <string name="settings_about_foss_footer">Gratis &amp; open source berlisensi MIT. Jangan bayar siapa pun untuk aplikasi ini — unduh hanya melalui GitHub resmi.</string>
+
+    <!-- GitHub Releases Update Checker -->
+    <string name="update_up_to_date">Anda sudah menggunakan versi terbaru (v%1$s)</string>
+    <string name="update_not_configured">Repositori GitHub belum dikonfigurasi. Isi GITHUB_OWNER di AppLinks.kt untuk mengaktifkan pengecekan rilis.</string>
+    <string name="update_check_failed">Gagal memeriksa pembaruan. Periksa koneksi internet Anda lalu coba lagi.</string>
+    <string name="update_dialog_title">Pembaruan tersedia (%1$s)</string>
+    <string name="update_dialog_current_to_latest">Saat ini: v%1$s → Terbaru: %2$s</string>
+    <string name="update_dialog_no_changelog">Versi rilis terbaru telah tersedia di GitHub Releases.</string>
+    <string name="update_dialog_download_apk">Unduh APK</string>
+    <string name="update_dialog_open_release">Buka rilis</string>
+    <string name="update_apk_queued">APK pembaruan (%1$s) ditambahkan ke antrean unduhan</string>
+
+    <!-- Open-Source Licenses Sheet -->
+    <string name="licenses_sheet_title">Lisensi open source</string>
+    <string name="licenses_sheet_subtitle">Speed Download Manager dibangun menggunakan pustaka open source berikut:</string>
+    <string name="license_apache_2">Lisensi Apache 2.0</string>
+    <string name="license_mit">Lisensi MIT</string>
+
+    <!-- ViewModel Snackbars & Messages -->
+    <string name="msg_added_to_queue">Unduhan ditambahkan ke antrean</string>
+    <string name="msg_hls_added_to_queue">Unduhan video HLS ditambahkan ke antrean</string>
+    <string name="msg_batch_none_valid">Tidak ada URL valid untuk ditambahkan.</string>
+    <string name="msg_batch_started">%1$d unduhan ditambahkan &amp; dimulai sesuai antrean</string>
+    <string name="msg_batch_paused">%1$d unduhan ditambahkan ke daftar (dijeda)</string>
+    <string name="msg_no_pending_downloads">Tidak ada unduhan yang tertunda atau dijeda</string>
+    <string name="msg_starting_downloads">Memulai %1$d unduhan</string>
+    <string name="msg_pausing_all">Menjeda semua unduhan aktif &amp; antrean</string>
+    <string name="msg_all_already_paused">Semua unduhan sudah dijeda</string>
+    <string name="msg_schedule_set">Jadwal otomatis dipasang: %1$s</string>
+    <string name="msg_schedule_cancelled">Jadwal unduhan otomatis dibatalkan</string>
+    <string name="msg_cleared_completed">%1$d unduhan selesai dihapus dari daftar (file tetap di Downloads)</string>
+    <string name="msg_no_completed_to_clear">Tidak ada unduhan selesai untuk dihapus</string>
+    <string name="msg_link_updated_resuming">Tautan diperbarui, melanjutkan unduhan…</string>
+    <string name="msg_link_updated">Tautan berhasil diperbarui</string>
+    <string name="msg_task_deleted">Tugas unduhan dihapus</string>
+    <string name="msg_file_location_missing">Lokasi file tidak ditemukan di penyimpanan.</string>
+    <string name="msg_file_uri_invalid">URI file tidak valid.</string>
+    <string name="msg_no_app_to_open">Tidak ada aplikasi yang dapat membuka “%1$s”.</string>
+    <string name="msg_open_permission_denied">Izin akses file ditolak. Buka file langsung dari folder Downloads.</string>
+    <string name="msg_open_file_failed">Gagal membuka file. Pastikan file masih tersedia di folder Downloads.</string>
+
+    <!-- Foreground Service Notifications -->
+    <string name="notif_channel_progress_name">Progres unduhan</string>
+    <string name="notif_channel_progress_desc">Menampilkan progres unduhan aktif secara real-time</string>
+    <string name="notif_channel_status_name">Status unduhan (dengan suara)</string>
+    <string name="notif_channel_status_desc">Pemberitahuan saat unduhan selesai atau gagal dengan suara</string>
+    <string name="notif_channel_status_silent_name">Status unduhan (senyap)</string>
+    <string name="notif_channel_status_silent_desc">Pemberitahuan senyap saat unduhan selesai, gagal, atau dijeda</string>
+
+    <string name="notif_preparing">Menyiapkan unduhan…</string>
+    <string name="notif_starting_queue">Memulai antrean unduhan…</string>
+    <string name="notif_starting_next">Memulai unduhan berikutnya…</string>
+    <string name="notif_waiting_wifi">Menunggu jaringan Wi-Fi</string>
+    <string name="notif_waiting_wifi_desc">%1$d unduhan akan otomatis lanjut saat Wi-Fi tersambung</string>
+    <string name="notif_waiting_network">Menunggu koneksi internet…</string>
+    <string name="notif_waiting_network_desc">%1$d unduhan akan otomatis lanjut saat internet pulih</string>
+    <string name="notif_low_battery">Dijeda: baterai lemah</string>
+    <string name="notif_low_battery_desc">%1$d unduhan dijeda sementara hingga daya diisi</string>
+    <string name="notif_low_battery_alert" formatted="false">Baterai ≤15% dan tidak mengisi daya. Unduhan akan lanjut otomatis saat diisi daya.</string>
+    <string name="notif_action_stop">Hentikan</string>
+    <string name="notif_more_active">%1$s (+%2$d lainnya)</string>
+    <string name="notif_eta_remaining">%1$d%% • %2$s • Sisa %3$s</string>
+    <string name="notif_paused_percent">Dijeda • %1$d%%</string>
+    <string name="notif_completed_title">Unduhan selesai</string>
+    <string name="notif_completed_body">%1$s (%2$s) tersimpan di Downloads</string>
+    <string name="notif_failed_title">Unduhan gagal: %1$s</string>
+    <string name="notif_failed_generic">Unduhan gagal</string>
+    <string name="notif_timeout_paused">Dijeda batas waktu sistem — akan dilanjutkan otomatis</string>
+
+    <!-- Engine & Storage Safety Errors -->
+    <string name="error_storage_full">Ruang penyimpanan penuh. Kosongkan ruang lalu coba lagi.</string>
+    <string name="error_insufficient_storage">Ruang penyimpanan tidak cukup: butuh %1$s, hanya tersisa %2$s.</string>
+    <string name="error_hls_dual_track_mux_failed">Gagal menggabungkan track video dan audio HLS (%1$s). Coba lagi atau perbarui tautan.</string>
+    <string name="error_zip_bomb_detected">Ekstraksi dihentikan: data hasil dekompresi melebihi ukuran yang diharapkan (kemungkinan ZIP bomb atau arsip rusak).</string>
+    <string name="error_zip_range_not_supported">Server mengabaikan header Range (HTTP 200) dan tidak mendukung ekstraksi ZIP parsial.</string>
+
+    <!-- Downloads Overhaul: Filter Tabs, Categories, Telemetry, Sparkline, Multi-Select & Swipe -->
+    <string name="filter_failed">Gagal</string>
+    <string name="empty_failed_title">Tidak ada unduhan gagal</string>
+    <string name="empty_failed_subtitle">Semua unduhan berjalan lancar atau sudah selesai tanpa galat.</string>
+
+    <string name="category_all">Semua</string>
+    <string name="category_video">Video</string>
+    <string name="category_audio">Audio</string>
+    <string name="category_archive">Arsip</string>
+    <string name="category_app">Aplikasi</string>
+    <string name="category_document">Dokumen</string>
+    <string name="category_other">Lainnya</string>
+
+    <string name="selection_count">%1$d dipilih</string>
+    <string name="cd_clear_selection">Batalkan pilihan</string>
+    <string name="cd_select_all">Pilih semua yang tampil</string>
+    <string name="cd_pause_selected">Jeda terpilih</string>
+    <string name="cd_resume_selected">Lanjutkan terpilih</string>
+    <string name="cd_delete_selected">Hapus terpilih</string>
+    <string name="dialog_delete_selected_title">Hapus %1$d unduhan?</string>
+    <string name="dialog_delete_selected_body">Tugas terpilih akan dihapus dari daftar. Tugas aktif akan dihentikan dan file sementara dibersihkan. File selesai tetap aman di Downloads.</string>
+    <string name="msg_selected_paused">Menjeda %1$d unduhan terpilih</string>
+    <string name="msg_selected_resumed">Melanjutkan %1$d unduhan terpilih</string>
+    <string name="msg_selected_deleted">Menghapus %1$d unduhan</string>
+    <string name="msg_selected_none_pausable">Tidak ada unduhan aktif yang dapat dijeda</string>
+    <string name="msg_selected_none_resumable">Tidak ada unduhan terjeda atau gagal yang dapat dilanjutkan</string>
+
+    <string name="telemetry_active_only">%1$d aktif</string>
+    <string name="telemetry_active_and_queued">%1$d aktif • %2$d antre</string>
+    <string name="telemetry_queued_only">%1$d dalam antrean</string>
+    <string name="telemetry_limit_active">Batas %1$s</string>
+    <string name="telemetry_limit_off">Tanpa Batas</string>
+    <string name="cd_toggle_speed_limit">Aktifkan atau matikan batas kecepatan</string>
+    <string name="cd_pause_all_active">Jeda semua unduhan aktif</string>
+    <string name="msg_speed_limit_enabled">Batas kecepatan aktif: %1$s</string>
+    <string name="msg_speed_limit_disabled">Batas kecepatan dimatikan (Tanpa batas)</string>
+
+    <string name="sparkline_current">Saat ini</string>
+    <string name="sparkline_peak">Puncak</string>
+    <string name="sparkline_avg">Rata-rata</string>
+    <string name="sparkline_eta">Sisa</string>
+    <string name="sparkline_collecting">Mengukur kecepatan…</string>
+    <string name="segment_legend_completed">Selesai</string>
+    <string name="segment_legend_active">Aktif</string>
+    <string name="segment_legend_remaining">Sisa</string>
+    <string name="detail_live_telemetry_title">Telemetri Transfer Langsung</string>
+
+    <string name="card_trim_short">Potong</string>
+    <string name="card_folder_downloads">Downloads</string>
+    <string name="card_folder_categorized">Downloads/%1$s</string>
+    <string name="swipe_action_pause">Jeda</string>
+    <string name="swipe_action_resume">Lanjutkan</string>
+    <string name="swipe_action_open">Buka</string>
+    <string name="swipe_action_delete">Hapus</string>
+    <string name="cd_quick_pause">Jeda unduhan</string>
+    <string name="cd_quick_resume">Lanjutkan unduhan</string>
+    <string name="cd_quick_retry">Coba lagi unduhan</string>
+    <string name="cd_quick_reauth">Smart Re-Auth</string>
+    <string name="cd_quick_open">Buka file</string>
+    <string name="time_just_now">Baru saja</string>
+    <string name="time_yesterday">Kemarin</string>
+
+    <!-- Media Categories & HLS Metadata -->
+    <string name="media_category_hls">Video HLS</string>
+    <string name="media_category_hls_audio">Audio HLS</string>
+    <string name="media_category_video">Video</string>
+    <string name="media_category_audio">Audio</string>
+    <string name="media_category_archive">Arsip</string>
+    <string name="media_category_app">Aplikasi</string>
+    <string name="media_category_document">Dokumen</string>
+    <string name="media_category_image">Gambar</string>
+    <string name="media_category_file">File</string>
+    <string name="hls_live_stream_label">Siaran Langsung</string>
+    <string name="hls_meta_live_qualities">Live · %1$d kualitas</string>
+    <string name="hls_meta_live_res">Live · %1$s</string>
+    <string name="hls_meta_qualities_single_res">%1$s · %2$d kualitas</string>
+    <string name="hls_meta_single_quality">1 kualitas</string>
+    <string name="hls_meta_qualities_only">%1$d kualitas</string>
+
+    <!-- File Export & Download Engine Errors -->
+    <string name="error_temp_file_missing">File sementara tidak ditemukan: %1$s</string>
+    <string name="error_mediastore_create_failed">Gagal membuat entri MediaStore di folder Downloads</string>
+    <string name="error_mediastore_open_stream_failed">Gagal membuka OutputStream MediaStore</string>
+    <string name="error_download_task_not_found">Tugas unduhan #%1$d tidak ditemukan</string>
+    <string name="error_file_size_verification_failed">Verifikasi ukuran file gagal (seharusnya %1$d B, terunduh %2$d B, file %3$d B)</string>
+    <string name="error_download_generic">Unduhan gagal</string>
+    <string name="error_server_rejected_link">Server menolak tautan (HTTP %1$d). Perbarui tautan unduhan.</string>
+    <string name="error_read_metadata_failed">Gagal membaca metadata file (HTTP %1$d)</string>
+    <string name="error_chunk_retries_exhausted">Bagian #%1$d gagal setelah %2$d percobaan ulang: %3$s</string>
+    <string name="error_chunk_empty_body">Respons kosong untuk bagian #%1$d</string>
+    <string name="error_chunk_connection_closed">Koneksi terputus sebelum bagian #%1$d selesai (%2$d / %3$d B)</string>
+    <string name="error_chunk_unexpected_http_200">Server mengembalikan HTTP 200 alih-alih konten parsial</string>
+    <string name="error_link_expired_reauth">Tautan kedaluwarsa atau ditolak server (HTTP %1$d). Gunakan Perbarui Tautan atau Smart Re-Auth.</string>
+    <string name="error_invalid_byte_range">Rentang byte tidak valid di server (HTTP 416). File sumber mungkin telah berubah.</string>
+    <string name="error_chunk_connection_limit">Server membatasi koneksi sementara (HTTP %1$d) pada bagian #%2$d</string>
+    <string name="error_chunk_http">Kesalahan HTTP %1$d saat mengunduh bagian #%2$d</string>
+
+    <!-- HLS Download Engine Errors -->
+    <string name="error_hls_task_not_found">Tugas unduhan HLS #%1$d tidak ditemukan</string>
+    <string name="error_hls_segment_missing">Segmen HLS tidak lengkap: %1$s</string>
+    <string name="error_hls_download_generic">Terjadi kesalahan saat mengunduh video HLS</string>
+    <string name="error_hls_live_unsupported">Siaran langsung (Live Stream) HLS belum didukung untuk unduhan VOD.</string>
+    <string name="error_hls_no_segments">Playlist HLS tidak memiliki segmen video untuk diunduh.</string>
+    <string name="error_hls_drm_unsupported">Video HLS ini dilindungi enkripsi DRM/SAMPLE-AES yang tidak didukung.</string>
+    <string name="error_hls_segment_failed">Gagal mengunduh segmen HLS #%1$d</string>
+    <string name="error_hls_segment_label">segmen #%1$d</string>
+    <string name="error_hls_segment_range_ignored">Server mengabaikan header Range (HTTP 200) pada segmen #%1$d</string>
+    <string name="error_hls_segment_empty_response">Respons segmen #%1$d kosong</string>
+    <string name="error_hls_segment_empty_after_download">Segmen #%1$d kosong setelah diunduh</string>
+    <string name="error_hls_init_segment_label">init segment (#EXT-X-MAP)</string>
+    <string name="error_hls_init_range_ignored">Server mengabaikan header Range (HTTP 200) pada init segment (#EXT-X-MAP)</string>
+    <string name="error_hls_init_empty_response">Respons init segment kosong</string>
+    <string name="error_hls_init_failed">Gagal mengunduh init segment fMP4</string>
+    <string name="error_hls_aes_key_label">kunci dekripsi AES-128</string>
+    <string name="error_hls_aes_key_empty">Respons kunci AES-128 kosong</string>
+    <string name="error_hls_aes_key_invalid_size">Kunci dekripsi AES-128 tidak valid (%1$d byte, diharapkan 16 byte)</string>
+    <string name="error_hls_aes_key_failed">Gagal mengambil kunci dekripsi AES-128</string>
+    <string name="error_hls_aes_iv_invalid">Format IV AES-128 tidak valid: %1$s</string>
+    <string name="error_hls_http_expired">Tautan kedaluwarsa atau ditolak server (HTTP %1$d) pada %2$s. Gunakan Perbarui Tautan.</string>
+    <string name="error_hls_http_rate_limited">Server membatasi koneksi sementara (HTTP %1$d) pada %2$s</string>
+    <string name="error_hls_http_generic">Kesalahan HTTP %1$d saat mengunduh %2$s</string>
+    <string name="error_hls_mux_no_segments">Tidak ada segmen video HLS untuk digabungkan</string>
+    <string name="error_hls_mux_empty_output">Output MP4 dari Media3 Transformer kosong</string>
+    <string name="error_hls_mux_segment_missing">File segmen HLS hilang atau kosong: %1$s</string>
+    <string name="error_zip_task_not_found">Tugas unduhan tidak ditemukan.</string>
+    <string name="error_zip_missing_local_header_offset">Offset local header ZIP tidak ditemukan.</string>
+    <string name="error_zip_missing_compressed_size">Ukuran terkompresi ZIP tidak ditemukan.</string>
+    <string name="error_zip_unsupported_method">Metode kompresi ZIP tidak didukung: %1$d</string>
+    <string name="error_zip_extract_failed">Gagal mengekstrak file dari arsip ZIP jarak jauh.</string>
+    <string name="error_zip_invalid_local_header">Local File Header ZIP tidak valid pada offset %1$d.</string>
+    <string name="error_zip_http_unavailable">HTTP %1$d: Tautan kedaluwarsa atau tidak tersedia.</string>
+    <string name="error_zip_unexpected_http_status">Mengharapkan HTTP 206 untuk rentang entri ZIP, menerima HTTP %1$d.</string>
+    <string name="error_zip_empty_stream">Aliran data kosong saat mengunduh entri ZIP.</string>
+    <string name="error_zip_corrupted_deflate">Aliran DEFLATE rusak pada entri ZIP: %1$s</string>
+    <string name="error_zip_unsupported_dictionary">Entri ZIP memerlukan kamus preset yang tidak didukung.</string>
+    <string name="error_zip_incomplete_stream">Aliran entri ZIP tidak lengkap (tersisa %1$d byte terkompresi).</string>
+    <string name="error_zip_crc_mismatch">Verifikasi CRC32 gagal (diharapkan %1$s, diterima %2$s).</string>
+    <string name="error_zip_header_fetch_failed">Gagal mengambil rentang header ZIP: HTTP %1$d</string>
+    <string name="error_zip_empty_header_body">Isi respons header ZIP kosong.</string>
+</resources>

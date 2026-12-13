@@ -1,0 +1,2483 @@
+package com.sdm.speeddownloadmanager.browser
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.annotation.UiThread
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
+import com.sdm.speeddownloadmanager.ui.PrefilledDownloadRequest
+import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
+import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
+import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.AppLog
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun InAppBrowserScreen(
+    viewModel: BrowserViewModel,
+    isVisible: Boolean,
+    activeDownloadsCount: Int,
+    onOpenDownloadsTab: () -> Unit,
+    onOpenSettingsTab: () -> Unit,
+    onRequestDownload: (PrefilledDownloadRequest) -> Unit,
+    onRequestBatchDownload: (List<PrefilledDownloadRequest>) -> Unit,
+    modifier: Modifier = Modifier,
+    keepWebViewVisible: Boolean = isVisible,
+    bottomNavOverlayPadding: Dp = 0.dp,
+    reAuthTarget: SmartReAuthTarget? = null,
+    onCancelReAuth: () -> Unit = {},
+    onReAuthCaptured: (
+        newUrl: String,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?
+    ) -> Unit = { _, _, _, _ -> },
+    onPeekZip: (
+        url: String,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String?
+    ) -> Unit = { _, _, _, _, _ -> }
+) {
+    val uiState by viewModel.uiState.collectAsState()
+    val activeTab = uiState.activeTab
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val resources = LocalResources.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isMultiProfileSupported = remember {
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+    }
+
+    val currentOnRequestDownload by rememberUpdatedState(onRequestDownload)
+    val currentReAuthTarget by rememberUpdatedState(reAuthTarget)
+    val currentOnReAuthCaptured by rememberUpdatedState(onReAuthCaptured)
+    val currentWebDarkMode by rememberUpdatedState(uiState.isWebDarkModeEnabled)
+    val currentIsVisible by rememberUpdatedState(isVisible)
+    val currentActiveTabId by rememberUpdatedState(activeTab.tabId)
+    val currentIsNewTabPage by rememberUpdatedState(activeTab.isNewTabPage)
+    val currentIsRendererCrashed by rememberUpdatedState(activeTab.isRendererCrashed)
+    val browserSnackbarHostState = remember { SnackbarHostState() }
+
+    val webViewsByTabId = remember { LinkedHashMap<String, WebView>() }
+    val webViewIsPrivateByTab = remember { HashMap<String, Boolean>() }
+    val appliedDesktopModeByTab = remember { HashMap<String, Boolean>() }
+    val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
+    val tabUserAgentByTab = remember { ConcurrentHashMap<String, String>() }
+    val temporarilyAllowedUrlByTab = remember { ConcurrentHashMap<String, String>() }
+    val lastExecutedLoadCommandId = remember { mutableLongStateOf(-1L) }
+
+    // Focused Address Overlay state
+    var isAddressOverlayOpen by remember { mutableStateOf(false) }
+
+    // Find in Page state
+    var isFindInPageVisible by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var findActiveMatchIndex by remember { mutableIntStateOf(0) }
+    var findTotalMatches by remember { mutableIntStateOf(0) }
+
+    // Long-Press HitTest Context BottomSheet state
+    var hitTestTarget by remember { mutableStateOf<BrowserHitTestTarget?>(null) }
+
+    // HTML5 Fullscreen Video state
+    var fullscreenCustomView by remember { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var fullscreenTabId by remember { mutableStateOf<String?>(null) }
+    var savedOrientation by remember { mutableIntStateOf(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) }
+
+    fun restoreNormalSystemUi() {
+        activity?.let { act ->
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            act.requestedOrientation = savedOrientation
+        }
+    }
+
+    fun exitFullscreenVideo(notifyCallback: Boolean = true) {
+        val viewToDetach = fullscreenCustomView
+        val cb = fullscreenCallback
+        fullscreenCustomView = null
+        fullscreenCallback = null
+        fullscreenTabId = null
+        viewModel.setFullscreenVideo(false)
+
+        if (viewToDetach != null) {
+            (viewToDetach.parent as? ViewGroup)?.removeView(viewToDetach)
+        }
+        if (notifyCallback) {
+            runCatching { cb?.onCustomViewHidden() }
+        }
+        restoreNormalSystemUi()
+    }
+
+    fun enterFullscreenVideo(tabId: String, view: View, callback: WebChromeClient.CustomViewCallback?) {
+        if (fullscreenCustomView != null) {
+            runCatching { callback?.onCustomViewHidden() }
+            return
+        }
+        (view.parent as? ViewGroup)?.removeView(view)
+        activity?.let { act ->
+            savedOrientation = act.requestedOrientation
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        fullscreenTabId = tabId
+        fullscreenCustomView = view
+        fullscreenCallback = callback
+        viewModel.setFullscreenVideo(true)
+    }
+
+    fun syncWebViewPauseResume(forcePauseAll: Boolean = false) {
+        val isActivityResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        val shouldResumeActive = !forcePauseAll &&
+            isActivityResumed &&
+            currentIsVisible &&
+            !currentIsNewTabPage &&
+            !currentIsRendererCrashed
+        val activeId = currentActiveTabId
+        for ((id, wv) in webViewsByTabId) {
+            if (shouldResumeActive && id == activeId) {
+                runCatching { wv.onResume() }
+            } else {
+                runCatching { wv.onPause() }
+            }
+        }
+    }
+
+    fun cleanupPrivateProfileSession() {
+        // 1. Detach & destroy all private WebViews before deleting their Multi-Profile
+        val privateTabIds = webViewIsPrivateByTab.filterValues { it }.keys.toList()
+        for (pid in privateTabIds) {
+            webViewIsPrivateByTab.remove(pid)
+            appliedDesktopModeByTab.remove(pid)
+            appliedWebDarkModeByTab.remove(pid)
+            tabUserAgentByTab.remove(pid)
+            temporarilyAllowedUrlByTab.remove(pid)
+            webViewsByTabId.remove(pid)?.let { wv ->
+                destroyWebViewSafely(wv)
+            }
+        }
+
+        // 2. Wipe only the isolated private profile (NEVER touch default CookieManager/normal tabs)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            runCatching {
+                val store = ProfileStore.getInstance()
+                store.getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)?.let { profile ->
+                    runCatching {
+                        profile.cookieManager.removeAllCookies(null)
+                        profile.cookieManager.flush()
+                    }
+                    runCatching {
+                        profile.webStorage.deleteAllData()
+                    }
+                }
+                store.deleteProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+            }.onFailure { e ->
+                AppLog.w(DEBUG_TAG, "Private profile cleanup warning: ${e.message}")
+            }
+            AppLog.d(DEBUG_TAG, "Private Multi-Profile cleared without affecting normal tabs")
+        }
+    }
+
+    fun closeFindInPage() {
+        val activeWv = webViewsByTabId[activeTab.tabId]
+        activeWv?.clearMatches()
+        activeWv?.setFindListener(null)
+        isFindInPageVisible = false
+        findQuery = ""
+        findActiveMatchIndex = 0
+        findTotalMatches = 0
+    }
+
+    // Lifecycle observer: pause all WebViews on ON_PAUSE; resume only active visible WebView on ON_RESUME
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> syncWebViewPauseResume(forcePauseAll = true)
+                Lifecycle.Event.ON_RESUME -> syncWebViewPauseResume(forcePauseAll = false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Pause inactive WebViews when switching main tabs (Downloads/Settings) or switching browser tabs
+    LaunchedEffect(isVisible, activeTab.tabId, activeTab.isNewTabPage, activeTab.isRendererCrashed) {
+        syncWebViewPauseResume(forcePauseAll = !isVisible)
+    }
+
+    // Reset Find in Page when switching tabs or returning to New Tab page
+    LaunchedEffect(activeTab.tabId, activeTab.isNewTabPage) {
+        if (isFindInPageVisible) {
+            closeFindInPage()
+        }
+    }
+
+    // Clean up isolated Private Multi-Profile when all Private tabs close
+    LaunchedEffect(uiState.privateSessionCleanupVersion) {
+        if (uiState.privateSessionCleanupVersion > 0L) {
+            cleanupPrivateProfileSession()
+        }
+    }
+
+    // Handle snackbar events from BrowserViewModel (anti-queue + short auto-dismiss)
+    LaunchedEffect(uiState.snackbarEvent?.id) {
+        val event = uiState.snackbarEvent ?: return@LaunchedEffect
+        browserSnackbarHostState.currentSnackbarData?.dismiss()
+
+        val autoDismissMs = if (event.isAdBlockNotice) {
+            AD_BLOCK_SNACKBAR_DURATION_MS
+        } else {
+            DEFAULT_SNACKBAR_DURATION_MS
+        }
+        val dismissJob = launch {
+            delay(autoDismissMs)
+            browserSnackbarHostState.currentSnackbarData?.dismiss()
+        }
+        val result = try {
+            browserSnackbarHostState.showSnackbar(
+                message = event.message,
+                actionLabel = event.actionLabel,
+                duration = SnackbarDuration.Indefinite
+            )
+        } finally {
+            dismissJob.cancel()
+        }
+        viewModel.consumeSnackbar(event.id)
+        if (result == SnackbarResult.ActionPerformed && !event.actionUrl.isNullOrBlank()) {
+            viewModel.navigateActiveTab(event.actionUrl, bypassAdBlockOnce = true)
+        }
+    }
+
+    // Exit fullscreen automatically if user switches browser tabs or leaves Browser tab
+    LaunchedEffect(activeTab.tabId, isVisible) {
+        if (fullscreenCustomView != null && (!isVisible || fullscreenTabId != activeTab.tabId)) {
+            exitFullscreenVideo(notifyCallback = true)
+        }
+    }
+
+    fun returnActiveTabToNewTab() {
+        if (fullscreenCustomView != null) {
+            exitFullscreenVideo(notifyCallback = true)
+        }
+        webViewsByTabId[activeTab.tabId]?.stopLoading()
+        viewModel.returnToNewTab()
+    }
+
+    // Back button precedence:
+    // 1. Exit Fullscreen Video
+    // 2. Dismiss Focused Address Overlay or Find in Page
+    // 3. Navigate back in WebView if possible
+    // 4. Return to New Tab page so Main NavigationBar reappears (never exit app directly from web page)
+    val shouldHandleBrowserBack = isVisible && (
+        fullscreenCustomView != null ||
+            isAddressOverlayOpen ||
+            isFindInPageVisible ||
+            !activeTab.isNewTabPage
+        )
+    BackHandler(enabled = shouldHandleBrowserBack) {
+        when {
+            fullscreenCustomView != null -> exitFullscreenVideo(notifyCallback = true)
+            isAddressOverlayOpen -> isAddressOverlayOpen = false
+            isFindInPageVisible -> closeFindInPage()
+            !activeTab.isNewTabPage && !activeTab.isRendererCrashed && activeTab.canGoBack -> {
+                webViewsByTabId[activeTab.tabId]?.goBack()
+            }
+            !activeTab.isNewTabPage -> {
+                returnActiveTabToNewTab()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (fullscreenCustomView != null) {
+                exitFullscreenVideo(notifyCallback = true)
+            }
+            val hadNormalWebView = webViewIsPrivateByTab.values.any { !it }
+            val hadPrivateWebView = webViewIsPrivateByTab.values.any { it }
+            val allWebViews = webViewsByTabId.values.toList()
+            webViewsByTabId.clear()
+            webViewIsPrivateByTab.clear()
+            appliedDesktopModeByTab.clear()
+            appliedWebDarkModeByTab.clear()
+            tabUserAgentByTab.clear()
+            temporarilyAllowedUrlByTab.clear()
+            allWebViews.forEach { destroyWebViewSafely(it) }
+            if (hadNormalWebView) {
+                runCatching { CookieManager.getInstance().flush() }
+            }
+            if (hadPrivateWebView && isMultiProfileSupported) {
+                cleanupPrivateProfileSession()
+            }
+        }
+    }
+
+    fun buildDownloadRequestForUrl(
+        targetUrl: String,
+        suggestedName: String? = null,
+        sourceLabel: String
+    ): PrefilledDownloadRequest {
+        val activeWv = webViewsByTabId[activeTab.tabId]
+        val cookie = getCookieForTabUi(targetUrl, activeTab.isPrivate)
+        val referer = activeWv?.url ?: activeTab.url.takeIf { it.isNotBlank() }
+        val userAgent = activeWv?.settings?.userAgentString?.trim()?.takeIf { it.isNotEmpty() }
+            ?: tabUserAgentByTab[activeTab.tabId]
+            ?: BrowserUserAgentProvider.getUserAgent(context, activeTab.isDesktopMode)
+        val pageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
+        return PrefilledDownloadRequest(
+            url = targetUrl,
+            suggestedFileName = suggestedName,
+            cookie = cookie,
+            referer = referer,
+            userAgent = userAgent,
+            sourceLabel = sourceLabel,
+            sourcePageUrl = pageUrl
+        )
+    }
+
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 1. Clean Top Address Bar (hidden during fullscreen video)
+                if (fullscreenCustomView == null) {
+                    BrowserTopAddressBar(
+                        url = activeTab.url,
+                        isNewTabPage = activeTab.isNewTabPage,
+                        isPrivate = activeTab.isPrivate,
+                        isLoading = activeTab.isLoading,
+                        progress = activeTab.progress,
+                        isAdBlockerEnabled = uiState.isAdBlockerEnabled,
+                        isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
+                        blockedAdsCount = activeTab.blockedAdsCount,
+                        detectedMediaCount = activeTab.detectedLinks.size,
+                        tabCount = uiState.tabs.size,
+                        onAddressBarClick = { isAddressOverlayOpen = true },
+                        onShieldClick = viewModel::openSiteShield,
+                        onReloadOrStopClick = {
+                            val activeWv = webViewsByTabId[activeTab.tabId]
+                            when {
+                                activeTab.isRendererCrashed -> {
+                                    viewModel.recoverCrashedTab(activeTab.tabId)
+                                }
+                                activeTab.isLoading -> {
+                                    activeWv?.stopLoading()
+                                }
+                                !activeTab.isNewTabPage -> {
+                                    activeWv?.reload()
+                                }
+                            }
+                        },
+                        onMediaGrabberClick = viewModel::openDetectedSheet,
+                        onOpenTabSwitcher = viewModel::openTabSwitcher,
+                        onOpenGridMenu = viewModel::openGridMenu
+                    )
+                }
+
+                // 2. Smart Re-Auth Mode Banner
+                AnimatedVisibility(
+                    visible = reAuthTarget != null && fullscreenCustomView == null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    reAuthTarget?.let { target ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = SdmTheme.colors.warningContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoFixHigh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = SdmTheme.colors.onWarningContainer
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.reauth_banner_title, target.fileName),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SdmTheme.colors.onWarningContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.reauth_banner_subtitle),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SdmTheme.colors.onWarningContainer.copy(alpha = 0.9f)
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onCancelReAuth,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_cancel),
+                                        color = SdmTheme.colors.onWarningContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. Find in Page Bar (above WebView)
+                AnimatedVisibility(
+                    visible = isFindInPageVisible && !activeTab.isNewTabPage && fullscreenCustomView == null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    FindInPageBar(
+                        query = findQuery,
+                        activeMatchIndex = findActiveMatchIndex,
+                        totalMatches = findTotalMatches,
+                        onQueryChange = { newQuery ->
+                            findQuery = newQuery
+                            val activeWv = webViewsByTabId[activeTab.tabId]
+                            if (activeWv != null) {
+                                if (newQuery.isEmpty()) {
+                                    activeWv.clearMatches()
+                                    findActiveMatchIndex = 0
+                                    findTotalMatches = 0
+                                } else {
+                                    activeWv.setFindListener { activeOrdinal, numberOfMatches, _ ->
+                                        findActiveMatchIndex = activeOrdinal
+                                        findTotalMatches = numberOfMatches
+                                    }
+                                    activeWv.findAllAsync(newQuery)
+                                }
+                            }
+                        },
+                        onFindPrev = { webViewsByTabId[activeTab.tabId]?.findNext(false) },
+                        onFindNext = { webViewsByTabId[activeTab.tabId]?.findNext(true) },
+                        onClose = { closeFindInPage() }
+                    )
+                }
+
+                // 4. Main WebView / Speed Dial Viewport
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .imePadding()
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { viewContext ->
+                            FrameLayout(viewContext).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        update = { container ->
+                            val activeTabIds = uiState.tabs.map { it.tabId }.toSet()
+                            val pendingCommandTabId = uiState.pendingLoadCommand?.tabId
+                            val newTabPageIds = uiState.tabs
+                                .filter { it.isNewTabPage && it.tabId != pendingCommandTabId }
+                                .map { it.tabId }
+                                .toSet()
+                            val crashedTabIds = uiState.tabs
+                                .filter { it.isRendererCrashed && it.tabId != pendingCommandTabId }
+                                .map { it.tabId }
+                                .toSet()
+
+                            val removedIds = webViewsByTabId.keys.filter {
+                                it !in activeTabIds || it in newTabPageIds || it in crashedTabIds
+                            }
+                            if (fullscreenCustomView != null && fullscreenTabId in removedIds) {
+                                container.post { exitFullscreenVideo(notifyCallback = true) }
+                            }
+                            for (removedId in removedIds) {
+                                val removedWebView = webViewsByTabId.remove(removedId)
+                                webViewIsPrivateByTab.remove(removedId)
+                                appliedDesktopModeByTab.remove(removedId)
+                                appliedWebDarkModeByTab.remove(removedId)
+                                tabUserAgentByTab.remove(removedId)
+                                temporarilyAllowedUrlByTab.remove(removedId)
+                                if (removedWebView != null) {
+                                    container.removeView(removedWebView)
+                                    destroyWebViewSafely(removedWebView)
+                                }
+                            }
+
+                            fun getOrCreateWebView(tab: BrowserTabState): WebView {
+                                return webViewsByTabId.getOrPut(tab.tabId) {
+                                    createConfiguredWebView(
+                                        context = container.context,
+                                        tabId = tab.tabId,
+                                        isDesktopMode = tab.isDesktopMode,
+                                        isPrivate = tab.isPrivate,
+                                        isWebDarkModeProvider = { currentWebDarkMode },
+                                        viewModel = viewModel,
+                                        tabUserAgentByTab = tabUserAgentByTab,
+                                        temporarilyAllowedUrlByTab = temporarilyAllowedUrlByTab,
+                                        onDownloadIntercepted = { req ->
+                                            if (currentReAuthTarget != null) {
+                                                currentOnReAuthCaptured(
+                                                    req.url,
+                                                    req.cookie,
+                                                    req.referer,
+                                                    req.userAgent
+                                                )
+                                            } else {
+                                                currentOnRequestDownload(req)
+                                            }
+                                        },
+                                        onLongPressHitTest = { target ->
+                                            hitTestTarget = target
+                                        },
+                                        onShowFullscreen = { customView, callback ->
+                                            enterFullscreenVideo(tab.tabId, customView, callback)
+                                        },
+                                        onHideFullscreen = {
+                                            exitFullscreenVideo(notifyCallback = false)
+                                        },
+                                        onRenderProcessCrashed = { crashedTabId, crashedView ->
+                                            if (fullscreenCustomView != null &&
+                                                (fullscreenTabId == null || fullscreenTabId == crashedTabId)
+                                            ) {
+                                                exitFullscreenVideo(notifyCallback = false)
+                                            }
+                                            webViewsByTabId.remove(crashedTabId)
+                                            webViewIsPrivateByTab.remove(crashedTabId)
+                                            appliedDesktopModeByTab.remove(crashedTabId)
+                                            appliedWebDarkModeByTab.remove(crashedTabId)
+                                            tabUserAgentByTab.remove(crashedTabId)
+                                            temporarilyAllowedUrlByTab.remove(crashedTabId)
+                                            crashedView?.let { destroyWebViewSafely(it) }
+                                            viewModel.onTabRenderProcessGone(crashedTabId)
+                                        }
+                                    ).also { created ->
+                                        webViewIsPrivateByTab[tab.tabId] = tab.isPrivate
+                                        appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
+                                        appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
+                                        applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
+                                        container.addView(
+                                            created,
+                                            FrameLayout.LayoutParams(
+                                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                                ViewGroup.LayoutParams.MATCH_PARENT
+                                            )
+                                        )
+                                        if (!isVisible || tab.tabId != activeTab.tabId || activeTab.isNewTabPage) {
+                                            runCatching { created.onPause() }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!activeTab.isNewTabPage && !activeTab.isRendererCrashed) {
+                                val activeWebView = getOrCreateWebView(activeTab)
+                                val hasMatchingPendingCommand =
+                                    uiState.pendingLoadCommand?.tabId == activeTab.tabId
+                                if (activeWebView.url.isNullOrBlank() &&
+                                    activeTab.url.isNotBlank() &&
+                                    !hasMatchingPendingCommand
+                                ) {
+                                    activeWebView.loadUrl(activeTab.url)
+                                }
+                            }
+
+                            val pendingCommand = uiState.pendingLoadCommand
+                            if (pendingCommand != null &&
+                                lastExecutedLoadCommandId.longValue != pendingCommand.commandId
+                            ) {
+                                lastExecutedLoadCommandId.longValue = pendingCommand.commandId
+                                val targetTab = uiState.tabs.firstOrNull { it.tabId == pendingCommand.tabId }
+                                if (targetTab != null) {
+                                    val targetWebView = getOrCreateWebView(targetTab)
+                                    if (pendingCommand.bypassAdBlockOnce) {
+                                        temporarilyAllowedUrlByTab[pendingCommand.tabId] = pendingCommand.url
+                                    }
+                                    targetWebView.loadUrl(pendingCommand.url)
+                                }
+                                val cmdId = pendingCommand.commandId
+                                container.post {
+                                    viewModel.consumePendingLoadCommand(cmdId)
+                                }
+                            }
+
+                            for (tab in uiState.tabs) {
+                                val wv = webViewsByTabId[tab.tabId] ?: continue
+
+                                val prevDesktop = appliedDesktopModeByTab[tab.tabId]
+                                if (prevDesktop != null && prevDesktop != tab.isDesktopMode) {
+                                    appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
+                                    tabUserAgentByTab[tab.tabId] = applyDesktopModeSettings(wv, tab.isDesktopMode)
+                                    if (!tab.isNewTabPage && tab.url.isNotBlank()) {
+                                        wv.reload()
+                                    }
+                                }
+
+                                val prevDarkWeb = appliedWebDarkModeByTab[tab.tabId]
+                                if (prevDarkWeb != uiState.isWebDarkModeEnabled) {
+                                    appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
+                                    applyWebDarkModeSettings(
+                                        webView = wv,
+                                        enabled = uiState.isWebDarkModeEnabled,
+                                        injectCssNow = !tab.isNewTabPage
+                                    )
+                                }
+                            }
+
+                            for ((id, wv) in webViewsByTabId) {
+                                val shouldShow = keepWebViewVisible &&
+                                    fullscreenCustomView == null &&
+                                    id == activeTab.tabId &&
+                                    !activeTab.isNewTabPage &&
+                                    !activeTab.isRendererCrashed
+                                val desiredVisibility = if (shouldShow) View.VISIBLE else View.GONE
+                                if (wv.visibility != desiredVisibility) {
+                                    wv.visibility = desiredVisibility
+                                }
+                            }
+                        }
+                    )
+
+                    // Renderer Crash Recovery Overlay
+                    if (!activeTab.isNewTabPage && activeTab.isRendererCrashed) {
+                        RendererCrashedOverlay(
+                            url = activeTab.url,
+                            onReload = { viewModel.recoverCrashedTab(activeTab.tabId) },
+                            onGoHome = { returnActiveTabToNewTab() }
+                        )
+                    }
+
+                    // New Tab Speed Dial Page
+                    if (activeTab.isNewTabPage) {
+                        NewTabSpeedDialPage(
+                            bookmarks = uiState.bookmarks,
+                            isPrivate = activeTab.isPrivate,
+                            isMultiProfileSupported = isMultiProfileSupported,
+                            bottomNavOverlayPadding = bottomNavOverlayPadding,
+                            onOpenUrl = { url -> viewModel.navigateActiveTab(url) },
+                            onOpenBookmarks = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.BOOKMARKS) },
+                            onOpenHistory = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.HISTORY) }
+                        )
+                    }
+
+                    // Snackbar host inside Browser viewport (sleek dark-friendly pill, non-glaring)
+                    SnackbarHost(
+                        hostState = browserSnackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .then(
+                                if (activeTab.isNewTabPage) {
+                                    Modifier
+                                        .navigationBarsPadding()
+                                        .padding(bottom = bottomNavOverlayPadding)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+                    ) { snackbarData ->
+                        BrowserCompactSnackbar(
+                            message = snackbarData.visuals.message,
+                            actionLabel = snackbarData.visuals.actionLabel,
+                            onActionClick = { snackbarData.performAction() }
+                        )
+                    }
+                }
+
+                // 5. Thumb-Friendly Bottom Browser Toolbar (56.dp, 5 proportional 1DM+-style buttons)
+                AnimatedVisibility(
+                    visible = !activeTab.isNewTabPage && fullscreenCustomView == null,
+                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+                ) {
+                    BrowserBottomToolbar(
+                        canGoBack = activeTab.canGoBack,
+                        canGoForward = activeTab.canGoForward,
+                        activeDownloadsCount = activeDownloadsCount,
+                        tabCount = uiState.tabs.size,
+                        isPrivateTab = activeTab.isPrivate,
+                        onBackClick = { webViewsByTabId[activeTab.tabId]?.goBack() },
+                        onBackLongClick = { returnActiveTabToNewTab() },
+                        onForwardClick = { webViewsByTabId[activeTab.tabId]?.goForward() },
+                        onDownloadsClick = onOpenDownloadsTab,
+                        onTabsClick = viewModel::openTabSwitcher,
+                        onMenuClick = viewModel::openGridMenu
+                    )
+                }
+            }
+
+            // Focused Address Overlay (Auto-Select All, Paste & Go, Copy, Share, Real-Time Autocomplete)
+            if (isVisible && isAddressOverlayOpen && fullscreenCustomView == null) {
+                FocusedAddressOverlay(
+                    initialUrl = if (activeTab.isNewTabPage) "" else activeTab.url,
+                    isPrivate = activeTab.isPrivate,
+                    bookmarks = uiState.bookmarks,
+                    history = uiState.history,
+                    onSubmit = { rawInput ->
+                        isAddressOverlayOpen = false
+                        viewModel.navigateActiveTab(rawInput)
+                    },
+                    onCopyUrl = { urlToCopy ->
+                        copyTextToClipboard(context, "URL", urlToCopy)
+                        viewModel.showSnackbar(resources.getString(R.string.browser_url_copied))
+                    },
+                    onShareUrl = { urlToShare ->
+                        sharePageUrl(context, urlToShare, activeTab.title)
+                    },
+                    onDeleteHistoryItem = viewModel::deleteHistoryItem,
+                    onDismiss = { isAddressOverlayOpen = false }
+                )
+            }
+
+            // HTML5 Fullscreen Video Overlay + Semi-Transparent Media Grabber Pill
+            fullscreenCustomView?.let { customView ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                ) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                (customView.parent as? ViewGroup)?.removeView(customView)
+                                addView(
+                                    customView,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                        },
+                        onRelease = { container ->
+                            container.removeAllViews()
+                        }
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val detectedCount = activeTab.detectedLinks.size
+                        if (detectedCount > 0) {
+                            Surface(
+                                onClick = viewModel::openDetectedSheet,
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.62f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.browser_fullscreen_media_pill,
+                                            detectedCount
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { exitFullscreenVideo(notifyCallback = true) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Black.copy(alpha = 0.55f),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cd_browser_exit_fullscreen),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Detected Media Grabber BottomSheet
+    if (isVisible && uiState.isDetectedSheetVisible) {
+        DetectedMediaBottomSheet(
+            items = activeTab.detectedLinks,
+            isReAuthMode = reAuthTarget != null,
+            onDismiss = viewModel::closeDetectedSheet,
+            onDownloadItem = { mediaItem ->
+                viewModel.closeDetectedSheet()
+                if (reAuthTarget != null) {
+                    onReAuthCaptured(
+                        mediaItem.url,
+                        mediaItem.cookie,
+                        mediaItem.referer,
+                        mediaItem.userAgent
+                    )
+                } else {
+                    val pageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
+                    onRequestDownload(
+                        PrefilledDownloadRequest(
+                            url = mediaItem.url,
+                            suggestedFileName = mediaItem.downloadFileName,
+                            cookie = mediaItem.cookie,
+                            referer = mediaItem.referer,
+                            userAgent = mediaItem.userAgent,
+                            sourceLabel = resources.getString(
+                                R.string.source_browser_sniffer,
+                                mediaItem.extension.uppercase(Locale.US)
+                            ),
+                            sourcePageUrl = pageUrl
+                        )
+                    )
+                }
+            },
+            onDownloadBatch = { selectedItems ->
+                viewModel.closeDetectedSheet()
+                val pageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
+                val requests = selectedItems.map { mediaItem ->
+                    PrefilledDownloadRequest(
+                        url = mediaItem.url,
+                        suggestedFileName = mediaItem.downloadFileName,
+                        cookie = mediaItem.cookie,
+                        referer = mediaItem.referer,
+                        userAgent = mediaItem.userAgent,
+                        sourceLabel = resources.getString(
+                            R.string.source_browser_sniffer,
+                            mediaItem.extension.uppercase(Locale.US)
+                        ),
+                        sourcePageUrl = pageUrl
+                    )
+                }
+                onRequestBatchDownload(requests)
+            },
+            onPeekZipItem = { mediaItem ->
+                viewModel.closeDetectedSheet()
+                val pageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
+                onPeekZip(
+                    mediaItem.url,
+                    mediaItem.cookie,
+                    mediaItem.referer,
+                    mediaItem.userAgent,
+                    pageUrl
+                )
+            },
+            onCopyUrl = { urlToCopy ->
+                copyTextToClipboard(context, "Media URL", urlToCopy)
+                viewModel.showSnackbar(resources.getString(R.string.browser_url_copied))
+            },
+            onOpenInNewTab = { mediaUrl ->
+                viewModel.closeDetectedSheet()
+                viewModel.createNewTab(
+                    initialUrl = mediaUrl,
+                    switchToTab = true,
+                    isPrivate = activeTab.isPrivate
+                )
+            },
+            onClearAll = viewModel::clearDetectedLinks,
+            onSheetOpened = viewModel::probeDetectedMediaMetadata
+        )
+    }
+
+    // Site Shield & Security Quick Sheet
+    if (isVisible && uiState.isSiteShieldVisible) {
+        SiteShieldBottomSheet(
+            url = activeTab.url,
+            hostDomain = uiState.currentHostDomain,
+            isAdBlockerEnabled = uiState.isAdBlockerEnabled,
+            isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
+            blockedAdsCount = activeTab.blockedAdsCount,
+            onToggleAdBlocker = {
+                viewModel.toggleAdBlocker()
+                webViewsByTabId[activeTab.tabId]?.reload()
+            },
+            onToggleWhitelist = {
+                viewModel.closeSiteShield()
+                viewModel.toggleCurrentSiteWhitelist {
+                    webViewsByTabId[activeTab.tabId]?.reload()
+                }
+            },
+            onDismiss = viewModel::closeSiteShield
+        )
+    }
+
+    // Long-Press Link / Image Context Sheet
+    hitTestTarget?.let { target ->
+        if (isVisible) {
+            BrowserLongPressContextSheet(
+                target = target,
+                onDownloadWithSdm = { url ->
+                    val guessed = runCatching { URLUtil.guessFileName(url, null, null) }.getOrNull()
+                    onRequestDownload(
+                        buildDownloadRequestForUrl(
+                            targetUrl = url,
+                            suggestedName = guessed,
+                            sourceLabel = resources.getString(R.string.source_browser_direct)
+                        )
+                    )
+                },
+                onPeekZip = { zipUrl ->
+                    val req = buildDownloadRequestForUrl(
+                        targetUrl = zipUrl,
+                        sourceLabel = resources.getString(R.string.source_browser_direct)
+                    )
+                    onPeekZip(req.url, req.cookie, req.referer, req.userAgent, req.sourcePageUrl)
+                },
+                onOpenInNewTab = { url ->
+                    viewModel.createNewTab(
+                        initialUrl = url,
+                        switchToTab = true,
+                        isPrivate = activeTab.isPrivate
+                    )
+                },
+                onOpenInBackgroundTab = { url ->
+                    viewModel.createNewTab(
+                        initialUrl = url,
+                        switchToTab = false,
+                        isPrivate = activeTab.isPrivate
+                    )
+                },
+                onSaveImage = { imageUrl ->
+                    val guessed = runCatching { URLUtil.guessFileName(imageUrl, null, "image/*") }.getOrNull()
+                    onRequestDownload(
+                        buildDownloadRequestForUrl(
+                            targetUrl = imageUrl,
+                            suggestedName = guessed,
+                            sourceLabel = resources.getString(R.string.browser_image_saved_prompt)
+                        )
+                    )
+                },
+                onCopyLink = { url ->
+                    copyTextToClipboard(context, "Link", url)
+                    viewModel.showSnackbar(resources.getString(R.string.browser_url_copied))
+                },
+                onDismiss = { hitTestTarget = null }
+            )
+        }
+    }
+
+    // Browser Power-User Grid Menu BottomSheet
+    if (isVisible && uiState.isGridMenuVisible) {
+        BrowserGridMenuBottomSheet(
+            isNewTabPage = activeTab.isNewTabPage,
+            isBookmarked = uiState.isCurrentPageBookmarked,
+            isAdBlockerEnabled = uiState.isAdBlockerEnabled,
+            blockedAdsCount = activeTab.blockedAdsCount,
+            currentHostDomain = uiState.currentHostDomain,
+            isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
+            isDesktopMode = activeTab.isDesktopMode,
+            isWebDarkModeEnabled = uiState.isWebDarkModeEnabled,
+            onNewTab = { viewModel.createNewTab(isPrivate = false) },
+            onGoHome = { returnActiveTabToNewTab() },
+            onNewPrivateTab = { viewModel.createNewTab(isPrivate = true) },
+            onToggleBookmark = viewModel::toggleCurrentPageBookmark,
+            onSharePage = {
+                if (!activeTab.isNewTabPage && activeTab.url.isNotBlank()) {
+                    sharePageUrl(context, activeTab.url, activeTab.title)
+                }
+            },
+            onToggleAdBlocker = {
+                viewModel.toggleAdBlocker()
+                if (!activeTab.isNewTabPage) {
+                    webViewsByTabId[activeTab.tabId]?.reload()
+                }
+            },
+            onToggleWhitelist = {
+                viewModel.toggleCurrentSiteWhitelist {
+                    webViewsByTabId[activeTab.tabId]?.reload()
+                }
+            },
+            onToggleDesktopMode = viewModel::toggleDesktopModeForActiveTab,
+            onToggleWebDarkMode = viewModel::toggleWebDarkMode,
+            onOpenFindInPage = {
+                if (!activeTab.isNewTabPage) {
+                    isFindInPageVisible = true
+                }
+            },
+            onOpenBookmarks = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.BOOKMARKS) },
+            onOpenHistory = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.HISTORY) },
+            onOpenSettings = onOpenSettingsTab,
+            onDismiss = viewModel::closeGridMenu
+        )
+    }
+
+    // Visual Card Tab Switcher BottomSheet
+    if (isVisible && uiState.isTabSwitcherVisible) {
+        VisualTabSwitcherBottomSheet(
+            tabs = uiState.tabs,
+            activeTabId = uiState.activeTabId,
+            initialShowPrivate = activeTab.isPrivate,
+            onSelectTab = viewModel::selectTab,
+            onCloseTab = { tabIdToClose ->
+                if (fullscreenCustomView != null) {
+                    exitFullscreenVideo(notifyCallback = true)
+                }
+                viewModel.closeTab(tabIdToClose)
+            },
+            onCreateNewTab = { isPrivate -> viewModel.createNewTab(isPrivate = isPrivate) },
+            onCloseAllTabsInSegment = { onlyPrivate ->
+                if (fullscreenCustomView != null) {
+                    exitFullscreenVideo(notifyCallback = true)
+                }
+                viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
+            },
+            onDismiss = viewModel::closeTabSwitcher
+        )
+    }
+
+    // Bookmark & History BottomSheet
+    val bookmarkHistoryTab = uiState.bookmarkHistorySheetTab
+    if (isVisible && bookmarkHistoryTab != null) {
+        BrowserBookmarkHistorySheet(
+            activeTab = bookmarkHistoryTab,
+            bookmarks = uiState.bookmarks,
+            history = uiState.history,
+            historySearchQuery = uiState.historySearchQuery,
+            onSelectTab = viewModel::openBookmarkHistorySheet,
+            onHistorySearchQueryChange = viewModel::updateHistorySearchQuery,
+            onOpenUrl = { url -> viewModel.navigateActiveTab(url) },
+            onDeleteBookmark = viewModel::deleteBookmark,
+            onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
+            onClearHistory = viewModel::clearAllHistory,
+            onDismiss = viewModel::closeBookmarkHistorySheet
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createConfiguredWebView(
+    context: Context,
+    tabId: String,
+    isDesktopMode: Boolean,
+    isPrivate: Boolean,
+    isWebDarkModeProvider: () -> Boolean,
+    viewModel: BrowserViewModel,
+    tabUserAgentByTab: ConcurrentHashMap<String, String>,
+    temporarilyAllowedUrlByTab: ConcurrentHashMap<String, String>,
+    onDownloadIntercepted: (PrefilledDownloadRequest) -> Unit,
+    onLongPressHitTest: (BrowserHitTestTarget) -> Unit,
+    onShowFullscreen: (View, WebChromeClient.CustomViewCallback?) -> Unit,
+    onHideFullscreen: () -> Unit,
+    onRenderProcessCrashed: (String, WebView?) -> Unit
+): WebView {
+    return WebView(context).apply {
+        layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+
+        val isMultiProfileSupported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+        // MUST apply isolated Multi-Profile BEFORE loading any URL or accessing CookieManager
+        val privateCookieManager: CookieManager? =
+            if (isPrivate && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                runCatching {
+                    WebViewCompat.setProfile(this, BrowserViewModel.PRIVATE_PROFILE_NAME)
+                    ProfileStore.getInstance()
+                        .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+                        ?.cookieManager
+                }.onFailure { e ->
+                    AppLog.w(DEBUG_TAG, "Gagal menerapkan Multi-Profile privat pada tab $tabId: ${e.message}")
+                }.getOrNull()
+            } else {
+                null
+            }
+
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = !isPrivate || isMultiProfileSupported
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            setSupportMultipleWindows(true)
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            if (isPrivate) {
+                cacheMode = WebSettings.LOAD_NO_CACHE
+                @Suppress("DEPRECATION")
+                saveFormData = false
+                if (!isMultiProfileSupported) {
+                    @Suppress("DEPRECATION")
+                    databaseEnabled = false
+                }
+            }
+        }
+        tabUserAgentByTab[tabId] = applyDesktopModeSettings(this, isDesktopMode)
+
+        if (isPrivate) {
+            if (privateCookieManager != null) {
+                privateCookieManager.setAcceptCookie(true)
+                privateCookieManager.setAcceptThirdPartyCookies(this, false)
+            } else {
+                // Fallback when MULTI_PROFILE is unavailable: minimize storage/third-party cookies
+                // on this private WebView without wiping global cookies of normal tabs.
+                runCatching {
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                }
+            }
+        } else {
+            val defaultCookieManager = CookieManager.getInstance()
+            defaultCookieManager.setAcceptCookie(true)
+            defaultCookieManager.setAcceptThirdPartyCookies(this, true)
+        }
+
+        // Long-Press HitTestResult listener for 1DM+-style Link/Image Context BottomSheet
+        setOnLongClickListener { view ->
+            val wv = view as? WebView ?: return@setOnLongClickListener false
+            val result = wv.hitTestResult
+            when (result.type) {
+                WebView.HitTestResult.SRC_ANCHOR_TYPE -> {
+                    val link = result.extra?.trim()
+                    if (isValidHttpUrl(link)) {
+                        onLongPressHitTest(
+                            BrowserHitTestTarget(linkUrl = link, imageUrl = null, isImage = false)
+                        )
+                        true
+                    } else {
+                        false
+                    }
+                }
+
+                WebView.HitTestResult.IMAGE_TYPE -> {
+                    val img = result.extra?.trim()
+                    if (isValidHttpUrl(img)) {
+                        onLongPressHitTest(
+                            BrowserHitTestTarget(linkUrl = null, imageUrl = img, isImage = true)
+                        )
+                        true
+                    } else {
+                        false
+                    }
+                }
+
+                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                    val img = result.extra?.trim()?.takeIf { isValidHttpUrl(it) }
+                    val handler = Handler(Looper.getMainLooper()) { msg ->
+                        val href = msg.data?.getString("url")?.trim()?.takeIf { isValidHttpUrl(it) }
+                        val src = msg.data?.getString("src")?.trim()?.takeIf { isValidHttpUrl(it) } ?: img
+                        if (href != null || src != null) {
+                            onLongPressHitTest(
+                                BrowserHitTestTarget(
+                                    linkUrl = href,
+                                    imageUrl = src,
+                                    isImage = src != null
+                                )
+                            )
+                        }
+                        true
+                    }
+                    wv.requestFocusNodeHref(handler.obtainMessage())
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        val lastPopupRequestAtMs = AtomicLong(0L)
+
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                viewModel.onProgressChanged(tabId, newProgress)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                viewModel.onTitleReceived(tabId, title)
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view != null) {
+                    onShowFullscreen(view, callback)
+                } else {
+                    super.onShowCustomView(view, callback)
+                }
+            }
+
+            override fun onHideCustomView() {
+                onHideFullscreen()
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val currentPageUrl = view?.url?.takeIf { it.isNotBlank() }
+                    ?: viewModel.pageUrlSnapshot(tabId)
+                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
+
+                val nowMs = SystemClock.elapsedRealtime()
+                val prevPopupAtMs = lastPopupRequestAtMs.getAndSet(nowMs)
+                val millisSinceLastPopup = if (prevPopupAtMs == 0L) {
+                    Long.MAX_VALUE
+                } else {
+                    (nowMs - prevPopupAtMs).coerceAtLeast(0L)
+                }
+
+                val hitResult = view?.hitTestResult
+                val hitType = hitResult?.type ?: WebView.HitTestResult.UNKNOWN_TYPE
+                val hitExtra = hitResult?.extra
+                val tabBlockedAdsCount = viewModel.blockedAdsCountSnapshot(tabId)
+
+                if (AdBlocker.shouldBlockPopupWindow(
+                        isAdBlockEnabled = isAdBlockerEffective,
+                        isUserGesture = isUserGesture,
+                        hitTestType = hitType,
+                        hitTestExtra = hitExtra,
+                        currentPageUrl = currentPageUrl,
+                        millisSinceLastPopup = millisSinceLastPopup,
+                        tabBlockedAdsCount = tabBlockedAdsCount
+                    )
+                ) {
+                    if (isAdBlockerEffective) {
+                        viewModel.onAdBlocked(tabId)
+                        AppLog.d(
+                            DEBUG_TAG,
+                            "Smart Popup Blocker menolak popup pada tab $tabId " +
+                                "(gesture=$isUserGesture, hitType=$hitType, blockedAds=$tabBlockedAdsCount, burstDelta=${millisSinceLastPopup}ms)"
+                        )
+                        viewModel.showSnackbar(
+                            message = context.getString(R.string.browser_popup_blocked),
+                            isAdBlockNotice = true
+                        )
+                    }
+                    return false
+                }
+
+                val isHeadlessUnknownGesture = isAdBlockerEffective &&
+                    hitType == WebView.HitTestResult.UNKNOWN_TYPE
+
+                val parentContext = view?.context ?: return false
+                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+
+                val handled = AtomicBoolean(false)
+                val headlessRedirectHops = AtomicInteger(0)
+                val tempWebView = WebView(parentContext).apply {
+                    if (isPrivate && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                        runCatching {
+                            WebViewCompat.setProfile(this, BrowserViewModel.PRIVATE_PROFILE_NAME)
+                        }
+                    }
+                    settings.apply {
+                        userAgentString = tabUserAgentByTab[tabId]
+                            ?: BrowserUserAgentProvider.getUserAgent(parentContext, isDesktopMode)
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        @Suppress("DEPRECATION")
+                        allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        allowUniversalAccessFromFileURLs = false
+                        javaScriptCanOpenWindowsAutomatically = false
+                    }
+                }
+                val mainHandler = Handler(Looper.getMainLooper())
+
+                fun disposeTempWebView() {
+                    mainHandler.post {
+                        destroyWebViewSafely(tempWebView)
+                    }
+                }
+
+                mainHandler.postDelayed({
+                    if (handled.compareAndSet(false, true)) {
+                        disposeTempWebView()
+                    }
+                }, TEMP_POPUP_WEBVIEW_TIMEOUT_MS)
+
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        popupView: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val targetUri = request?.url ?: return true
+                        val targetUrl = targetUri.toString().trim()
+                        if (targetUrl.isEmpty() || targetUrl.equals("about:blank", ignoreCase = true)) {
+                            return false
+                        }
+
+                        val parentPageUrl = viewModel.pageUrlSnapshot(tabId).ifBlank { currentPageUrl }
+                        val effectiveAdBlock = viewModel.isAdBlockerEffectiveForTab(tabId, parentPageUrl)
+                        val lowerScheme = targetUri.scheme?.lowercase(Locale.US)
+                        val isBlockedNow = AdBlocker.isBlockedExternalScheme(lowerScheme) ||
+                            (effectiveAdBlock &&
+                                (AdBlocker.isAdUrl(targetUrl) ||
+                                    AdBlocker.isSpamRedirectUrl(targetUrl) ||
+                                    AdBlocker.isSuspiciousPopunderUrl(targetUrl, parentPageUrl)))
+
+                        if (isBlockedNow) {
+                            if (handled.compareAndSet(false, true)) {
+                                handleCapturedPopupUrl(
+                                    context = parentContext,
+                                    parentTabId = tabId,
+                                    parentIsPrivate = isPrivate,
+                                    parentPageUrl = parentPageUrl,
+                                    targetUrl = targetUrl,
+                                    scheme = targetUri.scheme,
+                                    viewModel = viewModel,
+                                    silentBlock = isHeadlessUnknownGesture
+                                )
+                                disposeTempWebView()
+                            }
+                            return true
+                        }
+
+                        val parentBlockedAds = viewModel.blockedAdsCountSnapshot(tabId)
+                        if (effectiveAdBlock &&
+                            AdBlocker.shouldInspectPopupRedirectHeadlessly(
+                                currentPageUrl = parentPageUrl,
+                                targetUrl = targetUrl,
+                                tabBlockedAdsCount = parentBlockedAds,
+                                isRedirect = request.isRedirect
+                            ) &&
+                            headlessRedirectHops.getAndIncrement() < MAX_HEADLESS_POPUP_REDIRECT_HOPS
+                        ) {
+                            // Ikuti redirect secara senyap di WebView headless tanpa membuat tab baru dulu
+                            return false
+                        }
+
+                        if (!handled.compareAndSet(false, true)) {
+                            return true
+                        }
+                        handleCapturedPopupUrl(
+                            context = parentContext,
+                            parentTabId = tabId,
+                            parentIsPrivate = isPrivate,
+                            parentPageUrl = parentPageUrl,
+                            targetUrl = targetUrl,
+                            scheme = targetUri.scheme,
+                            viewModel = viewModel,
+                            silentBlock = isHeadlessUnknownGesture
+                        )
+                        disposeTempWebView()
+                        return true
+                    }
+
+                    override fun onPageStarted(popupView: WebView?, url: String?, favicon: Bitmap?) {
+                        if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) return
+                        if (!handled.compareAndSet(false, true)) return
+                        popupView?.stopLoading()
+                        val parentPageUrl = viewModel.pageUrlSnapshot(tabId).ifBlank { currentPageUrl }
+                        val scheme = runCatching { url.toUri().scheme }.getOrNull()
+                        handleCapturedPopupUrl(
+                            context = parentContext,
+                            parentTabId = tabId,
+                            parentIsPrivate = isPrivate,
+                            parentPageUrl = parentPageUrl,
+                            targetUrl = url.trim(),
+                            scheme = scheme,
+                            viewModel = viewModel,
+                            silentBlock = isHeadlessUnknownGesture
+                        )
+                        disposeTempWebView()
+                    }
+
+                    override fun onRenderProcessGone(
+                        popupView: WebView?,
+                        detail: RenderProcessGoneDetail?
+                    ): Boolean {
+                        AppLog.w(
+                            DEBUG_TAG,
+                            "Popup tempWebView renderer gone on tab $tabId (didCrash=${detail?.didCrash()})"
+                        )
+                        handled.set(true)
+                        popupView?.let { v ->
+                            (v.parent as? ViewGroup)?.removeView(v)
+                            runCatching { v.destroy() }
+                        }
+                        return true
+                    }
+                }
+
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
+            }
+        }
+
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val uri = request?.url ?: return true
+                val targetUrl = uri.toString().trim()
+                val scheme = uri.scheme?.lowercase(Locale.US)
+                val hasGesture = request.hasGesture()
+                val isMainFrame = request.isForMainFrame
+                val isRedirect = request.isRedirect
+
+                if (targetUrl.equals("about:blank", ignoreCase = true)) {
+                    return false
+                }
+
+                if (scheme == "intent") {
+                    if (hasGesture) {
+                        val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
+                        if (safeFallback != null &&
+                            !AdBlocker.isAdUrl(safeFallback) &&
+                            !AdBlocker.isSpamRedirectUrl(safeFallback)
+                        ) {
+                            AppLog.d(DEBUG_TAG, "Memuat browser_fallback_url di dalam WebView: $safeFallback")
+                            view?.loadUrl(safeFallback)
+                            return true
+                        }
+                    }
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(DEBUG_TAG, "Redirect eksternal (intent) diblokir pada tab $tabId")
+                    viewModel.showSnackbar(
+                        message = context.getString(R.string.browser_external_redirect_blocked),
+                        isAdBlockNotice = true
+                    )
+                    return true
+                }
+
+                if (scheme != "http" && scheme != "https") {
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(DEBUG_TAG, "Skema non-HTTP(S) ($scheme) diblokir pada tab $tabId")
+                    if (isMainFrame) {
+                        viewModel.showSnackbar(
+                            message = context.getString(R.string.browser_external_redirect_blocked),
+                            isAdBlockNotice = true
+                        )
+                    }
+                    return true
+                }
+
+                val allowedOnce = temporarilyAllowedUrlByTab[tabId]
+                if (allowedOnce != null && allowedOnce == targetUrl) {
+                    temporarilyAllowedUrlByTab.remove(tabId)
+                    return false
+                }
+
+                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+                val isProtectedMedia = AdBlocker.isProtectedMediaUrl(targetUrl)
+                val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(targetUrl)
+                val isSpamRedirect = !isProtectedMedia && AdBlocker.isSpamRedirectUrl(targetUrl)
+                val isSuspiciousPopunderRedirect = !isProtectedMedia &&
+                    isRedirect &&
+                    AdBlocker.isSuspiciousPopunderUrl(targetUrl, currentPageUrl)
+                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
+
+                // 1. Blokir URL iklan/spam/popunder SEBELUM memeriksa hasGesture (termasuk 302 redirect
+                //    ber-gestur maupun tautan iklan yang menyamar di balik google.*/url).
+                if (isKnownAd || isSpamRedirect || isSuspiciousPopunderRedirect) {
+                    if (isMainFrame) {
+                        viewModel.markGesturelessRedirect(tabId, targetUrl)
+                    }
+                    if (isAdBlockerEffective) {
+                        viewModel.onAdBlocked(tabId)
+                        AppLog.d(
+                            DEBUG_TAG,
+                            "Pengalihan iklan diblokir [$tabId] (ad=$isKnownAd, spam=$isSpamRedirect, popunder=$isSuspiciousPopunderRedirect, redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
+                        )
+                        viewModel.showSnackbar(
+                            message = context.getString(R.string.browser_ad_redirect_blocked),
+                            isAdBlockNotice = true
+                        )
+                        return true
+                    }
+                    return false
+                }
+
+                // 2. Evaluasi redirect lintas domain otomatis (tetap meloloskan klik ber-gestur,
+                //    mesin pencari tepercaya, serta pasangan domain sah).
+                val shouldBlock = AdBlocker.shouldBlockNavigation(
+                    currentPageUrl = currentPageUrl,
+                    targetUrl = targetUrl,
+                    hasGesture = hasGesture,
+                    isForMainFrame = isMainFrame,
+                    isRedirect = isRedirect
+                )
+
+                if (isMainFrame) {
+                    val shouldSuppressHistory = AdBlocker.shouldMarkGesturelessRedirect(
+                        currentPageUrl = currentPageUrl,
+                        targetUrl = targetUrl,
+                        hasGesture = hasGesture,
+                        isForMainFrame = true,
+                        isRedirect = isRedirect
+                    )
+                    if (shouldSuppressHistory) {
+                        viewModel.markGesturelessRedirect(tabId, targetUrl)
+                    } else if (
+                        hasGesture ||
+                        AdBlocker.isTrustedRedirectorUrl(currentPageUrl) ||
+                        AdBlocker.isTrustedDomainPair(currentPageUrl, targetUrl) ||
+                        AdBlocker.isGoogleSearchRedirectUrl(targetUrl)
+                    ) {
+                        viewModel.onExplicitUserNavigation(tabId)
+                    }
+                }
+
+                if (isAdBlockerEffective && shouldBlock) {
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(
+                        DEBUG_TAG,
+                        "Pengalihan otomatis lintas domain diblokir [$tabId] (redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
+                    )
+                    viewModel.showSnackbar(
+                        message = context.getString(R.string.browser_ad_redirect_blocked),
+                        actionLabel = context.getString(R.string.action_open),
+                        actionUrl = targetUrl,
+                        isAdBlockNotice = true
+                    )
+                    return true
+                }
+
+                return false
+            }
+
+            private fun injectCosmeticProtectionIfEffective(
+                view: WebView?,
+                url: String?,
+                includeHeuristicCleaner: Boolean
+            ) {
+                if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) return
+                if (!viewModel.isAdBlockerEffectiveForTab(tabId, url)) return
+                if (AdBlocker.isCosmeticCleanerExcludedUrl(url)) return
+
+                view?.evaluateJavascript(AdBlocker.getCosmeticCssInjectionJs(), null)
+                if (includeHeuristicCleaner) {
+                    view?.evaluateJavascript(AdBlocker.getCosmeticCleanerJs(), null)
+                }
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                viewModel.onPageStarted(
+                    tabId = tabId,
+                    url = url,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
+                injectCosmeticProtectionIfEffective(
+                    view = view,
+                    url = url,
+                    includeHeuristicCleaner = false
+                )
+            }
+
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                injectCosmeticProtectionIfEffective(
+                    view = view,
+                    url = url,
+                    includeHeuristicCleaner = true
+                )
+                if (!url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    isWebDarkModeProvider()
+                ) {
+                    view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                viewModel.onPageFinished(
+                    tabId = tabId,
+                    url = url,
+                    title = view?.title,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
+                injectCosmeticProtectionIfEffective(
+                    view = view,
+                    url = url,
+                    includeHeuristicCleaner = true
+                )
+                if (!isPrivate && !url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    runCatching { CookieManager.getInstance().flush() }
+                }
+                if (!url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    isWebDarkModeProvider()
+                ) {
+                    view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+            }
+
+            override fun doUpdateVisitedHistory(
+                view: WebView?,
+                url: String?,
+                isReload: Boolean
+            ) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                viewModel.onVisitedHistoryUpdated(
+                    tabId = tabId,
+                    url = url,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString()?.trim()
+                if (reqUrl.isNullOrBlank()) return null
+
+                val method = request.method?.uppercase(Locale.US)
+                val isInspectableMethod = method == null || method == "GET" || method == "HEAD"
+
+                if (isInspectableMethod) {
+                    val headers = request.requestHeaders
+                    val referer = headers?.entries
+                        ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                        ?.value
+                        ?: viewModel.pageUrlSnapshot(tabId)
+                    val userAgent = headers?.entries
+                        ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                        ?.value
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: tabUserAgentByTab[tabId]
+                        ?: BrowserUserAgentProvider.getUserAgent(context, isDesktopMode)
+                    val cookie = if (isPrivate) {
+                        runCatching { privateCookieManager?.getCookie(reqUrl) }.getOrNull()
+                    } else {
+                        runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                    }
+
+                    val detectedItem = MediaSniffer.inspect(
+                        url = reqUrl,
+                        cookie = cookie,
+                        referer = referer,
+                        userAgent = userAgent
+                    )
+                    if (detectedItem != null) {
+                        viewModel.onMediaDetected(tabId, detectedItem)
+                        return null
+                    }
+                }
+
+                if (viewModel.isAdBlockerEffectiveForTab(tabId) && AdBlocker.shouldBlockResource(reqUrl)) {
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId]: $reqUrl")
+                    return AdBlocker.emptyWebResourceResponse()
+                }
+
+                return null
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                AppLog.w(
+                    DEBUG_TAG,
+                    "WebView renderer gone on tab $tabId (didCrash=${detail?.didCrash()})"
+                )
+                onRenderProcessCrashed(tabId, view)
+                return true
+            }
+        }
+
+        setDownloadListener { downloadUrl, userAgent, contentDisposition, mimeType, _ ->
+            val cleanUrl = downloadUrl?.trim() ?: return@setDownloadListener
+            if (!isValidHttpUrl(cleanUrl)) {
+                return@setDownloadListener
+            }
+            val cookie = getCookieForTabUi(cleanUrl, isPrivate)
+            val referer = this.url ?: viewModel.pageUrlSnapshot(tabId)
+            val sourcePage = viewModel.pageUrlSnapshot(tabId).takeIf { it.isNotBlank() } ?: this.url
+            val resolvedUserAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() }
+                ?: settings.userAgentString?.trim()?.takeIf { it.isNotEmpty() }
+                ?: tabUserAgentByTab[tabId]
+                ?: BrowserUserAgentProvider.getUserAgent(context, isDesktopMode)
+            val guessedName = runCatching {
+                URLUtil.guessFileName(cleanUrl, contentDisposition, mimeType)
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+
+            onDownloadIntercepted(
+                PrefilledDownloadRequest(
+                    url = cleanUrl,
+                    suggestedFileName = guessedName,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = resolvedUserAgent,
+                    sourceLabel = context.getString(R.string.source_browser_direct),
+                    sourcePageUrl = sourcePage
+                )
+            )
+        }
+    }
+}
+
+@UiThread
+private fun getCookieForTabUi(url: String, isPrivate: Boolean): String? {
+    if (!isPrivate) {
+        return runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+    }
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        return null
+    }
+    return runCatching {
+        ProfileStore.getInstance()
+            .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+            ?.cookieManager
+            ?.getCookie(url)
+    }.getOrNull()
+}
+
+private fun handleCapturedPopupUrl(
+    context: Context,
+    parentTabId: String,
+    parentIsPrivate: Boolean,
+    parentPageUrl: String,
+    targetUrl: String,
+    scheme: String?,
+    viewModel: BrowserViewModel,
+    silentBlock: Boolean = false
+) {
+    val lowerScheme = scheme?.lowercase(Locale.US)
+    if (AdBlocker.isBlockedExternalScheme(lowerScheme)) {
+        if (lowerScheme == "intent") {
+            val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
+            if (safeFallback != null &&
+                !AdBlocker.isAdUrl(safeFallback) &&
+                !AdBlocker.isSpamRedirectUrl(safeFallback) &&
+                !AdBlocker.isSuspiciousPopunderUrl(safeFallback, parentPageUrl)
+            ) {
+                viewModel.createNewTab(
+                    initialUrl = safeFallback,
+                    switchToTab = true,
+                    isPrivate = parentIsPrivate
+                )
+                return
+            }
+        }
+        viewModel.onAdBlocked(parentTabId)
+        AppLog.d(DEBUG_TAG, "Pop-up skema eksternal ($lowerScheme) diblokir dari tab $parentTabId")
+        if (!silentBlock) {
+            viewModel.showSnackbar(
+                message = context.getString(R.string.browser_popup_blocked),
+                isAdBlockNotice = true
+            )
+        }
+        return
+    }
+
+    if (viewModel.isAdBlockerEffectiveForTab(parentTabId, parentPageUrl) &&
+        (AdBlocker.isAdUrl(targetUrl) ||
+            AdBlocker.isSpamRedirectUrl(targetUrl) ||
+            AdBlocker.isSuspiciousPopunderUrl(targetUrl, parentPageUrl))
+    ) {
+        viewModel.onAdBlocked(parentTabId)
+        AppLog.d(DEBUG_TAG, "Pop-up domain iklan/popunder diblokir dari tab $parentTabId: $targetUrl")
+        if (!silentBlock) {
+            viewModel.showSnackbar(
+                message = context.getString(R.string.browser_popup_blocked),
+                isAdBlockNotice = true
+            )
+        }
+        return
+    }
+
+    if (isValidHttpUrl(targetUrl)) {
+        viewModel.createNewTab(
+            initialUrl = targetUrl,
+            switchToTab = true,
+            isPrivate = parentIsPrivate
+        )
+    }
+}
+
+private fun applyDesktopModeSettings(webView: WebView, isDesktopMode: Boolean): String {
+    val resolvedUserAgent = BrowserUserAgentProvider.getUserAgent(
+        context = webView.context,
+        isDesktopMode = isDesktopMode
+    )
+    webView.settings.apply {
+        userAgentString = resolvedUserAgent
+        useWideViewPort = true
+        loadWithOverviewMode = true
+    }
+    return resolvedUserAgent
+}
+
+private fun applyWebDarkModeSettings(
+    webView: WebView,
+    enabled: Boolean,
+    injectCssNow: Boolean
+) {
+    runCatching {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, enabled)
+        }
+    }
+    if (injectCssNow) {
+        val script = if (enabled) {
+            AdBlocker.WEB_DARK_MODE_ENABLE_JS
+        } else {
+            AdBlocker.WEB_DARK_MODE_DISABLE_JS
+        }
+        webView.evaluateJavascript(script, null)
+    }
+}
+
+private object DetachedWebViewClient : WebViewClient() {
+    override fun onRenderProcessGone(
+        view: WebView?,
+        detail: RenderProcessGoneDetail?
+    ): Boolean {
+        AppLog.w(
+            DEBUG_TAG,
+            "Detached WebView renderer gone (didCrash=${detail?.didCrash()})"
+        )
+        view?.let { v ->
+            (v.parent as? ViewGroup)?.removeView(v)
+            runCatching { v.destroy() }
+        }
+        return true
+    }
+}
+
+private fun destroyWebViewSafely(webView: WebView) {
+    runCatching {
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.stopLoading()
+        webView.setOnLongClickListener(null)
+        webView.setFindListener(null)
+        webView.setDownloadListener(null)
+        webView.webChromeClient = null
+        webView.webViewClient = DetachedWebViewClient
+        webView.clearHistory()
+        webView.removeAllViews()
+        webView.destroy()
+    }
+}
+
+private fun isValidHttpUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    return url.startsWith("http://", ignoreCase = true) ||
+        url.startsWith("https://", ignoreCase = true)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+private fun RendererCrashedOverlay(
+    url: String,
+    onReload: () -> Unit,
+    onGoHome: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                border = SdmTheme.cardBorder
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = SdmTheme.colors.warningContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = SdmTheme.colors.warning,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.browser_renderer_crashed_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = stringResource(R.string.browser_renderer_crashed_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (url.isNotBlank()) {
+                        Text(
+                            text = AdBlocker.extractHost(url) ?: url,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(onClick = onGoHome) {
+                            Text(text = stringResource(R.string.browser_grid_home))
+                        }
+                        Button(onClick = onReload) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(text = stringResource(R.string.browser_renderer_crashed_reload))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NewTabSpeedDialPage(
+    bookmarks: List<BookmarkEntity>,
+    isPrivate: Boolean,
+    isMultiProfileSupported: Boolean,
+    bottomNavOverlayPadding: Dp,
+    onOpenUrl: (String) -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (isPrivate) {
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // Private Mode Notice Card
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    color = SdmTheme.colors.warningContainer,
+                    border = BorderStroke(1.dp, SdmTheme.colors.warning.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = SdmTheme.colors.warning,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.browser_private_new_tab_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SdmTheme.colors.onWarningContainer
+                            )
+                            Text(
+                                text = if (isMultiProfileSupported) {
+                                    stringResource(R.string.browser_private_new_tab_desc)
+                                } else {
+                                    stringResource(R.string.browser_private_new_tab_desc_limited)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SdmTheme.colors.onWarningContainer.copy(alpha = 0.9f)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+            } else {
+                Spacer(modifier = Modifier.height(24.dp))
+            }
+
+            Image(
+                painter = painterResource(R.drawable.ic_brand_logo),
+                contentDescription = stringResource(R.string.app_name),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = stringResource(R.string.browser_brand_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = stringResource(R.string.browser_brand_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(22.dp))
+
+            // Quick Shortcut Chips
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickShortcutPill(
+                    icon = Icons.Rounded.Public,
+                    label = stringResource(R.string.browser_shortcut_google),
+                    onClick = { onOpenUrl(BrowserViewModel.DEFAULT_HOME_URL) }
+                )
+                QuickShortcutPill(
+                    icon = Icons.Rounded.Bookmarks,
+                    label = stringResource(R.string.browser_shortcut_bookmarks, bookmarks.size),
+                    onClick = onOpenBookmarks
+                )
+                QuickShortcutPill(
+                    icon = Icons.Rounded.History,
+                    label = stringResource(R.string.browser_shortcut_history),
+                    onClick = onOpenHistory
+                )
+            }
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            // Saved Bookmarks Section
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.browser_bookmarks_section),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (bookmarks.isNotEmpty()) {
+                    TextButton(onClick = onOpenBookmarks) {
+                        Text(stringResource(R.string.action_manage))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (bookmarks.isEmpty()) {
+                OutlinedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    border = SdmTheme.cardBorder
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        )
+                        Text(
+                            text = stringResource(R.string.browser_bookmarks_empty_title),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = stringResource(R.string.browser_bookmarks_empty_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    bookmarks.take(8).chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { bookmark ->
+                                SpeedDialBookmarkCard(
+                                    bookmark = bookmark,
+                                    onClick = { onOpenUrl(bookmark.url) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .height(32.dp + bottomNavOverlayPadding)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickShortcutPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.heightIn(min = 44.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.tabular(),
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialBookmarkCard(
+    bookmark: BookmarkEntity,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val domain = AdBlocker.extractHost(bookmark.url) ?: bookmark.url
+    val initialChar = (bookmark.title.trim().firstOrNull() ?: domain.firstOrNull() ?: 'W')
+        .uppercaseChar()
+
+    OutlinedCard(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        border = SdmTheme.cardBorder
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                modifier = Modifier.size(34.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = initialChar.toString(),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = bookmark.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = domain,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserCompactSnackbar(
+    message: String,
+    actionLabel: String?,
+    onActionClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = SdmTheme.cardBorder,
+        shadowElevation = 4.dp,
+        modifier = Modifier.widthIn(max = 360.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = 14.dp,
+                end = if (actionLabel != null) 6.dp else 14.dp,
+                top = if (actionLabel != null) 4.dp else 9.dp,
+                bottom = if (actionLabel != null) 4.dp else 9.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (actionLabel != null) {
+                TextButton(
+                    onClick = onActionClick,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = 32.dp)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+private const val DEBUG_TAG = "SDM_BROWSER"
+private const val TEMP_POPUP_WEBVIEW_TIMEOUT_MS = 4_000L
+private const val MAX_HEADLESS_POPUP_REDIRECT_HOPS = 3
+private const val AD_BLOCK_SNACKBAR_DURATION_MS = 1_800L
+private const val DEFAULT_SNACKBAR_DURATION_MS = 2_400L
