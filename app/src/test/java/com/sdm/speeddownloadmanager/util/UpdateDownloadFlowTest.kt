@@ -6,6 +6,7 @@ import com.sdm.speeddownloadmanager.ui.SettingsViewModel
 import com.sdm.speeddownloadmanager.ui.UpdateDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,6 +42,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
@@ -117,8 +119,8 @@ class UpdateDownloadFlowTest {
             updateChecker = UpdateChecker(fakeClient)
         }
 
-        val observedDownloadingStates = mutableListOf<UpdateDownloadState.Downloading>()
-        val collectJob = launch(Dispatchers.Default) {
+        val observedDownloadingStates = CopyOnWriteArrayList<UpdateDownloadState.Downloading>()
+        val collectJob = launch(mainDispatcher) {
             viewModel.uiState.collect { ui ->
                 val dl = ui.updateDownloadState
                 if (dl is UpdateDownloadState.Downloading) {
@@ -129,13 +131,13 @@ class UpdateDownloadFlowTest {
 
         viewModel.startUpdateDownloadAndInstall(sampleUpdate)
 
-        val finalState = withTimeout(5.seconds) {
+        val finalState = withTimeout(10.seconds) {
             viewModel.uiState.first {
                 it.updateDownloadState is UpdateDownloadState.ReadyToInstall ||
                     it.updateDownloadState is UpdateDownloadState.Failed
             }.updateDownloadState
         }
-        collectJob.cancel()
+        collectJob.cancelAndJoin()
 
         assertTrue("Stale APK/part files must be deleted before request begins", staleCleanedBeforeRequest[0])
         assertTrue(

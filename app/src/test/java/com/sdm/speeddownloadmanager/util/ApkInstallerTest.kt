@@ -92,6 +92,11 @@ class ApkInstallerTest {
             matchesUpdatesDir
         )
 
+        assertTrue(
+            "CrossPlatformFileProviderShadow must be able to evict FileProvider.sCache between tests",
+            CrossPlatformFileProviderShadow.clearFileProviderCache("${app.packageName}.fileprovider")
+        )
+
         // Verify FileProvider.getUriForFile resolves a real file inside ApkInstaller.getUpdatesDir(app)
         val apkFile = File(updatesDir, "SpeedDownloadManager-1.1.0.apk").apply {
             writeBytes(ByteArray(128) { 0x5A })

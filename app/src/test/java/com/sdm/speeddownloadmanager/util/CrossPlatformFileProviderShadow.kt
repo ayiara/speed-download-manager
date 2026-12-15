@@ -6,17 +6,25 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.Resetter
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
 
 /**
- * Workaround for AndroidX `FileProvider.SimplePathStrategy.belongsToRoot()` hardcoding `'/'`
- * when matching canonical paths on Windows JVM hosts under Robolectric.
+ * Workaround for two AndroidX `FileProvider` issues under Robolectric:
+ * 1. `FileProvider.SimplePathStrategy.belongsToRoot()` hardcodes `'/'` when matching canonical
+ *    paths, which fails on Windows JVM hosts where canonical paths use `'\\'`.
+ * 2. `FileProvider.sCache` is a static `HashMap<String, PathStrategy>` keyed by authority that is
+ *    never cleared between Robolectric tests sharing the same sandbox ClassLoader, even though
+ *    Robolectric assigns a fresh temporary `cacheDir` to every test. On POSIX hosts (Linux/macOS),
+ *    the first test caches its ephemeral `cacheDir` and every subsequent test fails with
+ *    `IllegalArgumentException: Failed to find configured root that contains ...`.
  *
- * On POSIX hosts (Linux/macOS, including GitHub Actions CI), delegates directly to the real
- * [FileProvider.getUriForFile]. On Windows, reads the exact `<provider>` authority and
+ * On POSIX hosts (including GitHub Actions Ubuntu CI), this shadow evicts the stale `sCache` entry
+ * and delegates directly to the real [FileProvider.getUriForFile]. On Windows (or if `sCache`
+ * cannot be cleared reflectively), it reads the exact `<provider>` authority and
  * `android.support.FILE_PROVIDER_PATHS` XML resource from the app manifest/resources and performs
  * the identical root-containment check using normalized path separators.
  */
@@ -29,9 +37,33 @@ class CrossPlatformFileProviderShadow {
 
         @Suppress("unused")
         @JvmStatic
+        @Resetter
+        fun reset() {
+            clearFileProviderCache()
+        }
+
+        internal fun clearFileProviderCache(authority: String? = null): Boolean {
+            return runCatching {
+                val field = FileProvider::class.java.getDeclaredField("sCache")
+                field.isAccessible = true
+                @Suppress("UNCHECKED_CAST")
+                val cache = field.get(null) as? MutableMap<String, *> ?: return false
+                synchronized(cache) {
+                    if (authority != null) {
+                        cache.remove(authority)
+                    } else {
+                        cache.clear()
+                    }
+                }
+                true
+            }.getOrDefault(false)
+        }
+
+        @Suppress("unused")
+        @JvmStatic
         @Implementation
         fun getUriForFile(context: Context, authority: String, file: File): Uri {
-            if (File.separatorChar == '/') {
+            if (File.separatorChar == '/' && clearFileProviderCache(authority)) {
                 return Shadow.directlyOn(
                     FileProvider::class.java,
                     "getUriForFile",
