@@ -1,6 +1,6 @@
 # Speed Download Manager
 
-A fast, modern, open-source Android download manager and built-in media browser crafted with **Kotlin** and **Jetpack Compose (Material 3)**. Designed for high-throughput multi-threaded downloads, HLS video/audio capture, remote ZIP inspection, and a clean ad-free browsing experience.
+A fast, modern, open-source Android download manager and built-in media browser crafted with **Kotlin** and **Jetpack Compose (Material 3)**. Designed for high-throughput multi-threaded downloads, HLS/MPEG-DASH video & audio capture, remote ZIP inspection, and a clean ad-free browsing experience.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%2010%2B-3DDC84?logo=android&logoColor=white)](https://developer.android.com)
@@ -14,22 +14,22 @@ A fast, modern, open-source Android download manager and built-in media browser 
 ## Key Features
 
 - **High-Speed Multi-Thread Engine**
-  - Dynamic chunk work-stealing across concurrent threads with automatic pause/resume support.
-  - Global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
-  - Built-in SHA-256 and MD5 checksum verifier for completed files.
-- **HLS Video & Audio Downloader**
-  - Master and variant `.m3u8` playlist inspection with resolution selection and Audio HLS track detection.
-  - AES-128 segment decryption, dual-track video + audio muxing into MP4 via Jetpack Media3, and Smart Trim support.
+  - Dynamic chunk work-stealing across concurrent threads with automatic pause/resume, **Auto-Categorize**, and **Batch URL Import**.
+  - **Custom Proxy & Headers** configuration, global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
+  - **Storage Access Framework (SAF)** custom download folder support and built-in SHA-256/MD5 checksum verification.
+- **HLS, MPEG-DASH & Subtitle Downloader**
+  - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, and Smart Trim.
+  - **Subtitle** grabber and automatic `.vtt -> .srt` converter alongside media downloads.
 - **Remote ZIP Peek**
   - Inspect directory listings and extract individual files from remote ZIP/ZIP64 archives over HTTP Range requests without downloading the entire archive.
 - **Built-in Speed Browser**
-  - 4-layer AdBlocker and smart popup blocker for clean browsing.
-  - Multi-Profile Private Mode with isolated sessions and automatic Media & File Grabber (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, and HLS streams).
+  - 4-layer AdBlocker with **Custom AdBlock** rules, **ServiceWorkerControllerCompat** request interception, and smart popup blocking.
+  - Upgraded **iframe Media Grabber** (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, subtitles, HLS & MPEG-DASH streams) and Multi-Profile Private Mode.
   - Dynamic native WebView User-Agent handling and one-tap **Smart Re-Auth** to refresh expired download links.
 - **Modern Android Experience**
-  - Material 3 design with Dark & Light themes, Floating Pill Navigation Bar, and Predictive Back gestures.
-  - Full English and Indonesian localization.
-  - Built-in GitHub Releases update checker with direct release notes and APK download support.
+  - Material 3 design with Light, Dark, and **AMOLED Black** themes, Floating Pill Navigation Bar, and Predictive Back gestures.
+  - System **Share Sheet** integration for instant link capture, **JSON Backup/Restore** for settings and bookmarks, and full English & Indonesian localization.
+  - Built-in **In-App Update** via GitHub Releases with release notes and direct APK download.
 
 ---
 
@@ -49,7 +49,7 @@ A fast, modern, open-source Android download manager and built-in media browser 
 - **UI:** Jetpack Compose (BOM `2026.02.01`), Material 3, AndroidX Core Splashscreen
 - **Networking & Browser:** OkHttp 4.12.0, AndroidX WebKit 1.18.0
 - **Media:** Jetpack Media3 1.11.1 (Transformer & ExoPlayer HLS)
-- **Persistence & Background:** AndroidX Room 2.8.5 (KSP), DataStore Preferences 1.3.0, WorkManager 2.12.0
+- **Persistence, Storage & Background:** AndroidX Room 2.8.5 (KSP), DataStore Preferences 1.3.0, DocumentFile 1.1.0, WorkManager 2.12.0
 - **Optimization:** R8 Full Mode enabled for release builds
 
 ---
@@ -77,14 +77,6 @@ On Windows PowerShell, use `.\gradlew.bat` instead of `./gradlew`.
 ---
 
 ## Roadmap
-
-### v1.1
-- Subtitle (`.vtt` / `.srt`) grabber and downloader
-- MPEG-DASH (`.mpd`) stream inspection and download support
-- Custom AdBlock filter list management
-- Storage Access Framework (SAF) custom download folder selection
-- JSON backup & restore for settings and bookmarks
-- Custom HTTP headers & proxy configuration
 
 ### v2.0
 - BitTorrent / Magnet link download engine support
