@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -83,6 +84,8 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.ui.FormatUtils
@@ -736,6 +739,7 @@ private fun ProxySettingsCard(
 // =============================================================================
 // 2. Network & Power Sub-Page
 // =============================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkPowerSettingsScreen(
     uiState: SettingsUiState,
@@ -745,6 +749,7 @@ fun NetworkPowerSettingsScreen(
     onWifiOnlyChange: (Boolean) -> Unit,
     onAutoResumeNetworkChange: (Boolean) -> Unit,
     onPauseLowBatteryChange: (Boolean) -> Unit,
+    onSaveDohConfig: (DohConfig) -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -759,7 +764,8 @@ fun NetworkPowerSettingsScreen(
                 SettingsHighlightKeys.WIFI_ONLY,
                 SettingsHighlightKeys.AUTO_RESUME,
                 SettingsHighlightKeys.LOW_BATTERY -> 0
-                SettingsHighlightKeys.BATTERY_OPTIMIZATION -> 1
+                SettingsHighlightKeys.DOH -> 1
+                SettingsHighlightKeys.BATTERY_OPTIMIZATION -> 2
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -814,6 +820,15 @@ fun NetworkPowerSettingsScreen(
                         isHighlighted = activeHighlight == SettingsHighlightKeys.LOW_BATTERY
                     )
                 }
+            }
+
+            item(key = SettingsHighlightKeys.DOH) {
+                DohSettingsCard(
+                    savedConfig = settings.dohConfig,
+                    isCustomProxyActive = settings.proxyConfig.isEnabled,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.DOH,
+                    onSaveDohConfig = onSaveDohConfig
+                )
             }
 
             item(key = SettingsHighlightKeys.BATTERY_OPTIMIZATION) {
@@ -903,6 +918,169 @@ fun NetworkPowerSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DohSettingsCard(
+    savedConfig: DohConfig,
+    isCustomProxyActive: Boolean,
+    isHighlighted: Boolean,
+    onSaveDohConfig: (DohConfig) -> Unit
+) {
+    var selectedMode by remember(savedConfig.mode) { mutableStateOf(savedConfig.mode) }
+    var customUrlInput by remember(savedConfig.customUrl) { mutableStateOf(savedConfig.customUrl) }
+    var customUrlError by remember { mutableStateOf<String?>(null) }
+    val invalidUrlMsg = stringResource(R.string.settings_doh_error_url)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel(text = stringResource(R.string.settings_doh_section))
+        SettingsGroupCard(
+            isHighlighted = isHighlighted,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dns,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_doh_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_doh_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DohMode.entries.forEach { mode ->
+                        val isSelected = selectedMode == mode
+                        val label = when (mode) {
+                            DohMode.OFF -> stringResource(R.string.settings_doh_mode_off)
+                            DohMode.CLOUDFLARE -> stringResource(R.string.settings_doh_mode_cloudflare)
+                            DohMode.GOOGLE -> stringResource(R.string.settings_doh_mode_google)
+                            DohMode.ADGUARD -> stringResource(R.string.settings_doh_mode_adguard)
+                            DohMode.QUAD9 -> stringResource(R.string.settings_doh_mode_quad9)
+                            DohMode.CUSTOM -> stringResource(R.string.settings_doh_mode_custom)
+                        }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedMode = mode
+                                customUrlError = null
+                                if (mode != DohMode.CUSTOM) {
+                                    onSaveDohConfig(
+                                        DohConfig(
+                                            mode = mode,
+                                            customUrl = customUrlInput.trim()
+                                        )
+                                    )
+                                }
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isSelected,
+                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.dp
+                            ),
+                            label = {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
+                }
+
+                AnimatedVisibility(visible = selectedMode == DohMode.CUSTOM) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customUrlInput,
+                            onValueChange = {
+                                customUrlInput = it
+                                customUrlError = null
+                            },
+                            label = { Text(stringResource(R.string.settings_doh_custom_url_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_doh_custom_url_placeholder)) },
+                            singleLine = true,
+                            isError = customUrlError != null,
+                            supportingText = customUrlError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                val candidate = DohConfig(
+                                    mode = DohMode.CUSTOM,
+                                    customUrl = customUrlInput.trim()
+                                )
+                                if (!candidate.isValid) {
+                                    customUrlError = invalidUrlMsg
+                                } else {
+                                    customUrlError = null
+                                    onSaveDohConfig(candidate)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(R.string.settings_doh_save_button))
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isCustomProxyActive) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_doh_proxy_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

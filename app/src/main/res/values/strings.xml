@@ -896,6 +896,24 @@
     <string name="settings_proxy_test_failed">Connection failed: %1$s</string>
     <string name="cd_toggle_password_visibility">Toggle password visibility</string>
 
+    <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
+    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_title">Encrypted DNS</string>
+    <string name="settings_doh_desc">Resolve domains via HTTPS for downloads and Speed Browser to bypass ISP DNS blocks</string>
+    <string name="settings_doh_mode_off">Off</string>
+    <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
+    <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
+    <string name="settings_doh_mode_adguard">AdGuard DNS</string>
+    <string name="settings_doh_mode_quad9">Quad9</string>
+    <string name="settings_doh_mode_custom">Custom</string>
+    <string name="settings_doh_custom_url_label">Custom DoH URL</string>
+    <string name="settings_doh_custom_url_placeholder">https://dns.example.com/dns-query</string>
+    <string name="settings_doh_error_url">Enter a valid https:// DoH URL</string>
+    <string name="settings_doh_save_button">Save DoH</string>
+    <string name="settings_doh_saved">DNS-over-HTTPS updated</string>
+    <string name="settings_doh_disabled">DNS-over-HTTPS disabled</string>
+    <string name="settings_doh_proxy_note">Custom Proxy is active and takes priority over DoH for Speed Browser.</string>
+
     <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
     <string name="action_add">Add</string>
     <string name="browser_pause_adblock_site">Pause AdBlock on this site</string>

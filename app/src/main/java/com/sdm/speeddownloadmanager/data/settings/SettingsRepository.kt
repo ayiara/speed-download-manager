@@ -74,7 +74,9 @@ data class AppSettings(
     val proxyHost: String = "",
     val proxyPort: Int = 0,
     val proxyUsername: String = "",
-    val proxyPassword: String = ""
+    val proxyPassword: String = "",
+    val dohMode: DohMode = DohMode.OFF,
+    val customDohUrl: String = ""
 ) {
     /** Alias for [autoCategorizeFolders] matching v1.1.0 preference naming. */
     val autoCategorizeEnabled: Boolean
@@ -87,6 +89,12 @@ data class AppSettings(
             port = proxyPort,
             username = proxyUsername,
             password = proxyPassword
+        )
+
+    val dohConfig: DohConfig
+        get() = DohConfig(
+            mode = dohMode,
+            customUrl = customDohUrl
         )
 
     companion object {
@@ -362,6 +370,18 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    suspend fun setDohConfig(config: DohConfig) {
+        val clean = config.sanitizedForStorage()
+        dataStore.edit { prefs ->
+            prefs[KEY_DOH_MODE] = clean.mode.name
+            if (clean.customUrl.isEmpty()) {
+                prefs.remove(KEY_CUSTOM_DOH_URL)
+            } else {
+                prefs[KEY_CUSTOM_DOH_URL] = clean.customUrl
+            }
+        }
+    }
+
     suspend fun applyBackupSettings(backup: BackupSettings) {
         dataStore.edit { prefs ->
             prefs[KEY_DEFAULT_THREAD_COUNT] = backup.defaultThreadCount
@@ -446,6 +466,18 @@ class SettingsRepository(context: Context) {
             }
             // Never restore plaintext proxy password from JSON backup
             prefs.remove(KEY_PROXY_PASSWORD)
+            val cleanCustomDohUrl = backup.customDohUrl.trim()
+            val safeDohMode = if (backup.dohMode == DohMode.CUSTOM && !DohConfig.isValidCustomDohUrl(cleanCustomDohUrl)) {
+                DohMode.OFF
+            } else {
+                backup.dohMode
+            }
+            prefs[KEY_DOH_MODE] = safeDohMode.name
+            if (cleanCustomDohUrl.isEmpty() || !DohConfig.isValidCustomDohUrl(cleanCustomDohUrl)) {
+                prefs.remove(KEY_CUSTOM_DOH_URL)
+            } else {
+                prefs[KEY_CUSTOM_DOH_URL] = cleanCustomDohUrl
+            }
         }
     }
 
@@ -474,6 +506,11 @@ class SettingsRepository(context: Context) {
         val parsedProxyType = proxyTypeName?.let { name ->
             ProxyType.entries.firstOrNull { it.name == name }
         } ?: ProxyType.NONE
+
+        val dohModeName = this[KEY_DOH_MODE]
+        val parsedDohMode = dohModeName?.let { name ->
+            DohMode.entries.firstOrNull { it.name == name }
+        } ?: DohMode.OFF
 
         return AppSettings(
             defaultThreadCount = (this[KEY_DEFAULT_THREAD_COUNT] ?: AppSettings.DEFAULT_THREAD_COUNT)
@@ -517,7 +554,9 @@ class SettingsRepository(context: Context) {
             proxyHost = this[KEY_PROXY_HOST].orEmpty().trim(),
             proxyPort = (this[KEY_PROXY_PORT] ?: 0).coerceIn(0, ProxyConfig.MAX_PORT),
             proxyUsername = this[KEY_PROXY_USERNAME].orEmpty().trim(),
-            proxyPassword = this[KEY_PROXY_PASSWORD].orEmpty()
+            proxyPassword = this[KEY_PROXY_PASSWORD].orEmpty(),
+            dohMode = parsedDohMode,
+            customDohUrl = this[KEY_CUSTOM_DOH_URL].orEmpty().trim()
         )
     }
 
@@ -555,5 +594,7 @@ class SettingsRepository(context: Context) {
         private val KEY_PROXY_PORT = intPreferencesKey("proxy_port")
         private val KEY_PROXY_USERNAME = stringPreferencesKey("proxy_username")
         private val KEY_PROXY_PASSWORD = stringPreferencesKey("proxy_password")
+        private val KEY_DOH_MODE = stringPreferencesKey("doh_mode")
+        private val KEY_CUSTOM_DOH_URL = stringPreferencesKey("custom_doh_url")
     }
 }

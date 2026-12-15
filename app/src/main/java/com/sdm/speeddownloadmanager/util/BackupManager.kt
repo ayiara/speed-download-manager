@@ -7,6 +7,8 @@ import com.sdm.speeddownloadmanager.data.local.BrowserDao
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
@@ -55,10 +57,12 @@ data class BackupSettings(
     val proxyType: ProxyType = ProxyType.NONE,
     val proxyHost: String = "",
     val proxyPort: Int = 0,
-    val proxyUsername: String = ""
+    val proxyUsername: String = "",
+    val dohMode: DohMode = DohMode.OFF,
+    val customDohUrl: String = ""
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 25
+        const val EXPORTED_SETTINGS_COUNT = 27
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -98,7 +102,9 @@ data class BackupSettings(
             proxyType = settings.proxyType,
             proxyHost = settings.proxyHost.trim(),
             proxyPort = settings.proxyPort.coerceIn(0, ProxyConfig.MAX_PORT),
-            proxyUsername = settings.proxyUsername.trim()
+            proxyUsername = settings.proxyUsername.trim(),
+            dohMode = settings.dohMode,
+            customDohUrl = settings.customDohUrl.trim()
         )
     }
 }
@@ -172,6 +178,8 @@ object BackupManager {
     private const val KEY_PROXY_HOST = "proxyHost"
     private const val KEY_PROXY_PORT = "proxyPort"
     private const val KEY_PROXY_USERNAME = "proxyUsername"
+    private const val KEY_DOH_MODE = "dohMode"
+    private const val KEY_CUSTOM_DOH_URL = "customDohUrl"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
@@ -257,6 +265,9 @@ object BackupManager {
             put(KEY_PROXY_HOST, backupSettings.proxyHost)
             put(KEY_PROXY_PORT, backupSettings.proxyPort)
             put(KEY_PROXY_USERNAME, backupSettings.proxyUsername)
+            // DNS-over-HTTPS (DoH) configuration
+            put(KEY_DOH_MODE, backupSettings.dohMode.name)
+            put(KEY_CUSTOM_DOH_URL, backupSettings.customDohUrl)
         }
 
         val bookmarksJson = JSONArray().apply {
@@ -557,6 +568,30 @@ object BackupManager {
             defaults.proxyUsername
         }
 
+        val dohModeRaw = obj.opt(KEY_DOH_MODE) as? String
+        val parsedDohMode = if (dohModeRaw != null) {
+            presentCount++
+            DohMode.entries.firstOrNull { it.name.equals(dohModeRaw.trim(), ignoreCase = true) }
+                ?: defaults.dohMode
+        } else {
+            defaults.dohMode
+        }
+
+        val customDohUrlRaw = obj.opt(KEY_CUSTOM_DOH_URL) as? String
+        val customDohUrl = if (customDohUrlRaw != null) {
+            presentCount++
+            val trimmed = customDohUrlRaw.trim()
+            if (trimmed.isEmpty() || DohConfig.isValidCustomDohUrl(trimmed)) trimmed else ""
+        } else {
+            defaults.customDohUrl
+        }
+
+        val dohMode = if (parsedDohMode == DohMode.CUSTOM && !DohConfig.isValidCustomDohUrl(customDohUrl)) {
+            DohMode.OFF
+        } else {
+            parsedDohMode
+        }
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -582,7 +617,9 @@ object BackupManager {
             proxyType = proxyType,
             proxyHost = proxyHost,
             proxyPort = proxyPort,
-            proxyUsername = proxyUsername
+            proxyUsername = proxyUsername,
+            dohMode = dohMode,
+            customDohUrl = customDohUrl
         ) to presentCount
     }
 

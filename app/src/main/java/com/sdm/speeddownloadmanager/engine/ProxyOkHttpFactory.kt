@@ -1,9 +1,11 @@
 package com.sdm.speeddownloadmanager.engine
 
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.dns.DohDnsResolver
 import com.sdm.speeddownloadmanager.util.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -249,16 +251,19 @@ object ProxyOkHttpFactory {
 }
 
 /**
- * Thread-safe dynamic [OkHttpClient] provider that reflects the latest connect timeout and
- * [ProxyConfig] from [SettingsRepository] while caching the built client across unchanged settings.
+ * Thread-safe dynamic [OkHttpClient] provider that reflects the latest connect timeout,
+ * [ProxyConfig], and [DohConfig] from [SettingsRepository] while caching the built client
+ * across unchanged settings.
  */
 class DynamicOkHttpClientProvider(
     private val baseClient: OkHttpClient,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val dohResolver: DohDnsResolver? = null
 ) {
     private data class CacheKey(
         val connectTimeoutSec: Int,
-        val proxyConfig: ProxyConfig
+        val proxyConfig: ProxyConfig,
+        val dohConfig: DohConfig
     )
 
     private val lock = Any()
@@ -276,7 +281,8 @@ class DynamicOkHttpClientProvider(
                 AppSettings.MIN_CONNECT_TIMEOUT_SEC,
                 AppSettings.MAX_CONNECT_TIMEOUT_SEC
             ),
-            proxyConfig = settings.proxyConfig
+            proxyConfig = settings.proxyConfig,
+            dohConfig = settings.dohConfig
         )
         if (cachedKey == key) {
             return cachedClient
@@ -285,14 +291,19 @@ class DynamicOkHttpClientProvider(
             if (cachedKey == key) {
                 return cachedClient
             }
-            val proxyChanged = cachedKey?.proxyConfig != key.proxyConfig
+            val previousKey = cachedKey
+            val proxyChanged = previousKey?.proxyConfig != key.proxyConfig
+            val dohChanged = previousKey != null && previousKey.dohConfig != key.dohConfig
+            if (dohChanged) {
+                dohResolver?.clearCache()
+            }
             val built = ProxyOkHttpFactory.buildClient(
                 baseClient = baseClient,
                 connectTimeoutSec = key.connectTimeoutSec,
                 proxyConfig = key.proxyConfig,
-                freshConnectionPool = proxyChanged && key.proxyConfig.isEnabled
+                freshConnectionPool = (proxyChanged && key.proxyConfig.isEnabled) || dohChanged
             )
-            if (proxyChanged) {
+            if (proxyChanged || dohChanged) {
                 runCatching { cachedClient.connectionPool.evictAll() }
             }
             cachedKey = key

@@ -896,6 +896,24 @@
     <string name="settings_proxy_test_failed">Koneksi gagal: %1$s</string>
     <string name="cd_toggle_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
 
+    <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
+    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_title">DNS Terenkripsi</string>
+    <string name="settings_doh_desc">Resolusi domain melalui HTTPS untuk unduhan dan Speed Browser guna melewati pemblokiran DNS ISP</string>
+    <string name="settings_doh_mode_off">Mati</string>
+    <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
+    <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
+    <string name="settings_doh_mode_adguard">AdGuard DNS</string>
+    <string name="settings_doh_mode_quad9">Quad9</string>
+    <string name="settings_doh_mode_custom">Kustom</string>
+    <string name="settings_doh_custom_url_label">URL DoH Kustom</string>
+    <string name="settings_doh_custom_url_placeholder">https://dns.example.com/dns-query</string>
+    <string name="settings_doh_error_url">Masukkan URL DoH https:// yang valid</string>
+    <string name="settings_doh_save_button">Simpan DoH</string>
+    <string name="settings_doh_saved">DNS-over-HTTPS diperbarui</string>
+    <string name="settings_doh_disabled">DNS-over-HTTPS dinonaktifkan</string>
+    <string name="settings_doh_proxy_note">Proxy Kustom sedang aktif dan menjadi prioritas utama dibanding DoH untuk Speed Browser.</string>
+
     <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
     <string name="action_add">Tambah</string>
     <string name="browser_pause_adblock_site">Jeda AdBlock di situs ini</string>

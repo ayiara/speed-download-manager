@@ -9,6 +9,8 @@ import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
@@ -84,6 +86,8 @@ class BackupManagerTest {
             proxyHost = "proxy.example.com",
             proxyPort = 8080,
             proxyUsername = "proxyuser",
+            dohMode = DohMode.CLOUDFLARE,
+            customDohUrl = "https://dns.nextdns.io/abc123",
             // Sensitive secret & transient/device-local fields that must NEVER be exported
             proxyPassword = "UltraSecretProxyPassword123!",
             lastUpdateCheckMs = 1_700_000_000_000L,
@@ -150,6 +154,8 @@ class BackupManagerTest {
         assertEquals("proxy.example.com", restored.proxyHost)
         assertEquals(8080, restored.proxyPort)
         assertEquals("proxyuser", restored.proxyUsername)
+        assertEquals(DohMode.CLOUDFLARE, restored.dohMode)
+        assertEquals("https://dns.nextdns.io/abc123", restored.customDohUrl)
 
         assertEquals(2, payload.bookmarks.size)
         assertEquals("Kotlin Docs", payload.bookmarks[0].title)
@@ -350,6 +356,12 @@ class BackupManagerTest {
                     password = "DoNotExportThisSecretPassword!"
                 )
             )
+            settingsRepository.setDohConfig(
+                DohConfig(
+                    mode = DohMode.CUSTOM,
+                    customUrl = "https://dns.quad9.net/dns-query"
+                )
+            )
 
             // Wait for DataStore StateFlow to reflect seeded values
             val seeded = withTimeout(5.seconds) {
@@ -425,6 +437,8 @@ class BackupManagerTest {
             assertEquals(8888, restored.proxyPort)
             assertEquals("tester", restored.proxyUsername)
             assertEquals("", restored.proxyPassword)
+            assertEquals(DohMode.CUSTOM, restored.dohMode)
+            assertEquals("https://dns.quad9.net/dns-query", restored.customDohUrl)
 
             // 5. Re-importing the exact same backup must deduplicate bookmarks with zero duplicate rows
             val summary2 = BackupManager.restoreToStorage(
@@ -524,6 +538,69 @@ class BackupManagerTest {
             assertEquals(AppThemeMode.DARK, afterRestore.themeMode)
             assertTrue(afterRestore.useDynamicColor)
             assertFalse(afterRestore.amoledBlack)
+            assertEquals(DohMode.OFF, afterRestore.dohMode)
+            assertEquals("", afterRestore.customDohUrl)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
+    }
+
+    @Test
+    fun legacyBackupWithoutDohKeys_defaultsToOffAndSanitizesInvalidCustomDoh() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+
+        try {
+            // Seed active DoH in live storage first
+            settingsRepository.setDohConfig(
+                DohConfig(mode = DohMode.CLOUDFLARE, customUrl = "https://dns.example.org/dns-query")
+            )
+            assertEquals(DohMode.CLOUDFLARE, settingsRepository.readCurrentSettings().dohMode)
+
+            // Legacy v1.1.0 backup JSON omitting dohMode and customDohUrl
+            val legacyJson = """
+                {
+                  "schemaVersion": 1,
+                  "appVersion": "1.1.0",
+                  "exportedAtUtc": "2026-01-01T00:00:00Z",
+                  "settings": {
+                    "defaultThreadCount": 6,
+                    "proxyType": "NONE"
+                  },
+                  "bookmarks": []
+                }
+            """.trimIndent()
+
+            val parsedLegacy = BackupManager.parse(legacyJson)
+            assertTrue(parsedLegacy is BackupParseResult.Success)
+            val legacyPayload = (parsedLegacy as BackupParseResult.Success).payload
+            assertEquals(DohMode.OFF, legacyPayload.settings.dohMode)
+            assertEquals("", legacyPayload.settings.customDohUrl)
+            assertEquals(2, legacyPayload.presentSettingsCount)
+
+            BackupManager.restoreToStorage(legacyPayload, settingsRepository, browserDao)
+            val restoredLegacy = settingsRepository.readCurrentSettings()
+            assertEquals(DohMode.OFF, restoredLegacy.dohMode)
+            assertEquals("", restoredLegacy.customDohUrl)
+
+            // Backup with CUSTOM mode + insecure HTTP customDohUrl must sanitize safely to OFF
+            val invalidDohJson = """
+                {
+                  "schemaVersion": 1,
+                  "appVersion": "1.2.0",
+                  "exportedAtUtc": "2026-02-01T00:00:00Z",
+                  "settings": {
+                    "dohMode": "CUSTOM",
+                    "customDohUrl": "http://insecure.example.com/dns-query"
+                  },
+                  "bookmarks": []
+                }
+            """.trimIndent()
+            val parsedInvalid = BackupManager.parse(invalidDohJson)
+            assertTrue(parsedInvalid is BackupParseResult.Success)
+            val invalidPayload = (parsedInvalid as BackupParseResult.Success).payload
+            assertEquals(DohMode.OFF, invalidPayload.settings.dohMode)
+            assertEquals("", invalidPayload.settings.customDohUrl)
         } finally {
             settingsRepository.resetToDefaults()
         }

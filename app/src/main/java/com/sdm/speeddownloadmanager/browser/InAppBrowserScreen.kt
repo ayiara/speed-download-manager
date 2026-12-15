@@ -339,9 +339,11 @@ fun InAppBrowserScreen(
         }
     }
 
-    // Initialize feature-guarded ServiceWorkerControllerCompat once for Speed Browser
+    // Initialize feature-guarded ServiceWorkerControllerCompat and WebView DoH proxy once for Speed Browser
     LaunchedEffect(Unit) {
         SpeedBrowserServiceWorkerManager.ensureInitialized(context)
+        val appInstance = context.applicationContext as? com.sdm.speeddownloadmanager.SpeedDownloadApp
+        appInstance?.webViewDohProxyCoordinator?.syncNow()
     }
 
     // Pause inactive WebViews when switching main tabs (Downloads/Settings) or switching browser tabs

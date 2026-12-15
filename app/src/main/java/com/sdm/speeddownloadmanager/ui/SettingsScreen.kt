@@ -392,6 +392,9 @@ fun SettingsRoute(
                                     onWifiOnlyChange = viewModel::setWifiOnly,
                                     onAutoResumeNetworkChange = viewModel::setAutoResumeOnNetworkRestore,
                                     onPauseLowBatteryChange = viewModel::setPauseOnLowBattery,
+                                    onSaveDohConfig = { config ->
+                                        viewModel.saveDohConfig(config, onShowMessage)
+                                    },
                                     onOpenBatteryOptimizationSettings = {
                                         openBatteryOptimizationSettings(context, onShowMessage)
                                     }

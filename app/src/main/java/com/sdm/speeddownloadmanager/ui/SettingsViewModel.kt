@@ -20,6 +20,8 @@ import com.sdm.speeddownloadmanager.browser.adblock.SubscriptionOperationResult
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.engine.FileExporter
@@ -283,6 +285,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun clearProxyTestState() {
         proxyTestJob?.cancel()
         deviceState.update { it.copy(proxyTestState = ProxyTestUiState.Idle) }
+    }
+
+    fun saveDohConfig(config: DohConfig, onMessage: (String) -> Unit) {
+        val localizedCtx = LocaleHelper.localizedContext(app)
+        if (!config.isValid) {
+            onMessage(localizedCtx.getString(R.string.settings_doh_error_url))
+            return
+        }
+        viewModelScope.launch {
+            settingsRepository.setDohConfig(config)
+            app.dohDnsResolver.clearCache()
+            val msgRes = if (config.mode == DohMode.OFF) {
+                R.string.settings_doh_disabled
+            } else {
+                R.string.settings_doh_saved
+            }
+            onMessage(localizedCtx.getString(msgRes))
+        }
     }
 
     fun setWifiOnly(enabled: Boolean) {
