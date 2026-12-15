@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -47,6 +48,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -739,7 +745,6 @@ private fun ProxySettingsCard(
 // =============================================================================
 // 2. Network & Power Sub-Page
 // =============================================================================
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NetworkPowerSettingsScreen(
     uiState: SettingsUiState,
@@ -922,7 +927,7 @@ fun NetworkPowerSettingsScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DohSettingsCard(
     savedConfig: DohConfig,
@@ -931,9 +936,20 @@ private fun DohSettingsCard(
     onSaveDohConfig: (DohConfig) -> Unit
 ) {
     var selectedMode by remember(savedConfig.mode) { mutableStateOf(savedConfig.mode) }
+    var menuExpanded by remember { mutableStateOf(false) }
     var customUrlInput by remember(savedConfig.customUrl) { mutableStateOf(savedConfig.customUrl) }
     var customUrlError by remember { mutableStateOf<String?>(null) }
     val invalidUrlMsg = stringResource(R.string.settings_doh_error_url)
+
+    @Composable
+    fun dohModeLabel(mode: DohMode): String = when (mode) {
+        DohMode.OFF -> stringResource(R.string.settings_doh_mode_off)
+        DohMode.CLOUDFLARE -> stringResource(R.string.settings_doh_mode_cloudflare)
+        DohMode.GOOGLE -> stringResource(R.string.settings_doh_mode_google)
+        DohMode.ADGUARD -> stringResource(R.string.settings_doh_mode_adguard)
+        DohMode.QUAD9 -> stringResource(R.string.settings_doh_mode_quad9)
+        DohMode.CUSTOM -> stringResource(R.string.settings_doh_mode_custom)
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionLabel(text = stringResource(R.string.settings_doh_section))
@@ -969,59 +985,87 @@ private fun DohSettingsCard(
                     }
                 }
 
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ExposedDropdownMenuBox(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    DohMode.entries.forEach { mode ->
-                        val isSelected = selectedMode == mode
-                        val label = when (mode) {
-                            DohMode.OFF -> stringResource(R.string.settings_doh_mode_off)
-                            DohMode.CLOUDFLARE -> stringResource(R.string.settings_doh_mode_cloudflare)
-                            DohMode.GOOGLE -> stringResource(R.string.settings_doh_mode_google)
-                            DohMode.ADGUARD -> stringResource(R.string.settings_doh_mode_adguard)
-                            DohMode.QUAD9 -> stringResource(R.string.settings_doh_mode_quad9)
-                            DohMode.CUSTOM -> stringResource(R.string.settings_doh_mode_custom)
-                        }
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                selectedMode = mode
-                                customUrlError = null
-                                if (mode != DohMode.CUSTOM) {
-                                    onSaveDohConfig(
-                                        DohConfig(
-                                            mode = mode,
-                                            customUrl = customUrlInput.trim()
-                                        )
-                                    )
-                                }
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = isSelected,
-                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
-                                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                                borderWidth = 1.dp,
-                                selectedBorderWidth = 1.dp
-                            ),
-                            label = {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    OutlinedTextField(
+                        value = dohModeLabel(selectedMode),
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded)
+                        },
+                        colors = SdmTheme.outlinedTextFieldColors(),
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        shape = RoundedCornerShape(14.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         )
+                    ) {
+                        DohMode.entries.forEach { mode ->
+                            val isSelected = selectedMode == mode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = dohModeLabel(mode),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                modifier = if (isSelected) {
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                                onClick = {
+                                    selectedMode = mode
+                                    customUrlError = null
+                                    menuExpanded = false
+                                    if (mode != DohMode.CUSTOM) {
+                                        onSaveDohConfig(
+                                            DohConfig(
+                                                mode = mode,
+                                                customUrl = customUrlInput.trim()
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
 
