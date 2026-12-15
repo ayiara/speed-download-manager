@@ -1059,11 +1059,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 if (id != null && id in knownTaskIds) continue
             }
 
-            val partMatch = PART_FILE_REGEX.matchEntire(entry.name)
-            if (partMatch != null) {
-                val id = partMatch.groupValues[1].toLongOrNull()
-                if (id != null && id in knownTaskIds) continue
-            }
+            val partTaskId = extractTaskIdFromStagingEntry(entry.name)
+            if (partTaskId != null && partTaskId in knownTaskIds) continue
             total += calculateRecursiveSize(entry)
         }
         return total
@@ -1096,11 +1093,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 if (id != null && id in knownTaskIds) continue
             }
 
-            val partMatch = PART_FILE_REGEX.matchEntire(entry.name)
-            if (partMatch != null) {
-                val id = partMatch.groupValues[1].toLongOrNull()
-                if (id != null && id in knownTaskIds) continue
-            }
+            val partTaskId = extractTaskIdFromStagingEntry(entry.name)
+            if (partTaskId != null && partTaskId in knownTaskIds) continue
 
             val size = calculateRecursiveSize(entry)
             val deleted = runCatching {
@@ -1174,7 +1168,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     companion object {
         private const val TAG = "SDM_SETTINGS"
         private const val MAX_BACKUP_FILE_BYTES = 5 * 1024 * 1024
-        private val HLS_DIR_REGEX = Regex("^hls_task_(\\d+)$")
+        private val HLS_DIR_REGEX = Regex("^(?:hls|dash)_task_(\\d+)$")
         private val PART_FILE_REGEX = Regex("^task_(\\d+)_.*\\.part$")
+        private val SDM_STAGING_REGEX = Regex("^(\\d+)\\.sdm\\.part$")
+        private val LEGACY_CHUNK_PART_REGEX = Regex("^(?:task_)?(\\d+)(?:_.*)?\\.part_\\d+$")
+
+        private fun extractTaskIdFromStagingEntry(name: String): Long? {
+            PART_FILE_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            SDM_STAGING_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            LEGACY_CHUNK_PART_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            return null
+        }
     }
 }

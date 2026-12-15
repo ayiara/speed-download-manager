@@ -3,6 +3,7 @@ package com.sdm.speeddownloadmanager.engine
 import android.content.Context
 import android.os.SystemClock
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
 import com.sdm.speeddownloadmanager.data.local.DownloadChunkEntity
@@ -33,7 +34,6 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
@@ -104,6 +104,18 @@ class MultiThreadDownloadEngine(
         DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
     }
 
+    @VisibleForTesting
+    internal var minMultithreadBytes: Long = MIN_MULTITHREAD_BYTES
+
+    @VisibleForTesting
+    internal var workStealMinRemainingBytes: Long = WORK_STEAL_MIN_REMAINING_BYTES
+
+    @VisibleForTesting
+    internal var rampUpIntervalMs: Long = RAMP_UP_INTERVAL_MS
+
+    @VisibleForTesting
+    internal var lastCompletionTelemetry: HttpDownloadCompletionTelemetry? = null
+
     private fun resolveSessionClient(): OkHttpClient {
         return clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
     }
@@ -131,129 +143,149 @@ class MultiThreadDownloadEngine(
         repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
-        val prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
-        val tempFile = prepared.tempFile
-        val chunks = prepared.chunks
-        val totalBytes = prepared.totalBytes
-        val supportsRange = prepared.supportsRange
-        val fileName = prepared.fileName
-        val mimeType = prepared.mimeType
-        val targetThreads = prepared.targetThreads
-
-        val trackedChunks = CopyOnWriteArrayList(
-            chunks.map { entity ->
-                TrackedChunkState(
-                    chunkId = entity.id,
-                    chunkIndex = entity.chunkIndex,
-                    startByte = entity.startByte,
-                    initialEndByte = entity.endByte,
-                    initialDownloadedBytes = entity.downloadedBytes,
-                    initialCompleted = entity.isCompleted
-                )
-            }
-        )
-
-        val initialDownloaded = chunks.sumOf { it.downloadedBytes }
-        val totalDownloadedAtomic = AtomicLong(initialDownloaded)
+        val totalDownloadedAtomic = AtomicLong(existingChunks.sumOf { it.downloadedBytes })
         val activeThreadsAtomic = AtomicInteger(0)
 
         try {
-            coroutineScope {
-                val tickerJob = launch {
-                    var lastSampleTime = SystemClock.elapsedRealtime()
-                    var lastSampleBytes = totalDownloadedAtomic.get()
-                    var smoothedSpeed = 0.0
-                    var sessionPeakSpeedBps = 0L
+            val prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
+            val tempFile = prepared.tempFile
+            val chunks = prepared.chunks
+            val totalBytes = prepared.totalBytes
+            val supportsRange = prepared.supportsRange
+            val fileName = prepared.fileName
+            val mimeType = prepared.mimeType
+            val targetThreads = prepared.targetThreads
 
-                    while (isActive) {
-                        delay(PROGRESS_FLUSH_INTERVAL_MS)
-                        val now = SystemClock.elapsedRealtime()
-                        val currentBytes = totalDownloadedAtomic.get()
-                        val elapsedMs = (now - lastSampleTime).coerceAtLeast(1L)
-                        val deltaBytes = (currentBytes - lastSampleBytes).coerceAtLeast(0L)
-
-                        val instantSpeed = (deltaBytes * 1000.0) / elapsedMs
-                        smoothedSpeed = if (deltaBytes == 0L && instantSpeed == 0.0) {
-                            val decayed = smoothedSpeed * 0.4
-                            if (decayed < 128.0) 0.0 else decayed
-                        } else if (smoothedSpeed == 0.0) {
-                            instantSpeed
-                        } else {
-                            (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
-                        }
-
-                        val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
-                        sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
-                        val etaSeconds = if (totalBytes > 0L && speedBytesPerSec > 0L) {
-                            ((totalBytes - currentBytes).coerceAtLeast(0L)) / speedBytesPerSec
-                        } else {
-                            null
-                        }
-                        val activeThreads = activeThreadsAtomic.get()
-                        val threadBlocks = computeThreadBlocks(
-                            chunks = trackedChunks,
-                            totalBytes = totalBytes,
-                            targetThreads = targetThreads,
-                            supportsRange = supportsRange
-                        )
-                        val segmentMapProgresses = threadBlocks.map { it.progress }
-
-                        repository.updateTaskProgress(taskId, currentBytes)
-                        repository.updateRuntimeMetrics(
-                            taskId,
-                            DownloadRuntimeMetrics(
-                                speedBytesPerSec = speedBytesPerSec,
-                                peakSpeedBytesPerSec = sessionPeakSpeedBps,
-                                etaSeconds = etaSeconds,
-                                activeThreads = activeThreads,
-                                chunkProgresses = segmentMapProgresses,
-                                threadBlocks = threadBlocks
-                            )
-                        )
-                        onProgress(
-                            DownloadProgressSnapshot(
-                                taskId = taskId,
-                                fileName = fileName,
-                                downloadedBytes = currentBytes,
-                                totalBytes = totalBytes,
-                                speedBytesPerSec = speedBytesPerSec,
-                                etaSeconds = etaSeconds,
-                                activeThreads = activeThreads
-                            )
-                        )
-
-                        lastSampleTime = now
-                        lastSampleBytes = currentBytes
-                    }
+            val trackedChunks = CopyOnWriteArrayList(
+                chunks.map { entity ->
+                    TrackedChunkState(
+                        chunkId = entity.id,
+                        chunkIndex = entity.chunkIndex,
+                        startByte = entity.startByte,
+                        initialEndByte = entity.endByte,
+                        initialDownloadedBytes = entity.downloadedBytes,
+                        initialCompleted = entity.isCompleted
+                    )
                 }
+            )
 
+            totalDownloadedAtomic.set(chunks.sumOf { it.downloadedBytes })
+
+            val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
+            val useDirectPositional = supportsRange && totalBytes > 0L
+
+            if (incompleteStates.isNotEmpty()) {
+                val preallocateBytes = if (useDirectPositional) totalBytes else -1L
+                val positionalWriter = DirectPositionalWriter.open(
+                    context = context,
+                    file = tempFile,
+                    preallocateBytes = preallocateBytes,
+                    isResuming = prepared.isResuming
+                )
                 try {
-                    val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
-                    val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
-                    if (incompleteStates.isNotEmpty()) {
-                        runAdaptiveWorkerPool(
-                            sessionClient = sessionClient,
-                            taskId = taskId,
-                            url = initialTask.url,
-                            cookie = initialTask.cookie,
-                            referer = initialTask.referer,
-                            userAgent = initialTask.userAgent,
-                            customHeaders = customHeaders,
-                            tempFile = tempFile,
-                            trackedChunks = trackedChunks,
-                            incompleteStates = incompleteStates,
-                            targetThreads = targetThreads,
-                            supportsRange = supportsRange,
-                            totalDownloadedAtomic = totalDownloadedAtomic,
-                            activeThreadsAtomic = activeThreadsAtomic
-                        )
+                    coroutineScope {
+                        val tickerJob = launch {
+                            var lastSampleTime = SystemClock.elapsedRealtime()
+                            var lastSampleBytes = totalDownloadedAtomic.get()
+                            var smoothedSpeed = 0.0
+                            var sessionPeakSpeedBps = 0L
+
+                            while (isActive) {
+                                delay(PROGRESS_FLUSH_INTERVAL_MS)
+                                val now = SystemClock.elapsedRealtime()
+                                val currentBytes = totalDownloadedAtomic.get()
+                                val elapsedMs = (now - lastSampleTime).coerceAtLeast(1L)
+                                val deltaBytes = (currentBytes - lastSampleBytes).coerceAtLeast(0L)
+
+                                val instantSpeed = (deltaBytes * 1000.0) / elapsedMs
+                                smoothedSpeed = if (deltaBytes == 0L && instantSpeed == 0.0) {
+                                    val decayed = smoothedSpeed * 0.4
+                                    if (decayed < 128.0) 0.0 else decayed
+                                } else if (smoothedSpeed == 0.0) {
+                                    instantSpeed
+                                } else {
+                                    (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
+                                }
+
+                                val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
+                                sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
+                                val etaSeconds = if (totalBytes > 0L && speedBytesPerSec > 0L) {
+                                    ((totalBytes - currentBytes).coerceAtLeast(0L)) / speedBytesPerSec
+                                } else {
+                                    null
+                                }
+                                val activeThreads = activeThreadsAtomic.get()
+                                val threadBlocks = computeThreadBlocks(
+                                    chunks = trackedChunks,
+                                    totalBytes = totalBytes,
+                                    targetThreads = targetThreads,
+                                    supportsRange = supportsRange
+                                )
+                                val segmentMapProgresses = threadBlocks.map { it.progress }
+
+                                repository.updateTaskProgress(taskId, currentBytes)
+                                repository.updateRuntimeMetrics(
+                                    taskId,
+                                    DownloadRuntimeMetrics(
+                                        speedBytesPerSec = speedBytesPerSec,
+                                        peakSpeedBytesPerSec = sessionPeakSpeedBps,
+                                        etaSeconds = etaSeconds,
+                                        activeThreads = activeThreads,
+                                        chunkProgresses = segmentMapProgresses,
+                                        threadBlocks = threadBlocks
+                                    )
+                                )
+                                onProgress(
+                                    DownloadProgressSnapshot(
+                                        taskId = taskId,
+                                        fileName = fileName,
+                                        downloadedBytes = currentBytes,
+                                        totalBytes = totalBytes,
+                                        speedBytesPerSec = speedBytesPerSec,
+                                        etaSeconds = etaSeconds,
+                                        activeThreads = activeThreads,
+                                        isMerging = false
+                                    )
+                                )
+
+                                lastSampleTime = now
+                                lastSampleBytes = currentBytes
+                            }
+                        }
+
+                        try {
+                            val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
+                            runAdaptiveWorkerPool(
+                                sessionClient = sessionClient,
+                                taskId = taskId,
+                                url = initialTask.url,
+                                cookie = initialTask.cookie,
+                                referer = initialTask.referer,
+                                userAgent = initialTask.userAgent,
+                                customHeaders = customHeaders,
+                                writer = positionalWriter,
+                                totalBytes = totalBytes,
+                                trackedChunks = trackedChunks,
+                                incompleteStates = incompleteStates,
+                                targetThreads = targetThreads,
+                                supportsRange = supportsRange,
+                                totalDownloadedAtomic = totalDownloadedAtomic,
+                                activeThreadsAtomic = activeThreadsAtomic
+                            )
+                        } finally {
+                            tickerJob.cancel()
+                        }
                     }
                 } finally {
-                    tickerJob.cancel()
+                    // All workers inside coroutineScope have exited; flush data to disk (force(false)) and close cleanly
+                    withContext(NonCancellable) {
+                        positionalWriter.syncAndClose()
+                    }
                 }
             }
 
-            // All chunks completed; verify downloaded bytes and temp file length
+            // Zero-merge completion: all byte ranges are already in place in the single staging file (mergeMs = 0)
+            val mergeMs = 0L
             val finalChunks = repository.getChunks(taskId)
             val finalDownloadedBytes = finalChunks.sumOf { it.downloadedBytes }
             val actualFileSize = tempFile.length()
@@ -274,19 +306,44 @@ class MultiThreadDownloadEngine(
             val resolvedFinalSize = if (totalBytes > 0L) totalBytes else actualFileSize
             repository.updateTaskProgress(taskId, resolvedFinalSize)
 
-            val exportInfo = fileExporter.exportToPublicDownloads(
-                context = context,
-                tempFile = tempFile,
-                fileName = fileName,
-                mimeType = mimeType,
-                targetSubdir = initialTask.targetSubdir
+            // Export single staging file directly via 4 MB bulk copy (no "Merging..." stage for HTTP)
+            val exportStartMs = SystemClock.elapsedRealtime()
+            var exportSucceeded = false
+            val exportInfo = try {
+                val info = fileExporter.exportToPublicDownloads(
+                    context = context,
+                    tempFile = tempFile,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    targetSubdir = initialTask.targetSubdir
+                )
+                exportSucceeded = true
+                info
+            } finally {
+                if (exportSucceeded && tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
+            }
+            val exportMs = (SystemClock.elapsedRealtime() - exportStartMs).coerceAtLeast(0L)
+
+            val engineLabel = if (useDirectPositional) {
+                HttpPerfTelemetry.ENGINE_DIRECT_POSITIONAL
+            } else {
+                HttpPerfTelemetry.ENGINE_SEQUENTIAL_STREAM
+            }
+            lastCompletionTelemetry = HttpPerfTelemetry.logCompletion(
+                engine = engineLabel,
+                threads = targetThreads,
+                sizeBytes = resolvedFinalSize,
+                mergeMs = mergeMs,
+                exportMs = exportMs
             )
 
             AppLog.d(
                 DEBUG_TAG,
-                "downloadTask completed: taskId=$taskId, size=$resolvedFinalSize, " +
-                    "actualName=${exportInfo.actualFileName}, relPath=${exportInfo.actualRelativePath}, " +
-                    "exportedUri=${exportInfo.uriString}"
+                "downloadTask completed: taskId=$taskId, engine=$engineLabel, size=$resolvedFinalSize, " +
+                    "mergeMs=$mergeMs, exportMs=$exportMs, actualName=${exportInfo.actualFileName}, " +
+                    "relPath=${exportInfo.actualRelativePath}, exportedUri=${exportInfo.uriString}"
             )
 
             repository.markTaskCompleted(
@@ -328,7 +385,8 @@ class MultiThreadDownloadEngine(
         referer: String?,
         userAgent: String?,
         customHeaders: Map<String, String>,
-        tempFile: File,
+        writer: DirectPositionalWriter,
+        totalBytes: Long,
         trackedChunks: CopyOnWriteArrayList<TrackedChunkState>,
         incompleteStates: List<TrackedChunkState>,
         targetThreads: Int,
@@ -341,6 +399,7 @@ class MultiThreadDownloadEngine(
         } else {
             1
         }
+        val workerBufferSize = DirectPositionalWriter.resolveWorkerBufferSize(totalBytes, maxWorkers)
         val aliveWorkers = AtomicInteger(1) // Starts with Worker #0 only (slow-start)
         val stopRampUp = AtomicBoolean(false)
         val firstByteSignal = CompletableDeferred<Unit>()
@@ -374,7 +433,7 @@ class MultiThreadDownloadEngine(
                 if (candidate.chunkId !in inFlightChunkIds || candidate.isCompleted.get()) continue
                 if (candidate.dynamicEndByte.get() < candidate.startByte) continue
                 val rem = candidate.remainingBytes()
-                if (rem >= WORK_STEAL_MIN_REMAINING_BYTES && rem > bestRemaining) {
+                if (rem >= workStealMinRemainingBytes && rem > bestRemaining) {
                     bestRemaining = rem
                     bestDonor = candidate
                 }
@@ -386,7 +445,7 @@ class MultiThreadDownloadEngine(
             val downloadedNow = donor.downloadedBytes.get()
             val currentPos = donor.startByte + downloadedNow
             val remaining = oldEnd - currentPos + 1L
-            if (remaining < WORK_STEAL_MIN_REMAINING_BYTES) return null
+            if (remaining < workStealMinRemainingBytes) return null
 
             val splitOffset = currentPos + (remaining / 2L)
             if (splitOffset <= currentPos || splitOffset >= oldEnd) return null
@@ -436,6 +495,7 @@ class MultiThreadDownloadEngine(
         }
 
         fun launchWorker(workerIndex: Int): Job = launch(Dispatchers.IO) {
+            val workerBuffer = WorkerWriteBuffer(workerBufferSize)
             while (true) {
                 currentCoroutineContext().ensureActive()
 
@@ -483,7 +543,8 @@ class MultiThreadDownloadEngine(
                     referer = referer,
                     userAgent = userAgent,
                     customHeaders = customHeaders,
-                    tempFile = tempFile,
+                    writer = writer,
+                    workerBuffer = workerBuffer,
                     chunkState = nextChunk,
                     stateLock = queueMutex,
                     supportsRange = supportsRange,
@@ -558,7 +619,9 @@ class MultiThreadDownloadEngine(
                 firstByteSignal.await()
 
                 for (workerIndex in 1 until maxWorkers) {
-                    delay(RAMP_UP_INTERVAL_MS)
+                    if (rampUpIntervalMs > 0L) {
+                        delay(rampUpIntervalMs)
+                    }
                     currentCoroutineContext().ensureActive()
 
                     val spawnedCount = queueMutex.withLock {
@@ -566,7 +629,7 @@ class MultiThreadDownloadEngine(
                             trackedChunks.any {
                                 it.chunkId in inFlightChunkIds &&
                                     !it.isCompleted.get() &&
-                                    it.remainingBytes() >= WORK_STEAL_MIN_REMAINING_BYTES
+                                    it.remainingBytes() >= workStealMinRemainingBytes
                             }
                         if (stopRampUp.get() || allDone || !hasStealableWork) {
                             -1
@@ -623,6 +686,7 @@ class MultiThreadDownloadEngine(
         existingChunks: List<DownloadChunkEntity>,
         existingTempFile: File?
     ): PreparedDownload {
+        val stagingDir = fileExporter.getTempDownloadsDir(context)
         val chunksStructurallyValid = existingChunks.isNotEmpty() &&
             existingChunks.all { chunk ->
                 val chunkLength = chunk.totalChunkBytes
@@ -632,39 +696,71 @@ class MultiThreadDownloadEngine(
             } &&
             existingChunks.sumOf { it.totalChunkBytes } == task.totalBytes
 
-        val tempFileLength = existingTempFile?.takeIf { it.exists() }?.length() ?: -1L
+        // Backward compatibility: if resuming an older paused download that stored separate
+        // .part_0 / .part_1 chunk files on disk, migrate them losslessly into the single staging file.
+        var resolvedExistingTempFile = existingTempFile
+        val existingTempMissingOrEmpty = resolvedExistingTempFile == null ||
+            !resolvedExistingTempFile.exists() ||
+            resolvedExistingTempFile.length() == 0L
+        if (existingTempMissingOrEmpty && task.supportsRange && task.totalBytes > 0L && chunksStructurallyValid) {
+            val migratedTarget = fileExporter.createDirectStagingFile(context, task.id)
+            val migrated = DirectPositionalWriter.migrateLegacyChunkPartFilesIfPresent(
+                context = context,
+                stagingDir = stagingDir,
+                taskId = task.id,
+                legacyTempFilePath = task.tempFilePath,
+                chunks = existingChunks,
+                totalBytes = task.totalBytes,
+                targetStagingFile = migratedTarget
+            )
+            if (migrated) {
+                repository.updateTaskMetadata(
+                    taskId = task.id,
+                    fileName = task.fileName,
+                    mimeType = task.mimeType,
+                    tempFilePath = migratedTarget.absolutePath,
+                    totalBytes = task.totalBytes,
+                    supportsRange = task.supportsRange,
+                    threadCount = task.threadCount
+                )
+                resolvedExistingTempFile = migratedTarget
+            }
+        }
+
+        val tempFileLength = resolvedExistingTempFile?.takeIf { it.exists() }?.length() ?: -1L
         val allChunksCompleted = chunksStructurallyValid &&
             existingChunks.all { it.isCompleted && it.downloadedBytes == it.totalChunkBytes }
 
-        // If all chunks are 100% completed and the .part file is intact on disk, skip directly to export
+        // If all chunks are 100% completed and the staging file is intact on disk, skip directly to export
         val canExportDirectly = task.totalBytes > 0L &&
             allChunksCompleted &&
-            existingTempFile != null &&
-            existingTempFile.exists() &&
+            resolvedExistingTempFile != null &&
+            resolvedExistingTempFile.exists() &&
             tempFileLength == task.totalBytes
 
         if (canExportDirectly) {
             AppLog.d(
                 DEBUG_TAG,
-                "prepareDownload taskId=${task.id}: seluruh chunk sudah 100% selesai dan file .part utuh " +
-                    "($tempFileLength B), langsung lompat ke tahap ekspor"
+                "prepareDownload taskId=${task.id}: all chunks 100% completed and staging file intact " +
+                    "($tempFileLength B), skipping directly to fast export"
             )
             return PreparedDownload(
-                tempFile = existingTempFile,
+                tempFile = resolvedExistingTempFile,
                 chunks = existingChunks,
                 totalBytes = task.totalBytes,
                 supportsRange = task.supportsRange,
                 fileName = task.fileName,
                 mimeType = task.mimeType,
-                targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+                targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
+                isResuming = true
             )
         }
 
         val hasIncompleteChunk = existingChunks.any { !it.isCompleted }
         val chunksConsistent = chunksStructurallyValid && hasIncompleteChunk
 
-        val tempFileValid = existingTempFile != null &&
-            existingTempFile.exists() &&
+        val tempFileValid = resolvedExistingTempFile != null &&
+            resolvedExistingTempFile.exists() &&
             tempFileLength > 0L &&
             tempFileLength <= task.totalBytes
 
@@ -682,30 +778,15 @@ class MultiThreadDownloadEngine(
         )
 
         if (canResumeExisting) {
-            if (tempFileLength != task.totalBytes) {
-                val additionalNeeded = (task.totalBytes - tempFileLength).coerceAtLeast(0L)
-                StorageSpaceGuard.ensureSufficientSpace(
-                    context = context,
-                    targetDir = existingTempFile.parentFile ?: fileExporter.getTempDownloadsDir(context),
-                    requiredBytes = additionalNeeded
-                )
-                try {
-                    RandomAccessFile(existingTempFile, "rw").use { raf ->
-                        raf.setLength(task.totalBytes)
-                    }
-                } catch (e: IOException) {
-                    StorageSpaceGuard.rethrowIfNoSpace(context, e)
-                    throw e
-                }
-            }
             return PreparedDownload(
-                tempFile = existingTempFile,
+                tempFile = resolvedExistingTempFile,
                 chunks = existingChunks,
                 totalBytes = task.totalBytes,
                 supportsRange = true,
                 fileName = task.fileName,
                 mimeType = task.mimeType,
-                targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+                targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
+                isResuming = true
             )
         }
 
@@ -724,47 +805,32 @@ class MultiThreadDownloadEngine(
         val resolvedFileName = resolveFinalFileName(task, probe.suggestedFileName)
         val resolvedMimeType = probe.mimeType ?: task.mimeType
 
-        val tempFile = fileExporter.createTempFile(context, task.id, resolvedFileName)
+        val tempFile = fileExporter.createDirectStagingFile(context, task.id)
+        // Reclaimable space from previous temp / legacy part files of this task before StatFs check
+        if (existingTempFile != null && existingTempFile.exists()) {
+            existingTempFile.delete()
+        }
+        if (tempFile.exists()) {
+            tempFile.delete()
+        }
+        DirectPositionalWriter.cleanupLegacyPartFiles(
+            stagingDir = stagingDir,
+            taskId = task.id,
+            tempFilePath = task.tempFilePath
+        )
+
         if (totalBytes > 0L) {
-            // Reclaimable space from previous temp files of this task before StatFs check
-            if (existingTempFile != null && existingTempFile.exists()) {
-                existingTempFile.delete()
-            }
-            if (tempFile.exists()) {
-                tempFile.delete()
-            }
             StorageSpaceGuard.ensureSufficientSpace(
                 context = context,
-                targetDir = tempFile.parentFile ?: fileExporter.getTempDownloadsDir(context),
+                targetDir = tempFile.parentFile ?: stagingDir,
                 requiredBytes = totalBytes
             )
-        } else {
-            if (existingTempFile != null && existingTempFile.exists()) {
-                existingTempFile.delete()
-            }
-            if (tempFile.exists()) {
-                tempFile.delete()
-            }
         }
 
-        val effectiveThreads = if (supportsRange && totalBytes >= MIN_MULTITHREAD_BYTES) {
+        val effectiveThreads = if (supportsRange && totalBytes >= minMultithreadBytes) {
             task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         } else {
             1
-        }
-
-        try {
-            if (totalBytes > 0L && supportsRange) {
-                RandomAccessFile(tempFile, "rw").use { raf ->
-                    raf.setLength(totalBytes)
-                }
-            } else {
-                tempFile.createNewFile()
-            }
-        } catch (e: IOException) {
-            runCatching { if (tempFile.exists()) tempFile.delete() }
-            StorageSpaceGuard.rethrowIfNoSpace(context, e)
-            throw e
         }
 
         val chunkDefinitions = createChunkDefinitions(
@@ -789,7 +855,7 @@ class MultiThreadDownloadEngine(
         AppLog.d(
             DEBUG_TAG,
             "Fresh download prepared for taskId=${task.id}: fileName=$resolvedFileName, " +
-                "totalBytes=$totalBytes, supportsRange=$supportsRange, threads=$effectiveThreads"
+                "staging=${tempFile.name}, totalBytes=$totalBytes, supportsRange=$supportsRange, threads=$effectiveThreads"
         )
 
         return PreparedDownload(
@@ -799,7 +865,8 @@ class MultiThreadDownloadEngine(
             supportsRange = supportsRange,
             fileName = resolvedFileName,
             mimeType = resolvedMimeType,
-            targetThreads = effectiveThreads
+            targetThreads = effectiveThreads,
+            isResuming = false
         )
     }
 
@@ -995,7 +1062,8 @@ class MultiThreadDownloadEngine(
         referer: String?,
         userAgent: String?,
         customHeaders: Map<String, String>,
-        tempFile: File,
+        writer: DirectPositionalWriter,
+        workerBuffer: WorkerWriteBuffer,
         chunkState: TrackedChunkState,
         stateLock: Mutex,
         supportsRange: Boolean,
@@ -1023,7 +1091,8 @@ class MultiThreadDownloadEngine(
                     referer = referer,
                     userAgent = userAgent,
                     customHeaders = customHeaders,
-                    tempFile = tempFile,
+                    writer = writer,
+                    workerBuffer = workerBuffer,
                     chunkState = chunkState,
                     stateLock = stateLock,
                     supportsRange = supportsRange,
@@ -1103,7 +1172,8 @@ class MultiThreadDownloadEngine(
         referer: String?,
         userAgent: String?,
         customHeaders: Map<String, String>,
-        tempFile: File,
+        writer: DirectPositionalWriter,
+        workerBuffer: WorkerWriteBuffer,
         chunkState: TrackedChunkState,
         stateLock: Mutex,
         supportsRange: Boolean,
@@ -1135,7 +1205,7 @@ class MultiThreadDownloadEngine(
         }
 
         val requestedEndByte = chunkState.dynamicEndByte.get()
-        var startPosition = chunkState.startByte + chunkDownloaded
+        val startPosition = chunkState.startByte + chunkDownloaded
 
         val requestBuilder = Request.Builder()
             .url(url)
@@ -1172,6 +1242,46 @@ class MultiThreadDownloadEngine(
         var lastFlushTime = SystemClock.elapsedRealtime()
         var completed = false
         var markedActive = false
+        var buffered = 0
+        var writeFailed = false
+        val readArray = workerBuffer.readArray
+        val directBuffer = workerBuffer.directBuffer
+
+        fun flushPendingBufferSync(): Boolean {
+            if (buffered <= 0 || writeFailed || !writer.isOpen) return false
+            val writeExpectedLength = chunkState.currentTotalBytes()
+            val bytesToWrite = if (writeExpectedLength > 0L) {
+                val remaining = writeExpectedLength - chunkDownloaded
+                if (remaining <= 0L) {
+                    buffered = 0
+                    return true
+                }
+                minOf(buffered.toLong(), remaining).toInt()
+            } else {
+                buffered
+            }
+
+            val writeOffset = chunkState.startByte + chunkDownloaded
+            directBuffer.clear()
+            directBuffer.put(readArray, 0, bytesToWrite)
+            directBuffer.flip()
+
+            try {
+                writer.writeAt(directBuffer, writeOffset)
+            } catch (e: IOException) {
+                writeFailed = true
+                StorageSpaceGuard.rethrowIfNoSpace(context, e)
+                throw e
+            }
+
+            buffered = 0
+            chunkDownloaded += bytesToWrite
+            chunkState.downloadedBytes.set(chunkDownloaded)
+            totalDownloadedAtomic.addAndGet(bytesToWrite.toLong())
+
+            val postExpectedLength = chunkState.currentTotalBytes()
+            return postExpectedLength > 0L && chunkDownloaded >= postExpectedLength
+        }
 
         try {
             call.execute().use { response ->
@@ -1186,7 +1296,6 @@ class MultiThreadDownloadEngine(
                 ) {
                     val rollback = chunkDownloaded
                     chunkDownloaded = 0L
-                    startPosition = 0L
                     totalDownloadedAtomic.addAndGet(-rollback)
                     chunkState.downloadedBytes.set(0L)
                     lastFlushedBytes = 0L
@@ -1204,86 +1313,89 @@ class MultiThreadDownloadEngine(
 
                 var shortenedAndReachedTarget = false
 
-                // Dedicated RandomAccessFile instance per chunk coroutine
-                RandomAccessFile(tempFile, "rw").use { raf ->
-                    if (shouldTruncateFile) {
-                        raf.setLength(0L)
+                if (shouldTruncateFile) {
+                    writer.truncate(0L)
+                }
+
+                body.byteStream().use { inputStream ->
+                    var firstBytesLogged = false
+                    var lastBufferWriteNano = System.nanoTime()
+
+                    suspend fun flushBufferedAndPersist(): Boolean {
+                        val reachedEnd = flushPendingBufferSync()
+                        lastBufferWriteNano = System.nanoTime()
+                        val now = SystemClock.elapsedRealtime()
+                        val unsavedDelta = chunkDownloaded - lastFlushedBytes
+                        if (now - lastFlushTime >= PROGRESS_FLUSH_INTERVAL_MS ||
+                            unsavedDelta >= PROGRESS_FLUSH_BYTE_THRESHOLD
+                        ) {
+                            repository.updateChunkProgress(
+                                chunkId = chunkState.chunkId,
+                                downloadedBytes = chunkDownloaded,
+                                isCompleted = false
+                            )
+                            lastFlushedBytes = chunkDownloaded
+                            lastFlushTime = now
+                        }
+                        return reachedEnd
                     }
-                    raf.seek(startPosition)
 
-                    body.byteStream().use { inputStream ->
-                        val buffer = ByteArray(READ_BUFFER_SIZE)
-                        var firstBytesLogged = false
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
 
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
+                        // Re-check dynamic upper bound in case another worker stole the tail
+                        val currentExpectedLength = chunkState.currentTotalBytes()
+                        if (currentExpectedLength > 0L && chunkDownloaded + buffered >= currentExpectedLength) {
+                            flushBufferedAndPersist()
+                            shortenedAndReachedTarget = chunkState.dynamicEndByte.get() < requestedEndByte
+                            break
+                        }
 
-                            // Re-check dynamic upper bound in case another worker stole the tail
-                            val currentExpectedLength = chunkState.currentTotalBytes()
-                            if (currentExpectedLength > 0L && chunkDownloaded >= currentExpectedLength) {
+                        val maxRead = if (currentExpectedLength > 0L) {
+                            val remainingBeforeRead = currentExpectedLength - (chunkDownloaded + buffered)
+                            minOf((readArray.size - buffered).toLong(), remainingBeforeRead).toInt()
+                        } else {
+                            readArray.size - buffered
+                        }
+
+                        val bytesRead = inputStream.read(readArray, buffered, maxRead)
+                        if (bytesRead == -1) {
+                            if (flushBufferedAndPersist()) {
                                 shortenedAndReachedTarget = chunkState.dynamicEndByte.get() < requestedEndByte
-                                break
                             }
+                            break
+                        }
+                        if (bytesRead == 0) continue
 
-                            val bytesRead = inputStream.read(buffer)
-                            if (bytesRead == -1) break
+                        if (!firstBytesLogged) {
+                            firstBytesLogged = true
+                            onFirstByte()
+                        }
 
-                            // Re-check bound again after blocking socket read before writing
-                            val writeExpectedLength = chunkState.currentTotalBytes()
-                            val bytesToWrite = if (writeExpectedLength > 0L) {
-                                val remaining = writeExpectedLength - chunkDownloaded
-                                if (remaining <= 0L) {
-                                    shortenedAndReachedTarget = chunkState.dynamicEndByte.get() < requestedEndByte
-                                    break
-                                }
-                                minOf(bytesRead.toLong(), remaining).toInt()
-                            } else {
-                                bytesRead
-                            }
+                        bandwidthLimiter.acquire(bytesRead)
+                        currentCoroutineContext().ensureActive()
 
-                            bandwidthLimiter.acquire(bytesToWrite)
-                            currentCoroutineContext().ensureActive()
+                        buffered += bytesRead
 
-                            try {
-                                raf.write(buffer, 0, bytesToWrite)
-                            } catch (e: IOException) {
-                                StorageSpaceGuard.rethrowIfNoSpace(context, e)
-                                throw e
-                            }
-                            chunkDownloaded += bytesToWrite
-                            chunkState.downloadedBytes.set(chunkDownloaded)
-                            totalDownloadedAtomic.addAndGet(bytesToWrite.toLong())
+                        val postReadExpectedLength = chunkState.currentTotalBytes()
+                        val reachedTarget = postReadExpectedLength > 0L &&
+                            (chunkDownloaded + buffered) >= postReadExpectedLength
+                        val bufferFull = buffered >= readArray.size
+                        val flushWindowElapsed =
+                            (System.nanoTime() - lastBufferWriteNano) >= WRITE_COALESCE_MAX_WAIT_NS
 
-                            if (!firstBytesLogged) {
-                                firstBytesLogged = true
-                                onFirstByte()
-                            }
-
-                            val now = SystemClock.elapsedRealtime()
-                            val unsavedDelta = chunkDownloaded - lastFlushedBytes
-                            if (now - lastFlushTime >= PROGRESS_FLUSH_INTERVAL_MS ||
-                                unsavedDelta >= PROGRESS_FLUSH_BYTE_THRESHOLD
-                            ) {
-                                repository.updateChunkProgress(
-                                    chunkId = chunkState.chunkId,
-                                    downloadedBytes = chunkDownloaded,
-                                    isCompleted = false
-                                )
-                                lastFlushedBytes = chunkDownloaded
-                                lastFlushTime = now
-                            }
-
-                            val postExpectedLength = chunkState.currentTotalBytes()
-                            if (postExpectedLength > 0L && chunkDownloaded >= postExpectedLength) {
+                        if (bufferFull || reachedTarget || flushWindowElapsed) {
+                            val reachedEnd = flushBufferedAndPersist()
+                            if (reachedEnd) {
                                 shortenedAndReachedTarget = chunkState.dynamicEndByte.get() < requestedEndByte
                                 break
                             }
                         }
+                    }
 
-                        if (shortenedAndReachedTarget) {
-                            // Abort the remaining stolen tail on the socket so OkHttp doesn't drain it
-                            call.cancel()
-                        }
+                    if (shortenedAndReachedTarget) {
+                        // Abort the remaining stolen tail on the socket so OkHttp doesn't drain it
+                        call.cancel()
                     }
                 }
 
@@ -1322,6 +1434,10 @@ class MultiThreadDownloadEngine(
                 activeThreadsAtomic.decrementAndGet()
             }
             withContext(NonCancellable) {
+                // Flush any remaining buffered network bytes on pause/cancellation so zero progress is lost
+                if (buffered > 0 && !writeFailed && writer.isOpen) {
+                    runCatching { flushPendingBufferSync() }
+                }
                 // Serialize completion & bounds persistence with tryStealChunkLocked so a donor's isCompleted=true is never overwritten
                 stateLock.withLock {
                     val lockedEnd = chunkState.dynamicEndByte.get()
@@ -1452,7 +1568,8 @@ class MultiThreadDownloadEngine(
         val supportsRange: Boolean,
         val fileName: String,
         val mimeType: String,
-        val targetThreads: Int
+        val targetThreads: Int,
+        val isResuming: Boolean
     )
 
     companion object {
@@ -1474,7 +1591,7 @@ class MultiThreadDownloadEngine(
         private const val DEBUG_TAG = "SDM_DEBUG"
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val PROGRESS_FLUSH_BYTE_THRESHOLD = 256L * 1024L // 256 KB
-        private const val READ_BUFFER_SIZE = 16 * 1024 // 16 KB
+        private const val WRITE_COALESCE_MAX_WAIT_NS = 100L * 1_000_000L // 100 ms
         private const val RAMP_UP_INTERVAL_MS = 600L
         private const val SCALE_DOWN_SHORT_RETRIES = 1
         private const val RETRY_BASE_DELAY_MS = 1000L

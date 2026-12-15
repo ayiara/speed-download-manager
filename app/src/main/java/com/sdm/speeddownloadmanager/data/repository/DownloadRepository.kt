@@ -7,6 +7,7 @@ import com.sdm.speeddownloadmanager.data.local.DownloadDao
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.local.HlsSegmentEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DirectPositionalWriter
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
@@ -425,6 +426,21 @@ class DownloadRepository(
                 }
             }
         }
+        val ctx = appContext
+        val exporter = fileExporter
+        if (ctx != null && exporter != null) {
+            runCatching {
+                val staging = exporter.createDirectStagingFile(ctx, taskId)
+                if (staging.exists()) {
+                    staging.delete()
+                }
+            }
+            DirectPositionalWriter.cleanupLegacyPartFiles(
+                stagingDir = exporter.getTempDownloadsDir(ctx),
+                taskId = taskId,
+                tempFilePath = task?.tempFilePath
+            )
+        }
         deleteHlsTaskDirectory(taskId, task?.tempFilePath)
         downloadDao.deleteTaskById(taskId)
         clearRuntimeMetrics(taskId)
@@ -464,8 +480,8 @@ class DownloadRepository(
                         }
                     }
                 }
-                entry.isFile && (name.endsWith(".part") || name.endsWith(".tmp")) -> {
-                    val taskId = PART_TASK_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                entry.isFile && (name.endsWith(".part") || name.endsWith(".tmp") || name.contains(".part_")) -> {
+                    val taskId = extractTaskIdFromStagingFileName(name)
                     if (taskId == null || taskId !in validTaskIds) {
                         if (runCatching { entry.delete() }.getOrDefault(false)) {
                             removedCount++
@@ -627,7 +643,16 @@ class DownloadRepository(
     companion object {
         private const val TAG = "SDM_REPO"
         private val PART_TASK_ID_REGEX = Regex("^task_(\\d+)_.*\\.(?:part|tmp)$")
+        private val SDM_STAGING_TASK_ID_REGEX = Regex("^(\\d+)\\.sdm\\.part$")
+        private val LEGACY_CHUNK_PART_REGEX = Regex("^(?:task_)?(\\d+)(?:_.*)?\\.part_\\d+$")
         const val MAX_SPEED_HISTORY_SAMPLES = 30
+
+        internal fun extractTaskIdFromStagingFileName(name: String): Long? {
+            PART_TASK_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            SDM_STAGING_TASK_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            LEGACY_CHUNK_PART_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()?.let { return it }
+            return null
+        }
 
         fun inferFileNameFromUrl(url: String): String {
             val parsed = runCatching { url.toUri() }.getOrNull()
