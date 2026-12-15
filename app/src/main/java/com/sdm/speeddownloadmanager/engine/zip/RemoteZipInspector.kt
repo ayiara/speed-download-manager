@@ -21,8 +21,10 @@ import java.nio.charset.StandardCharsets
  * and standard ZIP + ZIP64 Central Directory structures.
  */
 class RemoteZipInspector(
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
+    private fun resolveClient(): OkHttpClient = clientProvider?.invoke() ?: okHttpClient
 
     private data class InitialProbe(
         val finalUrl: String,
@@ -149,7 +151,7 @@ class RemoteZipInspector(
             .applyHeaders(cookie, referer, userAgent)
             .build()
 
-        val call = okHttpClient.newCall(rangeReq)
+        val call = resolveClient().newCall(rangeReq)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -272,7 +274,7 @@ class RemoteZipInspector(
             .applyHeaders(cookie, referer, userAgent)
             .build()
 
-        val call = okHttpClient.newCall(headReq)
+        val call = resolveClient().newCall(headReq)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -309,7 +311,7 @@ class RemoteZipInspector(
             .applyHeaders(cookie, referer, userAgent)
             .build()
 
-        val call = okHttpClient.newCall(request)
+        val call = resolveClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }

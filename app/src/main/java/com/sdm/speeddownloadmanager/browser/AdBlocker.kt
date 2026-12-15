@@ -4,6 +4,7 @@ import android.content.Intent
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.core.net.toUri
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
 import java.util.Locale
@@ -432,6 +433,40 @@ object AdBlocker {
 
     private val whitelistedDomains: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    @Volatile
+    private var customBlockedHosts: Set<String> = emptySet()
+
+    @Volatile
+    private var customExceptionHosts: Set<String> = emptySet()
+
+    fun builtInRuleCount(): Int =
+        AD_HOSTS.size + AD_URL_PATTERNS.size + AD_PATH_REGEX_PATTERNS.size
+
+    fun customBlockedDomainCount(): Int = customBlockedHosts.size
+
+    fun customExceptionDomainCount(): Int = customExceptionHosts.size
+
+    fun updateCustomFilterRules(
+        blockedDomains: Set<String>,
+        exceptionDomains: Set<String>
+    ) {
+        val normalizedBlocked = blockedDomains.mapNotNull { AdBlockRuleParser.normalizeDomain(it) }.toHashSet()
+        val normalizedAllowed = exceptionDomains.mapNotNull { AdBlockRuleParser.normalizeDomain(it) }.toHashSet()
+        customBlockedHosts = normalizedBlocked
+        customExceptionHosts = normalizedAllowed
+    }
+
+    fun clearCustomFilterRules() {
+        customBlockedHosts = emptySet()
+        customExceptionHosts = emptySet()
+    }
+
+    fun isExceptionHost(rawHost: String): Boolean {
+        val exceptions = customExceptionHosts
+        if (exceptions.isEmpty()) return false
+        return AdBlockRuleParser.matchesHostSet(rawHost, exceptions)
+    }
+
     fun updateWhitelistedDomains(domains: Set<String>) {
         val normalized = domains.mapNotNull { normalizeWhitelistDomain(it) }.toSet()
         whitelistedDomains.clear()
@@ -525,6 +560,7 @@ object AdBlocker {
 
         val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (isExceptionHost(host)) return false
         if (isAdHost(host)) return true
 
         val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
@@ -572,8 +608,12 @@ object AdBlocker {
 
     /**
      * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`.
+     * Ketika [pageUrl] termasuk dalam daftar whitelist situs, seluruh pemblokiran dilewati.
      */
-    fun shouldBlockResource(url: String): Boolean = isAdUrl(url)
+    fun shouldBlockResource(url: String, pageUrl: String? = null): Boolean {
+        if (!pageUrl.isNullOrBlank() && isDomainWhitelisted(pageUrl)) return false
+        return isAdUrl(url)
+    }
 
     /**
      * Mendeteksi pola redirect popunder, affiliate, atau token spam agresif
@@ -850,18 +890,22 @@ object AdBlocker {
     }
 
     /**
-     * Lookup cepat O(jumlah label domain) pada HashSet AD_HOSTS.
+     * Lookup cepat O(jumlah label domain) pada HashSet AD_HOSTS + customBlockedHosts,
+     * dengan prioritas penuh bagi aturan pengecualian (`@@||domain^`).
      */
     fun isAdHost(rawHost: String): Boolean {
         val host = rawHost.lowercase(Locale.US).trim('.')
         if (host.isEmpty()) return false
-        if (host in AD_HOSTS) return true
+        if (isExceptionHost(host)) return false
+
+        val customBlocked = customBlockedHosts
+        if (host in AD_HOSTS || host in customBlocked) return true
         if (host.startsWith("adservice.google.") && GOOGLE_HOST_REGEX.matches(host)) return true
 
         var dotIndex = host.indexOf('.')
         while (dotIndex != -1 && dotIndex < host.length - 1) {
             val suffix = host.substring(dotIndex + 1)
-            if (suffix in AD_HOSTS) return true
+            if (suffix in AD_HOSTS || suffix in customBlocked) return true
             dotIndex = host.indexOf('.', dotIndex + 1)
         }
         return false

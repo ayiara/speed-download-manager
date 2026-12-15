@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
@@ -219,6 +220,7 @@ fun DetailedSpeedSparkline(
     currentSpeedBps: Long,
     etaSeconds: Long?,
     modifier: Modifier = Modifier,
+    peakSpeedBps: Long = 0L,
     chartHeight: Dp = 88.dp
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
@@ -227,9 +229,9 @@ fun DetailedSpeedSparkline(
     val cache = remember { SparklineDrawCache() }
     val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
 
-    val stats = remember(samplesBps, currentSpeedBps) {
+    val stats = remember(samplesBps, currentSpeedBps, peakSpeedBps) {
         val nonZero = samplesBps.filter { it > 0L }
-        val peak = maxOf(samplesBps.maxOrNull() ?: 0L, currentSpeedBps)
+        val peak = maxOf(peakSpeedBps, samplesBps.maxOrNull() ?: 0L, currentSpeedBps)
         val avg = if (nonZero.isNotEmpty()) {
             nonZero.sum() / nonZero.size
         } else {
@@ -237,39 +239,43 @@ fun DetailedSpeedSparkline(
         }
         peak to avg
     }
-    val (peakBps, avgBps) = stats
+    val (resolvedPeakBps, avgBps) = stats
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Key numeric telemetry header row (all tabular numerals)
+        // Key numeric telemetry header row (fixed-width columns + single-line tabular numerals to prevent relayout jitter)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TelemetryStatColumn(
                 label = stringResource(R.string.sparkline_current),
                 value = FormatUtils.formatSpeed(currentSpeedBps),
                 valueColor = MaterialTheme.colorScheme.primary,
-                emphasize = true
+                emphasize = true,
+                modifier = Modifier.weight(1.15f)
             )
             TelemetryStatColumn(
                 label = stringResource(R.string.sparkline_peak),
-                value = FormatUtils.formatSpeed(peakBps),
-                valueColor = MaterialTheme.colorScheme.onSurface
+                value = FormatUtils.formatSpeed(resolvedPeakBps),
+                valueColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
             )
             TelemetryStatColumn(
                 label = stringResource(R.string.sparkline_avg),
                 value = FormatUtils.formatSpeed(avgBps),
-                valueColor = MaterialTheme.colorScheme.onSurface
+                valueColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
             )
             TelemetryStatColumn(
                 label = stringResource(R.string.sparkline_eta),
                 value = FormatUtils.formatEta(etaSeconds, FormatUtils.currentLocale()),
                 valueColor = MaterialTheme.colorScheme.onSurface,
-                horizontalAlignment = Alignment.End
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.weight(0.85f)
             )
         }
 
@@ -417,17 +423,22 @@ private fun TelemetryStatColumn(
     label: String,
     value: String,
     valueColor: Color,
+    modifier: Modifier = Modifier,
     emphasize: Boolean = false,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start
 ) {
     Column(
+        modifier = modifier,
         horizontalAlignment = horizontalAlignment,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = value,
@@ -437,7 +448,10 @@ private fun TelemetryStatColumn(
                 MaterialTheme.typography.labelLarge.tabular()
             },
             fontWeight = if (emphasize) FontWeight.Bold else FontWeight.SemiBold,
-            color = valueColor
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

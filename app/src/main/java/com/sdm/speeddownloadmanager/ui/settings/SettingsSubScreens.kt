@@ -1,9 +1,15 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,11 +29,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,18 +75,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
+import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.NumericStepperRow
+import com.sdm.speeddownloadmanager.ui.ProxyTestUiState
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.BackupManager
 import kotlinx.coroutines.delay
 
 private data class SpeedPreset(val label: String, val kbps: Int)
@@ -93,12 +113,16 @@ private val SPEED_LIMIT_PRESETS = listOf(
 @Composable
 fun ConnectionsSettingsScreen(
     settings: AppSettings,
+    proxyTestState: ProxyTestUiState,
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onDefaultThreadCountChange: (Int) -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
+    onSaveProxyConfig: (ProxyConfig) -> Unit,
+    onTestProxyConnection: (ProxyConfig) -> Unit,
+    onClearProxyTestState: () -> Unit,
     onMaxRetriesChange: (Int) -> Unit,
     onConnectTimeoutChange: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -113,7 +137,8 @@ fun ConnectionsSettingsScreen(
                 SettingsHighlightKeys.THREADS -> 0
                 SettingsHighlightKeys.CONCURRENT -> 1
                 SettingsHighlightKeys.SPEED_LIMIT -> 2
-                SettingsHighlightKeys.ADVANCED_CONNECTION -> 3
+                SettingsHighlightKeys.PROXY -> 3
+                SettingsHighlightKeys.ADVANCED_CONNECTION -> 4
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -348,7 +373,19 @@ fun ConnectionsSettingsScreen(
                 }
             }
 
-            // Card 4: Advanced Connection Settings (Retry limit & Timeout)
+            // Card 4: Proxy Server Configuration
+            item(key = SettingsHighlightKeys.PROXY) {
+                ProxySettingsCard(
+                    savedConfig = settings.proxyConfig,
+                    proxyTestState = proxyTestState,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.PROXY,
+                    onSaveProxyConfig = onSaveProxyConfig,
+                    onTestProxyConnection = onTestProxyConnection,
+                    onClearProxyTestState = onClearProxyTestState
+                )
+            }
+
+            // Card 5: Advanced Connection Settings (Retry limit & Timeout)
             item(key = SettingsHighlightKeys.ADVANCED_CONNECTION) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSectionLabel(text = stringResource(R.string.settings_advanced_toggle))
@@ -397,6 +434,301 @@ fun ConnectionsSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ProxySettingsCard(
+    savedConfig: ProxyConfig,
+    proxyTestState: ProxyTestUiState,
+    isHighlighted: Boolean,
+    onSaveProxyConfig: (ProxyConfig) -> Unit,
+    onTestProxyConnection: (ProxyConfig) -> Unit,
+    onClearProxyTestState: () -> Unit
+) {
+    var selectedType by remember(savedConfig.type) { mutableStateOf(savedConfig.type) }
+    var hostInput by remember(savedConfig.host) { mutableStateOf(savedConfig.host) }
+    var portInput by remember(savedConfig.port) {
+        mutableStateOf(if (savedConfig.port > 0) savedConfig.port.toString() else "")
+    }
+    var usernameInput by remember(savedConfig.username) { mutableStateOf(savedConfig.username) }
+    var passwordInput by remember(savedConfig.password) { mutableStateOf(savedConfig.password) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var hostError by remember { mutableStateOf<String?>(null) }
+    var portError by remember { mutableStateOf<String?>(null) }
+
+    val hostErrorMsg = stringResource(R.string.settings_proxy_error_host)
+    val portErrorMsg = stringResource(R.string.settings_proxy_error_port)
+
+    fun buildCurrentConfig(): ProxyConfig {
+        val parsedPort = portInput.trim().toIntOrNull() ?: 0
+        return ProxyConfig(
+            type = selectedType,
+            host = hostInput.trim(),
+            port = parsedPort,
+            username = usernameInput.trim(),
+            password = passwordInput
+        )
+    }
+
+    fun validateFields(): ProxyConfig? {
+        val cfg = buildCurrentConfig()
+        if (!cfg.isEnabled) {
+            hostError = null
+            portError = null
+            return cfg
+        }
+        hostError = if (!cfg.isHostValid) hostErrorMsg else null
+        portError = if (!cfg.isPortValid) portErrorMsg else null
+        return if (cfg.isValid) cfg else null
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel(text = stringResource(R.string.settings_proxy_section))
+        SettingsGroupCard(
+            isHighlighted = isHighlighted,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VpnLock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_proxy_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_proxy_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                val proxyTypes = listOf(ProxyType.NONE, ProxyType.HTTP, ProxyType.SOCKS5)
+                val segmentedColors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    proxyTypes.forEachIndexed { index, type ->
+                        val label = when (type) {
+                            ProxyType.NONE -> stringResource(R.string.settings_proxy_type_none)
+                            ProxyType.HTTP -> stringResource(R.string.settings_proxy_type_http)
+                            ProxyType.SOCKS5 -> stringResource(R.string.settings_proxy_type_socks5)
+                        }
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = proxyTypes.size
+                            ),
+                            onClick = {
+                                selectedType = type
+                                hostError = null
+                                portError = null
+                                onClearProxyTestState()
+                                if (type == ProxyType.NONE && savedConfig.isEnabled) {
+                                    onSaveProxyConfig(buildCurrentConfig().copy(type = ProxyType.NONE))
+                                } else if (type != ProxyType.NONE && portInput.isBlank()) {
+                                    portInput = if (type == ProxyType.SOCKS5) {
+                                        ProxyConfig.DEFAULT_SOCKS_PORT.toString()
+                                    } else {
+                                        ProxyConfig.DEFAULT_HTTP_PORT.toString()
+                                    }
+                                }
+                            },
+                            selected = selectedType == type,
+                            colors = segmentedColors
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = selectedType != ProxyType.NONE) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            OutlinedTextField(
+                                value = hostInput,
+                                onValueChange = {
+                                    hostInput = it
+                                    hostError = null
+                                    onClearProxyTestState()
+                                },
+                                label = { Text(stringResource(R.string.settings_proxy_host_label)) },
+                                placeholder = { Text(stringResource(R.string.settings_proxy_host_placeholder)) },
+                                singleLine = true,
+                                isError = hostError != null,
+                                supportingText = hostError?.let { err -> { Text(err) } },
+                                colors = SdmTheme.outlinedTextFieldColors(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = portInput,
+                                onValueChange = { input ->
+                                    portInput = input.filter { it.isDigit() }.take(5)
+                                    portError = null
+                                    onClearProxyTestState()
+                                },
+                                label = { Text(stringResource(R.string.settings_proxy_port_label)) },
+                                singleLine = true,
+                                isError = portError != null,
+                                supportingText = portError?.let { err -> { Text(err) } },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                colors = SdmTheme.outlinedTextFieldColors(),
+                                modifier = Modifier.width(116.dp)
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = usernameInput,
+                            onValueChange = {
+                                usernameInput = it
+                                onClearProxyTestState()
+                            },
+                            label = { Text(stringResource(R.string.settings_proxy_username_label)) },
+                            singleLine = true,
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = {
+                                passwordInput = it
+                                onClearProxyTestState()
+                            },
+                            label = { Text(stringResource(R.string.settings_proxy_password_label)) },
+                            singleLine = true,
+                            visualTransformation = if (passwordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(R.string.cd_toggle_password_visibility)
+                                    )
+                                }
+                            },
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val valid = validateFields() ?: return@OutlinedButton
+                                    onTestProxyConnection(valid)
+                                },
+                                enabled = proxyTestState !is ProxyTestUiState.Testing,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (proxyTestState is ProxyTestUiState.Testing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.settings_proxy_testing))
+                                } else {
+                                    Text(stringResource(R.string.settings_proxy_test_button))
+                                }
+                            }
+
+                            Button(
+                                onClick = {
+                                    val valid = validateFields() ?: return@Button
+                                    onSaveProxyConfig(valid)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_proxy_save_button))
+                            }
+                        }
+
+                        when (proxyTestState) {
+                            is ProxyTestUiState.Success -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SdmTheme.colors.successContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_proxy_test_success,
+                                            proxyTestState.latencyMs,
+                                            proxyTestState.statusCode
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall.tabular(),
+                                        color = SdmTheme.colors.onSuccessContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            is ProxyTestUiState.Failure -> {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.settings_proxy_test_failed,
+                                            proxyTestState.errorMessage
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
+                            ProxyTestUiState.Idle,
+                            ProxyTestUiState.Testing -> Unit
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -585,6 +917,7 @@ fun AppearanceLanguageSettingsScreen(
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onAmoledBlackChange: (Boolean) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     modifier: Modifier = Modifier
@@ -597,6 +930,7 @@ fun AppearanceLanguageSettingsScreen(
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.THEME,
+                SettingsHighlightKeys.AMOLED_BLACK,
                 SettingsHighlightKeys.DYNAMIC_COLOR -> 0
                 SettingsHighlightKeys.LANGUAGE -> 1
                 else -> -1
@@ -665,6 +999,16 @@ fun AppearanceLanguageSettingsScreen(
                             }
                         }
                     }
+
+                    SettingsGroupDivider()
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_amoled_black),
+                        subtitle = stringResource(R.string.settings_amoled_black_desc),
+                        checked = settings.amoledBlack,
+                        onCheckedChange = onAmoledBlackChange,
+                        enabled = settings.themeMode != AppThemeMode.LIGHT,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.AMOLED_BLACK
+                    )
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         SettingsGroupDivider()
@@ -738,6 +1082,7 @@ fun BrowserPrivacySettingsScreen(
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onAdBlockerDefaultChange: (Boolean) -> Unit,
+    onOpenAdBlockManagement: () -> Unit,
     onRemoveWhitelistDomain: (String) -> Unit,
     onClearWhitelist: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
@@ -792,6 +1137,49 @@ fun BrowserPrivacySettingsScreen(
                         onCheckedChange = onAdBlockerDefaultChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_DEFAULT
                     )
+
+                    SettingsGroupDivider()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenAdBlockManagement)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_adblock_manage_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_adblock_manage_desc,
+                                    settings.adBlockerSubscriptions.size,
+                                    settings.adBlockerManualRules.size,
+                                    settings.adBlockerWhitelistedDomains.size
+                                ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
 
                     SettingsGroupDivider()
 
@@ -928,9 +1316,16 @@ fun StorageDataSettingsScreen(
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
+    onCustomDownloadFolderSelected: (Uri) -> Unit,
+    onResetCustomDownloadFolder: () -> Unit,
     onAutoCategorizeChange: (Boolean) -> Unit,
+    onExportBackupToUri: (Uri) -> Unit,
+    onInspectBackupFromUri: (Uri) -> Unit,
+    onConfirmPendingRestore: () -> Unit,
+    onDismissPendingRestore: () -> Unit,
     onCleanCacheClick: () -> Unit,
     onResetDefaults: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -938,15 +1333,48 @@ fun StorageDataSettingsScreen(
     val listState = rememberLazyListState()
     var activeHighlight by remember { mutableStateOf(highlightKey) }
     var showResetDialog by remember { mutableStateOf(false) }
+    val folderPickerErrorMsg = stringResource(R.string.settings_download_folder_picker_error)
+    val backupPickerErrorMsg = stringResource(R.string.settings_backup_picker_error)
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onCustomDownloadFolderSelected(treeUri)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportBackupToUri(uri)
+        }
+    }
+
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectBackupFromUri(uri)
+        }
+    }
+
+    val isCustomFolderActive = !settings.customDownloadTreeUri.isNullOrBlank()
+    val activeFolderLabel = settings.customDownloadFolderLabel
+        ?.takeIf { isCustomFolderActive && it.isNotBlank() }
+        ?: stringResource(R.string.settings_download_folder_default_path)
 
     LaunchedEffect(highlightKey) {
         if (highlightKey != null) {
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.INTERNAL_STORAGE -> 0
-                SettingsHighlightKeys.AUTO_FOLDERS,
-                SettingsHighlightKeys.CLEAR_CACHE -> 1
-                SettingsHighlightKeys.RESET_DEFAULTS -> 2
+                SettingsHighlightKeys.DOWNLOAD_FOLDER,
+                SettingsHighlightKeys.AUTO_FOLDERS -> 1
+                SettingsHighlightKeys.BACKUP_RESTORE -> 2
+                SettingsHighlightKeys.CLEAR_CACHE -> 3
+                SettingsHighlightKeys.RESET_DEFAULTS -> 4
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1033,29 +1461,281 @@ fun StorageDataSettingsScreen(
                 }
             }
 
-            // Card 2: Auto-categorize folders + Clear cache & temp files
-            item(key = SettingsHighlightKeys.CLEAR_CACHE) {
+            // Card 2: Download Folder (SAF) + Auto-categorize folders
+            item(key = SettingsHighlightKeys.DOWNLOAD_FOLDER) {
                 SettingsGroupCard(
-                    isHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_CACHE
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.DOWNLOAD_FOLDER
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_download_folder_title),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (isCustomFolderActive) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHighest
+                                        }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (isCustomFolderActive) {
+                                                    R.string.settings_download_folder_custom_badge
+                                                } else {
+                                                    R.string.settings_download_folder_default_badge
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isCustomFolderActive) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = activeFolderLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching { folderPickerLauncher.launch(null) }
+                                        .onFailure {
+                                            onShowMessage(folderPickerErrorMsg)
+                                        }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_download_folder_choose),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (isCustomFolderActive) {
+                                OutlinedButton(
+                                    onClick = onResetCustomDownloadFolder,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.settings_download_folder_reset),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsGroupDivider()
+
                     SettingSwitchRow(
                         title = stringResource(R.string.settings_auto_categorize),
-                        subtitle = if (settings.autoCategorizeFolders) {
-                            stringResource(R.string.settings_auto_categorize_on)
-                        } else {
-                            stringResource(R.string.settings_auto_categorize_off)
+                        subtitle = when {
+                            isCustomFolderActive && settings.autoCategorizeFolders ->
+                                stringResource(
+                                    R.string.settings_auto_categorize_custom_on,
+                                    activeFolderLabel
+                                )
+                            isCustomFolderActive && !settings.autoCategorizeFolders ->
+                                stringResource(
+                                    R.string.settings_auto_categorize_custom_off,
+                                    activeFolderLabel
+                                )
+                            settings.autoCategorizeFolders ->
+                                stringResource(R.string.settings_auto_categorize_on)
+                            else ->
+                                stringResource(R.string.settings_auto_categorize_off)
                         },
                         checked = settings.autoCategorizeFolders,
                         onCheckedChange = onAutoCategorizeChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.AUTO_FOLDERS
                     )
+                }
+            }
 
-                    SettingsGroupDivider()
-
+            // Card 3: JSON Backup & Restore (Settings & Bookmarks)
+            item(key = SettingsHighlightKeys.BACKUP_RESTORE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.BACKUP_RESTORE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SettingsBackupRestore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_title),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        exportBackupLauncher.launch(BackupManager.defaultBackupFileName())
+                                    }.onFailure {
+                                        onShowMessage(backupPickerErrorMsg)
+                                    }
+                                },
+                                enabled = !uiState.isBackupBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (uiState.isBackupBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_backup_busy),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FileUpload,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_backup_export_button),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        restoreBackupLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "*/*")
+                                        )
+                                    }.onFailure {
+                                        onShowMessage(backupPickerErrorMsg)
+                                    }
+                                },
+                                enabled = !uiState.isBackupBusy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FileDownload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_backup_restore_button),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 4: Clear cache & temp files
+            item(key = SettingsHighlightKeys.CLEAR_CACHE) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_CACHE,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilledTonalButton(
@@ -1155,6 +1835,56 @@ fun StorageDataSettingsScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    val pendingRestore = uiState.pendingRestorePayload
+    if (pendingRestore != null) {
+        AlertDialog(
+            onDismissRequest = onDismissPendingRestore,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SettingsBackupRestore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(stringResource(R.string.settings_backup_restore_dialog_title))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_backup_restore_dialog_body,
+                            pendingRestore.presentSettingsCount,
+                            pendingRestore.bookmarks.size
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (pendingRestore.exportedAtUtc.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_backup_restore_dialog_meta,
+                                pendingRestore.exportedAtUtc
+                            ),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onConfirmPendingRestore) {
+                    Text(stringResource(R.string.settings_backup_restore_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissPendingRestore) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showResetDialog) {

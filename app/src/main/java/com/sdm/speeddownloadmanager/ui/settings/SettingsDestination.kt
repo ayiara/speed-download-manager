@@ -9,6 +9,7 @@ enum class SettingsDestination {
     NETWORK_POWER,
     APPEARANCE_LANGUAGE,
     BROWSER_PRIVACY,
+    ADBLOCK_FILTERS,
     STORAGE_DATA,
     ABOUT
 }
@@ -25,20 +26,25 @@ object SettingsHighlightKeys {
     const val THREADS = "threads"
     const val CONCURRENT = "concurrent"
     const val SPEED_LIMIT = "speed_limit"
+    const val PROXY = "proxy"
     const val ADVANCED_CONNECTION = "advanced_connection"
     const val WIFI_ONLY = "wifi_only"
     const val AUTO_RESUME = "auto_resume"
     const val LOW_BATTERY = "low_battery"
     const val BATTERY_OPTIMIZATION = "battery_optimization"
     const val THEME = "theme"
+    const val AMOLED_BLACK = "amoled_black"
     const val DYNAMIC_COLOR = "dynamic_color"
     const val LANGUAGE = "language"
     const val ADBLOCK_DEFAULT = "adblock_default"
+    const val ADBLOCK_FILTERS = "adblock_filters"
     const val ADBLOCK_WHITELIST = "adblock_whitelist"
     const val CLIPBOARD = "clipboard"
     const val NOTIFICATION_SOUND = "notification_sound"
     const val INTERNAL_STORAGE = "internal_storage"
+    const val DOWNLOAD_FOLDER = "download_folder"
     const val AUTO_FOLDERS = "auto_folders"
+    const val BACKUP_RESTORE = "backup_restore"
     const val CLEAR_CACHE = "clear_cache"
     const val RESET_DEFAULTS = "reset_defaults"
     const val CHECK_UPDATES = "check_updates"
@@ -69,6 +75,13 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
         keywords = listOf("speed", "kecepatan", "limit", "limiter", "batas", "bandwidth", "throttle", "kbps", "mbps", "unlimited")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.PROXY,
+        titleRes = R.string.settings_proxy_title,
+        categoryTitleRes = R.string.settings_hub_connections_title,
+        destination = SettingsDestination.CONNECTIONS,
+        keywords = listOf("proxy", "socks", "socks5", "http", "host", "port", "auth", "tunnel", "server")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.ADVANCED_CONNECTION,
@@ -117,6 +130,13 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("theme", "tema", "dark", "gelap", "light", "terang", "mode", "appearance", "tampilan", "system", "sistem")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.AMOLED_BLACK,
+        titleRes = R.string.settings_amoled_black,
+        categoryTitleRes = R.string.settings_hub_appearance_title,
+        destination = SettingsDestination.APPEARANCE_LANGUAGE,
+        keywords = listOf("amoled", "oled", "black", "hitam", "pekat", "pure black", "dark", "gelap", "theme", "tema", "battery", "baterai")
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.DYNAMIC_COLOR,
         titleRes = R.string.settings_dynamic_color,
         categoryTitleRes = R.string.settings_hub_appearance_title,
@@ -140,11 +160,18 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("adblock", "adblocker", "ads", "iklan", "popup", "pop-up", "browser", "privacy", "privasi", "tracker")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.ADBLOCK_FILTERS,
+        titleRes = R.string.settings_adblock_manage_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.ADBLOCK_FILTERS,
+        keywords = listOf("adblock", "filter", "list", "lists", "subscription", "easylist", "hosts", "rules", "aturan", "daftar", "blokir", "iklan")
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.ADBLOCK_WHITELIST,
         titleRes = R.string.settings_whitelist_title,
         categoryTitleRes = R.string.settings_hub_browser_title,
-        destination = SettingsDestination.BROWSER_PRIVACY,
-        keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow")
+        destination = SettingsDestination.ADBLOCK_FILTERS,
+        keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow", "pause", "jeda")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLIPBOARD,
@@ -170,11 +197,25 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("storage", "penyimpanan", "disk", "space", "ruang", "free", "tersisa", "internal", "memory")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.DOWNLOAD_FOLDER,
+        titleRes = R.string.settings_download_folder_title,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("folder", "directory", "direktori", "saf", "sd card", "kartu sd", "custom", "kustom", "path", "lokasi", "download", "unduhan", "save", "simpan")
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.AUTO_FOLDERS,
         titleRes = R.string.settings_auto_categorize,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
         keywords = listOf("folder", "folders", "category", "categorize", "kategori", "downloads", "direktori", "otomatis")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.BACKUP_RESTORE,
+        titleRes = R.string.settings_backup_restore_title,
+        categoryTitleRes = R.string.settings_hub_storage_title,
+        destination = SettingsDestination.STORAGE_DATA,
+        keywords = listOf("backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor", "import", "impor", "json", "bookmark", "bookmarks", "markah", "settings", "pengaturan")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLEAR_CACHE,

@@ -24,6 +24,15 @@ data class HlsAudioRendition(
     val uri: String? = null,
 )
 
+data class HlsSubtitleRendition(
+    val groupId: String,
+    val name: String,
+    val language: String? = null,
+    val isDefault: Boolean = false,
+    val autoSelect: Boolean = false,
+    val uri: String? = null,
+)
+
 data class HlsVariant(
     val url: String,
     val resolution: String?,
@@ -139,6 +148,7 @@ sealed class HlsInspectionResult {
         override val playlistUrl: String,
         val variants: List<HlsVariant>,
         val audioRenditions: List<HlsAudioRendition> = emptyList(),
+        val subtitleRenditions: List<HlsSubtitleRendition> = emptyList(),
         val totalDurationSeconds: Double? = null,
         val isLiveStream: Boolean = false,
     ) : HlsInspectionResult()

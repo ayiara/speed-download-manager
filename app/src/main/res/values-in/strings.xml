@@ -63,6 +63,7 @@
     <string name="status_cancelled">Dibatalkan</string>
 
     <string name="card_merging_video">Menggabungkan video…</string>
+    <string name="card_merging_video_progress">Menggabungkan video… %1$d%%</string>
     <string name="card_connecting">Menghubungkan…</string>
     <string name="card_loading_segments">Memuat segmen • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segmen • %3$s</string>
@@ -226,8 +227,12 @@
 
     <!-- Visual Segment Map -->
     <string name="segment_map_title">Peta segmen</string>
-    <string name="segment_map_legend_active">%1$d blok • %2$d aktif</string>
-    <string name="segment_map_legend_blocks">%1$d blok</string>
+    <string name="segment_map_hls_active">%1$d/%2$d segmen • %3$d aktif</string>
+    <string name="segment_map_hls_merging">%1$d/%2$d segmen • Menggabungkan</string>
+    <string name="segment_map_hls_idle">%1$d/%2$d segmen</string>
+    <string name="segment_map_parts_active">%1$d bagian • %2$d aktif</string>
+    <string name="segment_map_parts_idle">%1$d bagian</string>
+    <string name="segment_map_single_part">1 bagian</string>
 
     <!-- Checksum Verifier -->
     <string name="checksum_title">Verifikasi checksum (SHA-256 / MD5)</string>
@@ -452,7 +457,7 @@
     <string name="settings_storage_free">Penyimpanan internal</string>
     <string name="settings_storage_free_value">%1$s tersisa</string>
     <string name="settings_storage_used">Terpakai %1$s dari %2$s</string>
-    <string name="settings_auto_categorize">Kelompokkan folder otomatis</string>
+    <string name="settings_auto_categorize">Kategorisasi unduhan otomatis</string>
     <string name="settings_auto_categorize_on">Aktif • Disimpan ke Downloads/SpeedDownloadManager/&lt;Kategori&gt;</string>
     <string name="settings_auto_categorize_off">Nonaktif • Semua file disimpan langsung di folder Downloads/</string>
     <string name="settings_clean_cache_button">Bersihkan cache &amp; file sementara</string>
@@ -471,6 +476,8 @@
     <string name="language_english">English</string>
     <string name="language_indonesian">Indonesia</string>
 
+    <string name="settings_amoled_black">Hitam AMOLED</string>
+    <string name="settings_amoled_black_desc">Mode gelap dengan hitam pekat, untuk layar OLED</string>
     <string name="settings_dynamic_color">Warna dinamis Material You</string>
     <string name="settings_dynamic_color_desc">Sesuaikan warna aksen dengan wallpaper (Android 12+).</string>
 
@@ -640,6 +647,7 @@
     <string name="category_archive">Arsip</string>
     <string name="category_app">Aplikasi</string>
     <string name="category_document">Dokumen</string>
+    <string name="category_images">Gambar</string>
     <string name="category_other">Lainnya</string>
 
     <string name="selection_count">%1$d dipilih</string>
@@ -751,8 +759,13 @@
     <string name="error_hls_http_rate_limited">Server membatasi koneksi sementara (HTTP %1$d) pada %2$s</string>
     <string name="error_hls_http_generic">Kesalahan HTTP %1$d saat mengunduh %2$s</string>
     <string name="error_hls_mux_no_segments">Tidak ada segmen video HLS untuk digabungkan</string>
-    <string name="error_hls_mux_empty_output">Output MP4 dari Media3 Transformer kosong</string>
+    <string name="error_hls_mux_empty_output">Remuxer media menghasilkan file MP4 kosong</string>
     <string name="error_hls_mux_segment_missing">File segmen HLS hilang atau kosong: %1$s</string>
+    <string name="error_merge_stalled">Penggabungan video terhenti tanpa progres. Silakan coba lagi.</string>
+    <string name="hls_audio_only_title">Audio saja</string>
+    <string name="hls_audio_only_subtitle">Unduh trek audio saja (.m4a)</string>
+    <string name="hls_audio_only_subtitle_with_label">%1$s • Audio saja (.m4a)</string>
+    <string name="hls_download_m4a">Unduh M4A</string>
     <string name="error_zip_task_not_found">Tugas unduhan tidak ditemukan.</string>
     <string name="error_zip_missing_local_header_offset">Offset local header ZIP tidak ditemukan.</string>
     <string name="error_zip_missing_compressed_size">Ukuran terkompresi ZIP tidak ditemukan.</string>
@@ -768,4 +781,224 @@
     <string name="error_zip_crc_mismatch">Verifikasi CRC32 gagal (diharapkan %1$s, diterima %2$s).</string>
     <string name="error_zip_header_fetch_failed">Gagal mengambil rentang header ZIP: HTTP %1$d</string>
     <string name="error_zip_empty_header_body">Isi respons header ZIP kosong.</string>
+
+    <!-- v1.1.0 Destination Folder Routing -->
+    <string name="dialog_add_destination_label">Folder tujuan</string>
+    <string name="dialog_add_destination_auto">Otomatis (%1$s)</string>
+    <string name="dialog_add_destination_auto_badge">Otomatis</string>
+    <string name="dialog_add_destination_custom_badge">Kustom</string>
+    <string name="dialog_add_destination_root">Downloads (utama)</string>
+    <string name="folder_category_video">Video</string>
+    <string name="folder_category_audio">Audio</string>
+    <string name="folder_category_documents">Dokumen</string>
+    <string name="folder_category_archives">Arsip</string>
+    <string name="folder_category_apks">APK</string>
+    <string name="folder_category_images">Gambar</string>
+    <string name="folder_category_others">Lainnya</string>
+    <string name="detail_destination_folder">Folder tujuan</string>
+
+    <!-- v1.1.0 Batch URL Import Sheet -->
+    <string name="batch_sheet_title">Impor batch</string>
+    <string name="batch_sheet_subtitle">Tempel beberapa URL (satu per baris) atau impor file .txt. Tugas berlebih masuk antrean otomatis sesuai batas unduhan bersamaan.</string>
+    <string name="batch_action_import_txt">Impor .txt</string>
+    <string name="batch_summary_valid">%1$d URL valid siap</string>
+    <string name="batch_summary_empty">Belum ada URL valid</string>
+    <string name="batch_summary_duplicates">%1$d duplikat dilewati</string>
+    <string name="batch_summary_invalid">%1$d tidak valid dilewati</string>
+    <string name="batch_action_queue_downloads">Antrekan Unduhan (%1$d)</string>
+    <string name="batch_action_queue_downloads_empty">Antrekan Unduhan</string>
+    <string name="batch_import_txt_loaded">Memuat %1$d URL dari %2$s</string>
+    <string name="batch_import_txt_failed">Gagal membaca file teks yang dipilih.</string>
+    <string name="batch_clipboard_empty">Papan klip kosong.</string>
+
+    <!-- v1.1.0 In-App APK Update Installer -->
+    <string name="update_dialog_download_install">Unduh &amp; Pasang</string>
+    <string name="update_dialog_downloading">Mengunduh pembaruan…</string>
+    <string name="update_dialog_progress_known">%1$d%% • %2$s / %3$s</string>
+    <string name="update_dialog_progress_unknown">%1$s terunduh</string>
+    <string name="update_dialog_install_ready">Pembaruan selesai diunduh dan siap dipasang.</string>
+    <string name="update_dialog_install_now">Pasang sekarang</string>
+    <string name="update_dialog_permission_title">Izin diperlukan untuk memasang pembaruan</string>
+    <string name="update_dialog_permission_desc">Izinkan Speed Download Manager memasang aplikasi tidak dikenal di Pengaturan Android, lalu kembali ke sini untuk melanjutkan pemasangan.</string>
+    <string name="update_dialog_open_settings">Buka Pengaturan</string>
+    <string name="update_dialog_retry">Coba lagi</string>
+    <string name="update_download_failed">Gagal mengunduh pembaruan: %1$s</string>
+    <string name="update_download_cancelled">Unduhan pembaruan dibatalkan.</string>
+    <string name="update_apk_invalid">File APK yang diunduh kosong atau tidak valid.</string>
+    <string name="update_install_launch_failed">Tidak dapat membuka pemasang paket Android.</string>
+    <string name="update_settings_open_failed">Tidak dapat membuka pengaturan sumber aplikasi tidak dikenal.</string>
+
+    <!-- v1.1.0 SAF Custom Download Folder -->
+    <string name="settings_download_folder_title">Folder unduhan</string>
+    <string name="settings_download_folder_default_path">Download/SpeedDownloadManager</string>
+    <string name="settings_download_folder_default_badge">Default</string>
+    <string name="settings_download_folder_custom_badge">Kustom</string>
+    <string name="settings_download_folder_choose">Pilih Folder</string>
+    <string name="settings_download_folder_reset">Reset ke Default</string>
+    <string name="settings_download_folder_saved">Folder unduhan diatur ke %1$s</string>
+    <string name="settings_download_folder_reset_done">Folder unduhan dikembalikan ke default (Download/SpeedDownloadManager)</string>
+    <string name="settings_download_folder_permission_failed">Gagal menyimpan izin folder. Silakan pilih folder lain.</string>
+    <string name="settings_download_folder_picker_error">Tidak dapat membuka pemilih folder di perangkat ini.</string>
+    <string name="settings_auto_categorize_custom_on">Aktif • Menyimpan ke %1$s/&lt;Kategori&gt;/</string>
+    <string name="settings_auto_categorize_custom_off">Nonaktif • Menyimpan semua file langsung ke %1$s/</string>
+    <string name="settings_saf_fallback_warning">Folder unduhan kustom tidak tersedia. File disimpan ke folder Downloads default.</string>
+
+    <!-- v1.1.0 JSON Backup & Restore -->
+    <string name="settings_backup_restore_title">Cadangkan &amp; Pulihkan</string>
+    <string name="settings_backup_restore_desc">Ekspor atau pulihkan pengaturan aplikasi dan markah peramban sebagai file JSON.</string>
+    <string name="settings_backup_export_button">Ekspor Cadangan (.json)</string>
+    <string name="settings_backup_restore_button">Pulihkan Cadangan (.json)</string>
+    <string name="settings_backup_busy">Memproses…</string>
+    <string name="settings_backup_export_success">Cadangan diekspor (%1$d pengaturan, %2$d markah)</string>
+    <string name="settings_backup_export_failed">Gagal mengekspor file cadangan.</string>
+    <string name="settings_backup_read_failed">Tidak dapat membaca file cadangan yang dipilih.</string>
+    <string name="settings_backup_invalid_format">File cadangan tidak valid atau rusak. Data yang ada tidak diubah.</string>
+    <string name="settings_backup_unsupported_version">Cadangan ini menggunakan skema v%1$d yang lebih baru dari versi yang didukung aplikasi (v%2$d). Perbarui aplikasi terlebih dahulu.</string>
+    <string name="settings_backup_picker_error">Tidak dapat membuka pemilih file di perangkat ini.</string>
+    <string name="settings_backup_restore_dialog_title">Pulihkan cadangan?</string>
+    <string name="settings_backup_restore_dialog_body">Tindakan ini akan menerapkan %1$d pengaturan dan mengimpor hingga %2$d markah. URL markah yang duplikat akan dilewati dengan aman.</string>
+    <string name="settings_backup_restore_dialog_meta">Tanggal cadangan: %1$s</string>
+    <string name="settings_backup_restore_confirm">Pulihkan</string>
+    <string name="settings_backup_restore_success">Memulihkan %1$d pengaturan dan %2$d markah baru (%3$d duplikat dilewati)</string>
+    <string name="settings_backup_restore_success_no_dups">Memulihkan %1$d pengaturan dan %2$d markah</string>
+    <string name="settings_backup_restore_failed">Gagal menerapkan cadangan.</string>
+
+    <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
+    <string name="dialog_add_advanced_headers">Lanjutan (Header Kustom)</string>
+    <string name="dialog_add_headers_count">%1$d dikonfigurasi</string>
+    <string name="dialog_add_headers_hint">Header HTTP opsional yang dikirim pada unduhan ini (mis. Referer, Cookie, Authorization).</string>
+    <string name="dialog_add_header_name_label">Nama header</string>
+    <string name="dialog_add_header_value_label">Nilai</string>
+    <string name="dialog_add_header_add">Tambah header</string>
+    <string name="dialog_add_header_error_blank_name">Nama header tidak boleh kosong</string>
+    <string name="dialog_add_header_error_invalid">Nama header tidak valid atau mengandung karakter baris baru terlarang</string>
+    <string name="cd_remove_header_row">Hapus header</string>
+
+    <string name="settings_proxy_section">Server Proxy</string>
+    <string name="settings_proxy_title">Proxy Unduhan</string>
+    <string name="settings_proxy_desc">Arahkan lalu lintas unduhan melalui server proxy HTTP atau SOCKS5</string>
+    <string name="settings_proxy_type_none">Tidak Ada</string>
+    <string name="settings_proxy_type_http">HTTP</string>
+    <string name="settings_proxy_type_socks5">SOCKS5</string>
+    <string name="settings_proxy_host_label">Host proxy</string>
+    <string name="settings_proxy_host_placeholder">127.0.0.1 atau proxy.example.com</string>
+    <string name="settings_proxy_port_label">Port</string>
+    <string name="settings_proxy_username_label">Nama pengguna (opsional)</string>
+    <string name="settings_proxy_password_label">Kata sandi (opsional)</string>
+    <string name="settings_proxy_error_host">Masukkan host atau alamat IP yang valid</string>
+    <string name="settings_proxy_error_port">Port harus antara 1 dan 65535</string>
+    <string name="settings_proxy_test_button">Uji Proxy</string>
+    <string name="settings_proxy_testing">Menguji…</string>
+    <string name="settings_proxy_save_button">Simpan Proxy</string>
+    <string name="settings_proxy_saved">Pengaturan proxy disimpan</string>
+    <string name="settings_proxy_disabled">Proxy dinonaktifkan</string>
+    <string name="settings_proxy_test_success">Terhubung (%1$d ms, HTTP %2$d)</string>
+    <string name="settings_proxy_test_failed">Koneksi gagal: %1$s</string>
+    <string name="cd_toggle_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
+
+    <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
+    <string name="action_add">Tambah</string>
+    <string name="browser_pause_adblock_site">Jeda AdBlock di situs ini</string>
+    <string name="browser_resume_adblock_site">Lanjutkan AdBlock di situs ini</string>
+    <string name="browser_pause_adblock_tile">Jeda di situs</string>
+    <string name="browser_adblock_paused_site_desc">AdBlock dijeda di %1$s. Ketuk untuk melanjutkan.</string>
+    <string name="browser_adblock_active_site_desc">Ketuk untuk menjeda AdBlock di situs ini dan muat ulang.</string>
+
+    <string name="settings_adblock_manage_title">Kelola Daftar Filter &amp; Whitelist</string>
+    <string name="settings_adblock_manage_desc">%1$d daftar filter · %2$d aturan kustom · %3$d di-whitelist</string>
+    <string name="settings_adblock_builtin_section">Perlindungan Bawaan</string>
+    <string name="settings_adblock_builtin_title">Daftar Filter Bawaan SDM</string>
+    <string name="settings_adblock_builtin_status_active">Aktif · %1$d aturan bawaan</string>
+    <string name="settings_adblock_builtin_status_paused">Nonaktif · %1$d aturan bawaan</string>
+    <string name="settings_adblock_custom_active_summary">Aturan kustom aktif: %1$d diblokir · %2$d diizinkan</string>
+    <string name="settings_adblock_subscriptions_section">Langganan Daftar Filter Kustom</string>
+    <string name="settings_adblock_add_list">Tambah URL</string>
+    <string name="settings_adblock_refresh_all">Segarkan Semua</string>
+    <string name="settings_adblock_subscriptions_empty">Belum ada daftar filter kustom. Tambahkan URL format EasyList atau hosts (maks. 5 MB).</string>
+    <string name="settings_adblock_sub_meta">%1$d aturan · Diperbarui %2$s</string>
+    <string name="settings_adblock_sub_not_updated">Belum diunduh</string>
+    <string name="settings_adblock_add_dialog_title">Tambah URL Daftar Filter</string>
+    <string name="settings_adblock_add_dialog_name_label">Nama daftar (opsional)</string>
+    <string name="settings_adblock_add_dialog_name_placeholder">mis. AdGuard DNS Filter</string>
+    <string name="settings_adblock_add_dialog_url_label">URL daftar filter</string>
+    <string name="settings_adblock_add_dialog_url_placeholder">https://example.com/filters.txt</string>
+    <string name="settings_adblock_add_dialog_url_error">Masukkan URL http:// atau https:// yang valid</string>
+    <string name="settings_adblock_sub_added">Ditambahkan %1$s (%2$d aturan)</string>
+    <string name="settings_adblock_sub_updated">Diperbarui %1$s (%2$d aturan)</string>
+    <string name="settings_adblock_sub_deleted">Daftar filter dihapus</string>
+    <string name="settings_adblock_sub_failed">Gagal memuat daftar filter: %1$s</string>
+    <string name="settings_adblock_refresh_all_done">%1$d daftar diperbarui (%2$d aturan kustom aktif)</string>
+    <string name="settings_adblock_refresh_all_partial">%1$d daftar diperbarui, %2$d gagal</string>
+    <string name="settings_adblock_manual_section">Aturan Kustom Manual</string>
+    <string name="settings_adblock_manual_hint">Mendukung ||ads.example.com^, @@||safe.example.com^, 0.0.0.0 tracker.com, atau domain.com</string>
+    <string name="settings_adblock_manual_placeholder">||ads.example.com^ atau @@||safe.example.com^</string>
+    <string name="settings_adblock_manual_empty">Belum ada aturan manual.</string>
+    <string name="settings_adblock_manual_badge_allow">IZINKAN</string>
+    <string name="settings_adblock_manual_badge_block">BLOKIR</string>
+    <string name="settings_adblock_manual_added">Aturan ditambahkan: %1$s</string>
+    <string name="settings_adblock_manual_invalid">Sintaks aturan atau domain tidak valid</string>
+    <string name="settings_adblock_manual_removed">Aturan dihapus: %1$s</string>
+    <string name="settings_adblock_whitelist_input_placeholder">example.com</string>
+    <string name="settings_adblock_whitelist_added">%1$s ditambahkan ke whitelist</string>
+    <string name="settings_adblock_whitelist_invalid">Masukkan domain yang valid (mis. example.com)</string>
+    <string name="cd_refresh_filter_list">Segarkan daftar filter</string>
+    <string name="cd_delete_filter_list">Hapus daftar filter</string>
+    <string name="cd_remove_manual_rule">Hapus aturan manual</string>
+
+    <!-- v1.1.0 Batch 3: Subtitles & MPEG-DASH Support -->
+    <string name="media_category_dash">DASH</string>
+    <string name="media_category_subtitle">Subtitel</string>
+    <string name="detected_filter_subtitles">Subtitel</string>
+    <string name="detected_subtitle_download_original">Unduh Asli</string>
+    <string name="detected_subtitle_download_srt">Unduh sebagai .srt</string>
+    <string name="detected_subtitle_download_short">Asli</string>
+    <string name="detected_subtitle_srt_short">Ke .srt</string>
+    <string name="detected_drm_badge">DRM</string>
+    <string name="detected_master_badge">Master</string>
+    <string name="msg_subtitle_srt_saved">Subtitel terkonversi disimpan: %1$s</string>
+    <string name="msg_subtitle_srt_failed">Gagal mengonversi subtitel: %1$s</string>
+    <string name="msg_subtitle_empty_cues">Tidak ditemukan teks subtitel valid di file.</string>
+
+    <string name="dialog_add_dash_detected">Stream MPEG-DASH (.mpd) terdeteksi — pemilih kualitas &amp; trek akan dibuka</string>
+    <string name="detail_type_dash">Stream MPEG-DASH</string>
+    <string name="detail_resume_dash">Didukung (lanjut per segmen)</string>
+    <string name="msg_dash_added_to_queue">Stream DASH ditambahkan ke antrean unduhan</string>
+
+    <string name="dash_loading_title">Memeriksa Stream DASH</string>
+    <string name="dash_loading_body">Membaca manifes MPD, kualitas video, trek audio, dan status DRM…</string>
+    <string name="dash_error_title">Gagal Membaca Stream DASH</string>
+    <string name="dash_drm_unsupported_title">Stream Dilindungi DRM</string>
+    <string name="dash_live_unsupported_title">Stream DASH langsung tidak didukung</string>
+    <string name="dash_choose_quality_title">Pilih Kualitas DASH</string>
+    <string name="dash_video_section">Kualitas Video (%1$d)</string>
+    <string name="dash_audio_section">Trek Audio (%1$d)</string>
+    <string name="dash_audio_only_title">Audio Saja</string>
+    <string name="dash_audio_only_subtitle">Unduh trek audio terpilih tanpa video (.m4a)</string>
+    <string name="dash_subtitles_available">%1$d trek subtitel terdeteksi di manifes</string>
+    <string name="dash_download_button">Unduh DASH</string>
+    <string name="dash_preparing_button">Menyiapkan…</string>
+    <string name="dash_no_video_tracks">Stream DASH khusus audio</string>
+
+    <string name="error_dash_task_not_found">Tugas unduhan DASH #%1$d tidak ditemukan.</string>
+    <string name="error_dash_no_segments">Tidak ada segmen yang dapat diunduh pada stream DASH ini.</string>
+    <string name="error_dash_drm_unsupported">Stream DASH yang dilindungi DRM tidak dapat diunduh.</string>
+    <string name="error_dash_drm_unsupported_schemes">Stream DASH yang dilindungi DRM (%1$s) tidak dapat diunduh.</string>
+    <string name="error_dash_dual_track_mux_failed">Gagal menggabungkan video dan audio DASH ke MP4 (%1$s).</string>
+    <string name="error_dash_mux_empty_output">File hasil penggabungan DASH kosong.</string>
+    <string name="error_dash_mux_segment_missing">File segmen DASH tidak ditemukan: %1$s</string>
+    <string name="error_dash_segment_http">Gagal mengunduh segmen #%1$d (HTTP %2$d).</string>
+    <string name="error_dash_segment_incomplete">Unduhan segmen #%1$d tidak lengkap.</string>
+
+    <!-- Speed Browser Page Load & ISP Block Error Overlay -->
+    <string name="browser_error_network_title">Tidak dapat menjangkau situs ini</string>
+    <string name="browser_error_network_desc">Koneksi terputus atau diblokir oleh jaringan atau ISP Anda. Periksa koneksi Anda lalu coba lagi.</string>
+    <string name="browser_error_ssl_title">Koneksi tidak aman</string>
+    <string name="browser_error_ssl_desc">Sertifikat keamanan situs ini tidak dipercaya. Hal ini bisa terjadi saat jaringan, ISP, atau portal jaringan mencegat koneksi HTTPS.</string>
+    <string name="browser_error_timeout_title">Halaman terlalu lama merespons</string>
+    <string name="browser_error_timeout_desc">Server tidak merespons tepat waktu, atau koneksi mungkin diblokir oleh jaringan atau ISP Anda.</string>
+    <string name="browser_error_blocked_title">Halaman diblokir oleh AdBlocker</string>
+    <string name="browser_error_blocked_desc">Alamat ini cocok dengan aturan filter iklan atau pengalihan. Anda dapat kembali atau mencoba lagi setelah menyesuaikan aturan AdBlocker.</string>
+    <string name="browser_error_retry">Coba lagi</string>
+    <string name="browser_error_go_back">Kembali</string>
+    <string name="browser_error_code_label">Kode: %1$s</string>
 </resources>

@@ -95,6 +95,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.ui.settings.AboutScreen
+import com.sdm.speeddownloadmanager.ui.settings.AdBlockManagementScreen
 import com.sdm.speeddownloadmanager.ui.settings.AppearanceLanguageSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.BrowserPrivacySettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.ConnectionsSettingsScreen
@@ -130,7 +131,6 @@ fun SettingsRoute(
     onNavigateBack: () -> Unit,
     onClearHighlight: () -> Unit,
     onShowMessage: (String) -> Unit,
-    onDownloadUpdateApk: (apkUrl: String, versionTag: String) -> Unit,
     modifier: Modifier = Modifier,
     isTabActive: Boolean = true,
     bottomBarPadding: Dp = 0.dp,
@@ -366,12 +366,18 @@ fun SettingsRoute(
                             SettingsDestination.CONNECTIONS -> {
                                 ConnectionsSettingsScreen(
                                     settings = uiState.settings,
+                                    proxyTestState = uiState.proxyTestState,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onDefaultThreadCountChange = viewModel::setDefaultThreadCount,
                                     onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
                                     onSpeedLimitChange = viewModel::setSpeedLimitKBps,
+                                    onSaveProxyConfig = { config ->
+                                        viewModel.saveProxyConfig(config, onShowMessage)
+                                    },
+                                    onTestProxyConnection = viewModel::testProxyConnection,
+                                    onClearProxyTestState = viewModel::clearProxyTestState,
                                     onMaxRetriesChange = viewModel::setMaxRetries,
                                     onConnectTimeoutChange = viewModel::setConnectTimeoutSec
                                 )
@@ -399,6 +405,7 @@ fun SettingsRoute(
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onThemeModeChange = viewModel::setThemeMode,
+                                    onAmoledBlackChange = viewModel::setAmoledBlack,
                                     onUseDynamicColorChange = viewModel::setUseDynamicColor,
                                     onAppLanguageChange = { lang ->
                                         viewModel.setAppLanguage(lang, activity)
@@ -413,6 +420,9 @@ fun SettingsRoute(
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onAdBlockerDefaultChange = viewModel::setAdBlockerDefaultEnabled,
+                                    onOpenAdBlockManagement = {
+                                        handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
+                                    },
                                     onRemoveWhitelistDomain = { domain ->
                                         viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
                                     },
@@ -424,19 +434,73 @@ fun SettingsRoute(
                                 )
                             }
 
+                            SettingsDestination.ADBLOCK_FILTERS -> {
+                                AdBlockManagementScreen(
+                                    uiState = uiState,
+                                    highlightKey = highlightKey,
+                                    onClearHighlight = onClearHighlight,
+                                    onNavigateBack = handleNavigateBack,
+                                    onAddSubscription = { name, url ->
+                                        viewModel.addAdBlockSubscription(name, url, onShowMessage)
+                                    },
+                                    onToggleSubscription = viewModel::toggleAdBlockSubscription,
+                                    onRefreshSubscription = { id ->
+                                        viewModel.refreshAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onRefreshAllSubscriptions = {
+                                        viewModel.refreshAllAdBlockSubscriptions(onShowMessage)
+                                    },
+                                    onDeleteSubscription = { id ->
+                                        viewModel.deleteAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onAddManualRule = { input ->
+                                        viewModel.addAdBlockManualRule(input, onShowMessage)
+                                    },
+                                    onRemoveManualRule = { rule ->
+                                        viewModel.removeAdBlockManualRule(rule, onShowMessage)
+                                    },
+                                    onAddWhitelistDomain = { input ->
+                                        viewModel.addAdBlockerWhitelistDomain(input, onShowMessage)
+                                    },
+                                    onRemoveWhitelistDomain = { domain ->
+                                        viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
+                                    },
+                                    onClearWhitelist = {
+                                        viewModel.clearAdBlockerWhitelist(onShowMessage)
+                                    }
+                                )
+                            }
+
                             SettingsDestination.STORAGE_DATA -> {
                                 StorageDataSettingsScreen(
                                     uiState = uiState,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
+                                    onCustomDownloadFolderSelected = { treeUri ->
+                                        viewModel.setCustomDownloadFolder(treeUri, onShowMessage)
+                                    },
+                                    onResetCustomDownloadFolder = {
+                                        viewModel.resetCustomDownloadFolder(onShowMessage)
+                                    },
                                     onAutoCategorizeChange = viewModel::setAutoCategorizeFolders,
+                                    onExportBackupToUri = { uri ->
+                                        viewModel.exportBackupToUri(uri, onShowMessage)
+                                    },
+                                    onInspectBackupFromUri = { uri ->
+                                        viewModel.inspectBackupFromUri(uri, onShowMessage)
+                                    },
+                                    onConfirmPendingRestore = {
+                                        viewModel.confirmPendingRestore(activity, onShowMessage)
+                                    },
+                                    onDismissPendingRestore = viewModel::dismissPendingRestore,
                                     onCleanCacheClick = {
                                         viewModel.cleanOrphanTempAndBrowserCache(onShowMessage)
                                     },
                                     onResetDefaults = {
                                         viewModel.resetToDefaults(activity, onShowMessage)
-                                    }
+                                    },
+                                    onShowMessage = onShowMessage
                                 )
                             }
 
@@ -451,10 +515,16 @@ fun SettingsRoute(
                                     },
                                     onNotifyUpdatesChange = viewModel::setNotifyUpdates,
                                     onDismissUpdateDialog = { viewModel.dismissUpdateDialog() },
-                                    onDownloadUpdateApk = onDownloadUpdateApk,
+                                    onDownloadAndInstallUpdate = viewModel::startUpdateDownloadAndInstall,
+                                    onCancelUpdateDownload = {
+                                        viewModel.cancelUpdateDownload(onShowMessage)
+                                    },
+                                    onRetryInstallUpdate = viewModel::retryInstallDownloadedUpdate,
+                                    onResumeCheckInstallPermission = viewModel::onResumeCheckInstallPermission,
                                     onOpenExternalUrl = { url ->
                                         openExternalUrl(context, url, onShowMessage)
-                                    }
+                                    },
+                                    onShowMessage = onShowMessage
                                 )
                             }
 

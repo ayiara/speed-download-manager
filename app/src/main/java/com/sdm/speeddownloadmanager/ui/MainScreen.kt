@@ -77,7 +77,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
+import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
+import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,11 +104,13 @@ private data class MainDialogsState(
     val isAddDialogVisible: Boolean = false,
     val prefilledAddRequest: PrefilledDownloadRequest? = null,
     val defaultThreadCount: Int = 4,
+    val autoCategorizeEnabled: Boolean = true,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
     val scheduledStartTimeMs: Long? = null,
     val wifiOnly: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
+    val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val refreshUrlTarget: DownloadItemUiModel? = null
 )
@@ -120,6 +124,12 @@ fun MainScreen(
 ) {
     // Direct 0ms active tab flow bypassing the heavy uiState combine() pipeline
     val activeTab by downloadViewModel.activeMainTabFlow.collectAsState()
+    val pendingSharedUrlEvent by downloadViewModel.pendingSharedUrlEvent.collectAsState()
+
+    LaunchedEffect(pendingSharedUrlEvent?.id) {
+        val event = pendingSharedUrlEvent ?: return@LaunchedEffect
+        downloadViewModel.consumeSharedUrlEvent(event.id)
+    }
 
     // Isolate lightweight navigation/chrome state slices so 500ms download progress ticks
     // do not recompose MainScreen, InAppBrowserScreen, or SettingsRoute.
@@ -182,6 +192,11 @@ fun MainScreen(
             downloadViewModel.addBatchPrefilledDownloads(prefilledList)
         }
     }
+    val onDownloadSubtitleAsSrt = remember(downloadViewModel) {
+        { subtitleItem: DetectedMediaItem ->
+            downloadViewModel.downloadSubtitleAsSrt(subtitleItem)
+        }
+    }
     val onPeekZip = remember(downloadViewModel) {
         { url: String, cookie: String?, referer: String?, userAgent: String?, sourcePageUrl: String? ->
             downloadViewModel.peekZipArchive(url, cookie, referer, userAgent, sourcePageUrl)
@@ -199,6 +214,7 @@ fun MainScreen(
         mutableStateOf(activeTab == MainNavigationTab.SETTINGS)
     }
     var settingsDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
+    var settingsReturnDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
     var settingsHighlightKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val isDownloadsTab = activeTab == MainNavigationTab.DOWNLOADS
@@ -320,6 +336,7 @@ fun MainScreen(
                 onReAuthCaptured = onReAuthCaptured,
                 onRequestDownload = onRequestDownload,
                 onRequestBatchDownload = onRequestBatchDownload,
+                onDownloadSubtitleAsSrt = onDownloadSubtitleAsSrt,
                 onPeekZip = onPeekZip,
                 modifier = Modifier.tabLayer(
                     isActive = isBrowserTab,
@@ -335,32 +352,29 @@ fun MainScreen(
                 currentDestination = settingsDestination,
                 highlightKey = settingsHighlightKey,
                 onNavigateTo = { destination, highlightKey ->
+                    settingsReturnDestination = if (
+                        destination == SettingsDestination.ADBLOCK_FILTERS &&
+                        settingsDestination == SettingsDestination.BROWSER_PRIVACY
+                    ) {
+                        SettingsDestination.BROWSER_PRIVACY
+                    } else {
+                        SettingsDestination.HUB
+                    }
                     settingsDestination = destination
                     settingsHighlightKey = highlightKey
                 },
                 onNavigateBack = {
-                    settingsDestination = SettingsDestination.HUB
+                    val backTarget = if (settingsDestination == SettingsDestination.ADBLOCK_FILTERS) {
+                        settingsReturnDestination
+                    } else {
+                        SettingsDestination.HUB
+                    }
+                    settingsDestination = backTarget
+                    settingsReturnDestination = SettingsDestination.HUB
                     settingsHighlightKey = null
                 },
                 onClearHighlight = { settingsHighlightKey = null },
                 onShowMessage = downloadViewModel::showMessage,
-                onDownloadUpdateApk = { apkUrl, versionTag ->
-                    val sanitizedVersion = versionTag
-                        .removePrefix("v")
-                        .removePrefix("V")
-                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    downloadViewModel.addDownload(
-                        url = apkUrl,
-                        customFileName = "SpeedDownloadManager-$sanitizedVersion.apk",
-                        threadCount = downloadViewModel.uiState.value.defaultThreadCount
-                    )
-                    downloadViewModel.showMessage(
-                        settingsViewModel.formatUpdateQueuedMessage(versionTag)
-                    )
-                    settingsDestination = SettingsDestination.HUB
-                    settingsHighlightKey = null
-                    downloadViewModel.selectMainTab(MainNavigationTab.DOWNLOADS)
-                },
                 isTabActive = isSettingsTab,
                 bottomBarPadding = MainBottomNavHeight,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -660,11 +674,13 @@ private fun MainDialogsHost(
                     isAddDialogVisible = state.isAddDialogVisible,
                     prefilledAddRequest = state.prefilledAddRequest,
                     defaultThreadCount = state.defaultThreadCount,
+                    autoCategorizeEnabled = state.autoCategorizeFolders,
                     isBatchDialogVisible = state.isBatchDialogVisible,
                     isScheduleDialogVisible = state.isScheduleDialogVisible,
                     scheduledStartTimeMs = state.scheduledStartTimeMs,
                     wifiOnly = state.wifiOnly,
                     hlsDialogState = state.hlsDialogState,
+                    dashDialogState = state.dashDialogState,
                     zipPeekState = state.zipPeekState,
                     refreshUrlTarget = state.refreshUrlTarget
                 )
@@ -677,6 +693,7 @@ private fun MainDialogsHost(
         AddDownloadDialog(
             prefilledRequest = dialogsState.prefilledAddRequest,
             defaultThreadCount = dialogsState.defaultThreadCount,
+            autoCategorizeEnabled = dialogsState.autoCategorizeEnabled,
             onDismiss = downloadViewModel::closeAddDialog,
             onConfirm = downloadViewModel::addDownload,
             onPeekZip = downloadViewModel::peekZipArchive
@@ -684,10 +701,16 @@ private fun MainDialogsHost(
     }
 
     if (dialogsState.isBatchDialogVisible) {
-        BatchDownloadDialog(
+        BatchImportSheet(
             defaultThreadCount = dialogsState.defaultThreadCount,
             onDismiss = downloadViewModel::closeBatchDialog,
-            onConfirm = downloadViewModel::addBatchDownloads
+            onQueueDownloads = { urls, threads ->
+                downloadViewModel.addBatchDownloads(
+                    urls = urls,
+                    threadCount = threads,
+                    startImmediately = true
+                )
+            }
         )
     }
 
@@ -706,6 +729,14 @@ private fun MainDialogsHost(
             state = hlsState,
             onDismiss = downloadViewModel::dismissHlsDialog,
             onConfirmDownload = downloadViewModel::confirmHlsDownload
+        )
+    }
+
+    dialogsState.dashDialogState?.let { dashState ->
+        DashQualityDialog(
+            state = dashState,
+            onDismiss = downloadViewModel::dismissDashDialog,
+            onConfirmDownload = downloadViewModel::confirmDashDownload
         )
     }
 

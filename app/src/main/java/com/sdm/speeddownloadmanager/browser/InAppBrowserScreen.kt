@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -14,8 +15,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -54,16 +57,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.TimerOff
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,6 +104,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +125,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.grabber.ProbeRequestContext
+import com.sdm.speeddownloadmanager.browser.sw.SpeedBrowserServiceWorkerManager
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.ui.PrefilledDownloadRequest
 import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
@@ -140,6 +151,7 @@ fun InAppBrowserScreen(
     onOpenSettingsTab: () -> Unit,
     onRequestDownload: (PrefilledDownloadRequest) -> Unit,
     onRequestBatchDownload: (List<PrefilledDownloadRequest>) -> Unit,
+    onDownloadSubtitleAsSrt: (DetectedMediaItem) -> Unit = {},
     modifier: Modifier = Modifier,
     keepWebViewVisible: Boolean = isVisible,
     bottomNavOverlayPadding: Dp = 0.dp,
@@ -327,6 +339,11 @@ fun InAppBrowserScreen(
         }
     }
 
+    // Initialize feature-guarded ServiceWorkerControllerCompat once for Speed Browser
+    LaunchedEffect(Unit) {
+        SpeedBrowserServiceWorkerManager.ensureInitialized(context)
+    }
+
     // Pause inactive WebViews when switching main tabs (Downloads/Settings) or switching browser tabs
     LaunchedEffect(isVisible, activeTab.tabId, activeTab.isNewTabPage, activeTab.isRendererCrashed) {
         syncWebViewPauseResume(forcePauseAll = !isVisible)
@@ -375,6 +392,13 @@ fun InAppBrowserScreen(
         }
     }
 
+    // Stop WebView immediately whenever the per-tab ISP blackhole watchdog expires
+    LaunchedEffect(viewModel) {
+        viewModel.stopLoadingTabEvents.collect { timedOutTabId ->
+            webViewsByTabId[timedOutTabId]?.stopLoading()
+        }
+    }
+
     // Exit fullscreen automatically if user switches browser tabs or leaves Browser tab
     LaunchedEffect(activeTab.tabId, isVisible) {
         if (fullscreenCustomView != null && (!isVisible || fullscreenTabId != activeTab.tabId)) {
@@ -407,6 +431,9 @@ fun InAppBrowserScreen(
             isAddressOverlayOpen -> isAddressOverlayOpen = false
             isFindInPageVisible -> closeFindInPage()
             !activeTab.isNewTabPage && !activeTab.isRendererCrashed && activeTab.canGoBack -> {
+                if (activeTab.pageError != null) {
+                    viewModel.clearTabErrorForBackNavigation(activeTab.tabId)
+                }
                 webViewsByTabId[activeTab.tabId]?.goBack()
             }
             !activeTab.isNewTabPage -> {
@@ -491,8 +518,13 @@ fun InAppBrowserScreen(
                                 }
                                 activeTab.isLoading -> {
                                     activeWv?.stopLoading()
+                                    viewModel.onStopLoading(activeTab.tabId)
+                                }
+                                activeTab.pageError != null -> {
+                                    viewModel.retryTabError(activeTab.tabId)
                                 }
                                 !activeTab.isNewTabPage -> {
+                                    viewModel.onReloadStarted(activeTab.tabId)
                                     activeWv?.reload()
                                 }
                             }
@@ -742,6 +774,7 @@ fun InAppBrowserScreen(
                                     appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
                                     tabUserAgentByTab[tab.tabId] = applyDesktopModeSettings(wv, tab.isDesktopMode)
                                     if (!tab.isNewTabPage && tab.url.isNotBlank()) {
+                                        viewModel.onReloadStarted(tab.tabId)
                                         wv.reload()
                                     }
                                 }
@@ -762,7 +795,8 @@ fun InAppBrowserScreen(
                                     fullscreenCustomView == null &&
                                     id == activeTab.tabId &&
                                     !activeTab.isNewTabPage &&
-                                    !activeTab.isRendererCrashed
+                                    !activeTab.isRendererCrashed &&
+                                    activeTab.pageError == null
                                 val desiredVisibility = if (shouldShow) View.VISIBLE else View.GONE
                                 if (wv.visibility != desiredVisibility) {
                                     wv.visibility = desiredVisibility
@@ -777,6 +811,20 @@ fun InAppBrowserScreen(
                             url = activeTab.url,
                             onReload = { viewModel.recoverCrashedTab(activeTab.tabId) },
                             onGoHome = { returnActiveTabToNewTab() }
+                        )
+                    }
+
+                    // Per-Tab Network / SSL / Timeout / AdBlock Error Overlay
+                    val activePageError = activeTab.pageError
+                    if (!activeTab.isNewTabPage && !activeTab.isRendererCrashed && activePageError != null) {
+                        BrowserPageErrorOverlay(
+                            error = activePageError,
+                            canGoBack = activeTab.canGoBack,
+                            onRetry = { viewModel.retryTabError(activeTab.tabId) },
+                            onGoBack = {
+                                viewModel.clearTabErrorForBackNavigation(activeTab.tabId)
+                                webViewsByTabId[activeTab.tabId]?.goBack()
+                            }
                         )
                     }
 
@@ -829,7 +877,12 @@ fun InAppBrowserScreen(
                         activeDownloadsCount = activeDownloadsCount,
                         tabCount = uiState.tabs.size,
                         isPrivateTab = activeTab.isPrivate,
-                        onBackClick = { webViewsByTabId[activeTab.tabId]?.goBack() },
+                        onBackClick = {
+                            if (activeTab.pageError != null) {
+                                viewModel.clearTabErrorForBackNavigation(activeTab.tabId)
+                            }
+                            webViewsByTabId[activeTab.tabId]?.goBack()
+                        },
                         onBackLongClick = { returnActiveTabToNewTab() },
                         onForwardClick = { webViewsByTabId[activeTab.tabId]?.goForward() },
                         onDownloadsClick = onOpenDownloadsTab,
@@ -984,14 +1037,20 @@ fun InAppBrowserScreen(
                             cookie = mediaItem.cookie,
                             referer = mediaItem.referer,
                             userAgent = mediaItem.userAgent,
+                            customHeadersJson = mediaItem.toCustomHeadersJson(),
                             sourceLabel = resources.getString(
                                 R.string.source_browser_sniffer,
                                 mediaItem.extension.uppercase(Locale.US)
                             ),
-                            sourcePageUrl = pageUrl
+                            sourcePageUrl = pageUrl,
+                            detectedType = mediaItem.detectedType
                         )
                     )
                 }
+            },
+            onDownloadSubtitleAsSrt = { subtitleItem ->
+                viewModel.closeDetectedSheet()
+                onDownloadSubtitleAsSrt(subtitleItem)
             },
             onDownloadBatch = { selectedItems ->
                 viewModel.closeDetectedSheet()
@@ -1003,11 +1062,13 @@ fun InAppBrowserScreen(
                         cookie = mediaItem.cookie,
                         referer = mediaItem.referer,
                         userAgent = mediaItem.userAgent,
+                        customHeadersJson = mediaItem.toCustomHeadersJson(),
                         sourceLabel = resources.getString(
                             R.string.source_browser_sniffer,
                             mediaItem.extension.uppercase(Locale.US)
                         ),
-                        sourcePageUrl = pageUrl
+                        sourcePageUrl = pageUrl,
+                        detectedType = mediaItem.detectedType
                     )
                 }
                 onRequestBatchDownload(requests)
@@ -1036,7 +1097,25 @@ fun InAppBrowserScreen(
                 )
             },
             onClearAll = viewModel::clearDetectedLinks,
-            onSheetOpened = viewModel::probeDetectedMediaMetadata
+            onSheetOpened = {
+                val activeWebView = webViewsByTabId[activeTab.tabId]
+                val currentPageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
+                if (activeWebView != null && !currentPageUrl.isNullOrBlank()) {
+                    val cookie = getCookieForTabUi(currentPageUrl, activeTab.isPrivate)
+                    val ua = tabUserAgentByTab[activeTab.tabId]
+                        ?: BrowserUserAgentProvider.getUserAgent(context, activeTab.isDesktopMode)
+                    activeWebView.evaluateJavascript(MediaSniffer.SUBTITLE_TRACK_EXTRACTION_JS) { rawJson ->
+                        viewModel.onDomSubtitleTracksExtracted(
+                            tabId = activeTab.tabId,
+                            rawJsResult = rawJson,
+                            referer = currentPageUrl,
+                            cookie = cookie,
+                            userAgent = ua
+                        )
+                    }
+                }
+                viewModel.probeDetectedMediaMetadata()
+            }
         )
     }
 
@@ -1050,12 +1129,22 @@ fun InAppBrowserScreen(
             blockedAdsCount = activeTab.blockedAdsCount,
             onToggleAdBlocker = {
                 viewModel.toggleAdBlocker()
-                webViewsByTabId[activeTab.tabId]?.reload()
+                if (activeTab.pageError != null) {
+                    viewModel.retryTabError(activeTab.tabId)
+                } else {
+                    viewModel.onReloadStarted(activeTab.tabId)
+                    webViewsByTabId[activeTab.tabId]?.reload()
+                }
             },
             onToggleWhitelist = {
                 viewModel.closeSiteShield()
                 viewModel.toggleCurrentSiteWhitelist {
-                    webViewsByTabId[activeTab.tabId]?.reload()
+                    if (activeTab.pageError != null) {
+                        viewModel.retryTabError(activeTab.tabId)
+                    } else {
+                        viewModel.onReloadStarted(activeTab.tabId)
+                        webViewsByTabId[activeTab.tabId]?.reload()
+                    }
                 }
             },
             onDismiss = viewModel::closeSiteShield
@@ -1140,12 +1229,22 @@ fun InAppBrowserScreen(
             onToggleAdBlocker = {
                 viewModel.toggleAdBlocker()
                 if (!activeTab.isNewTabPage) {
-                    webViewsByTabId[activeTab.tabId]?.reload()
+                    if (activeTab.pageError != null) {
+                        viewModel.retryTabError(activeTab.tabId)
+                    } else {
+                        viewModel.onReloadStarted(activeTab.tabId)
+                        webViewsByTabId[activeTab.tabId]?.reload()
+                    }
                 }
             },
             onToggleWhitelist = {
                 viewModel.toggleCurrentSiteWhitelist {
-                    webViewsByTabId[activeTab.tabId]?.reload()
+                    if (activeTab.pageError != null) {
+                        viewModel.retryTabError(activeTab.tabId)
+                    } else {
+                        viewModel.onReloadStarted(activeTab.tabId)
+                        webViewsByTabId[activeTab.tabId]?.reload()
+                    }
                 }
             },
             onToggleDesktopMode = viewModel::toggleDesktopModeForActiveTab,
@@ -1579,6 +1678,20 @@ private fun createConfiguredWebView(
                     return false
                 }
 
+                fun handleBlockedMainFrameNavigation() {
+                    if (!isMainFrame) return
+                    val wasLoading = viewModel.isTabLoadingSnapshot(tabId)
+                    val showedBlockedOverlay = viewModel.onMainFrameNavigationBlocked(
+                        tabId = tabId,
+                        blockedUrl = targetUrl,
+                        canGoBack = view?.canGoBack() == true,
+                        canGoForward = view?.canGoForward() == true
+                    )
+                    if (showedBlockedOverlay || wasLoading) {
+                        view?.stopLoading()
+                    }
+                }
+
                 if (scheme == "intent") {
                     if (hasGesture) {
                         val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
@@ -1592,6 +1705,7 @@ private fun createConfiguredWebView(
                         }
                     }
                     viewModel.onAdBlocked(tabId)
+                    handleBlockedMainFrameNavigation()
                     AppLog.d(DEBUG_TAG, "Redirect eksternal (intent) diblokir pada tab $tabId")
                     viewModel.showSnackbar(
                         message = context.getString(R.string.browser_external_redirect_blocked),
@@ -1602,6 +1716,7 @@ private fun createConfiguredWebView(
 
                 if (scheme != "http" && scheme != "https") {
                     viewModel.onAdBlocked(tabId)
+                    handleBlockedMainFrameNavigation()
                     AppLog.d(DEBUG_TAG, "Skema non-HTTP(S) ($scheme) diblokir pada tab $tabId")
                     if (isMainFrame) {
                         viewModel.showSnackbar(
@@ -1635,6 +1750,7 @@ private fun createConfiguredWebView(
                     }
                     if (isAdBlockerEffective) {
                         viewModel.onAdBlocked(tabId)
+                        handleBlockedMainFrameNavigation()
                         AppLog.d(
                             DEBUG_TAG,
                             "Pengalihan iklan diblokir [$tabId] (ad=$isKnownAd, spam=$isSpamRedirect, popunder=$isSuspiciousPopunderRedirect, redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
@@ -1649,11 +1765,17 @@ private fun createConfiguredWebView(
                 }
 
                 // 2. Evaluasi redirect lintas domain otomatis (tetap meloloskan klik ber-gestur,
-                //    mesin pencari tepercaya, serta pasangan domain sah).
+                //    mesin pencari tepercaya, pasangan domain sah, serta HTTP redirect awal dari
+                //    navigasi eksplisit pengguna seperti halaman blokir ISP atau portal jaringan).
+                val isUserInitiatedPendingRedirect = isMainFrame &&
+                    isRedirect &&
+                    viewModel.isUserInitiatedNavigationPending(tabId)
+                val effectiveHasGesture = hasGesture || isUserInitiatedPendingRedirect
+
                 val shouldBlock = AdBlocker.shouldBlockNavigation(
                     currentPageUrl = currentPageUrl,
                     targetUrl = targetUrl,
-                    hasGesture = hasGesture,
+                    hasGesture = effectiveHasGesture,
                     isForMainFrame = isMainFrame,
                     isRedirect = isRedirect
                 )
@@ -1662,14 +1784,14 @@ private fun createConfiguredWebView(
                     val shouldSuppressHistory = AdBlocker.shouldMarkGesturelessRedirect(
                         currentPageUrl = currentPageUrl,
                         targetUrl = targetUrl,
-                        hasGesture = hasGesture,
+                        hasGesture = effectiveHasGesture,
                         isForMainFrame = true,
                         isRedirect = isRedirect
                     )
                     if (shouldSuppressHistory) {
                         viewModel.markGesturelessRedirect(tabId, targetUrl)
                     } else if (
-                        hasGesture ||
+                        effectiveHasGesture ||
                         AdBlocker.isTrustedRedirectorUrl(currentPageUrl) ||
                         AdBlocker.isTrustedDomainPair(currentPageUrl, targetUrl) ||
                         AdBlocker.isGoogleSearchRedirectUrl(targetUrl)
@@ -1680,6 +1802,7 @@ private fun createConfiguredWebView(
 
                 if (isAdBlockerEffective && shouldBlock) {
                     viewModel.onAdBlocked(tabId)
+                    handleBlockedMainFrameNavigation()
                     AppLog.d(
                         DEBUG_TAG,
                         "Pengalihan otomatis lintas domain diblokir [$tabId] (redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
@@ -1728,11 +1851,28 @@ private fun createConfiguredWebView(
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
                 super.onPageCommitVisible(view, url)
+                viewModel.onPageCommitVisible(tabId = tabId, url = url)
                 injectCosmeticProtectionIfEffective(
                     view = view,
                     url = url,
                     includeHeuristicCleaner = true
                 )
+                if (!url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    val pageCookie = getCookieForTabUi(url, isPrivate)
+                    val pageUa = tabUserAgentByTab[tabId]
+                        ?: BrowserUserAgentProvider.getUserAgent(context, isDesktopMode)
+                    view?.evaluateJavascript(MediaSniffer.SUBTITLE_TRACK_EXTRACTION_JS) { rawJson ->
+                        viewModel.onDomSubtitleTracksExtracted(
+                            tabId = tabId,
+                            rawJsResult = rawJson,
+                            referer = url,
+                            cookie = pageCookie,
+                            userAgent = pageUa
+                        )
+                    }
+                }
                 if (!url.isNullOrBlank() &&
                     !url.equals("about:blank", ignoreCase = true) &&
                     isWebDarkModeProvider()
@@ -1759,10 +1899,77 @@ private fun createConfiguredWebView(
                     runCatching { CookieManager.getInstance().flush() }
                 }
                 if (!url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    val pageCookie = getCookieForTabUi(url, isPrivate)
+                    val pageUa = tabUserAgentByTab[tabId]
+                        ?: BrowserUserAgentProvider.getUserAgent(context, isDesktopMode)
+                    view?.evaluateJavascript(MediaSniffer.SUBTITLE_TRACK_EXTRACTION_JS) { rawJson ->
+                        viewModel.onDomSubtitleTracksExtracted(
+                            tabId = tabId,
+                            rawJsResult = rawJson,
+                            referer = url,
+                            cookie = pageCookie,
+                            userAgent = pageUa
+                        )
+                    }
+                }
+                if (!url.isNullOrBlank() &&
                     !url.equals("about:blank", ignoreCase = true) &&
                     isWebDarkModeProvider()
                 ) {
                     view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true) return
+                val failingUrl = request.url?.toString()
+                val errorCode = error?.errorCode ?: ERROR_UNKNOWN
+                val description = error?.description?.toString()
+                AppLog.w(
+                    DEBUG_TAG,
+                    "WebView main-frame error [$tabId] code=$errorCode desc=$description url=$failingUrl"
+                )
+                viewModel.onReceivedError(
+                    tabId = tabId,
+                    requestUrl = failingUrl,
+                    isForMainFrame = true,
+                    errorCode = errorCode,
+                    description = description,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler?,
+                error: SslError?
+            ) {
+                // Always cancel untrusted certificates; never call handler.proceed().
+                handler?.cancel()
+                val errorUrl = error?.url
+                val primaryError = error?.primaryError
+                val isMainFrame = viewModel.onReceivedSslError(
+                    tabId = tabId,
+                    errorUrl = errorUrl,
+                    primaryError = primaryError,
+                    webViewUrl = view?.url,
+                    canGoBack = view?.canGoBack() == true,
+                    canGoForward = view?.canGoForward() == true
+                )
+                if (isMainFrame) {
+                    AppLog.w(
+                        DEBUG_TAG,
+                        "WebView main-frame SSL error [$tabId] primaryError=$primaryError url=$errorUrl"
+                    )
+                    view?.stopLoading()
                 }
             }
 
@@ -1772,12 +1979,21 @@ private fun createConfiguredWebView(
                 isReload: Boolean
             ) {
                 super.doUpdateVisitedHistory(view, url, isReload)
-                viewModel.onVisitedHistoryUpdated(
-                    tabId = tabId,
-                    url = url,
-                    canGoBack = view?.canGoBack() == true,
-                    canGoForward = view?.canGoForward() == true
-                )
+                val targetUrl = url?.trim()
+                val mainFrameUrl = view?.url?.trim()
+                // Only update top-level history when the callback matches the main frame document,
+                // never wiping captured media when an embedded <iframe> finishes navigating.
+                val isTopLevelUpdate = targetUrl.isNullOrBlank() ||
+                    mainFrameUrl.isNullOrBlank() ||
+                    targetUrl.substringBefore('#').trimEnd('/') == mainFrameUrl.substringBefore('#').trimEnd('/')
+                if (isTopLevelUpdate) {
+                    viewModel.onVisitedHistoryUpdated(
+                        tabId = tabId,
+                        url = targetUrl,
+                        canGoBack = view?.canGoBack() == true,
+                        canGoForward = view?.canGoForward() == true
+                    )
+                }
             }
 
             override fun shouldInterceptRequest(
@@ -1787,46 +2003,114 @@ private fun createConfiguredWebView(
                 val reqUrl = request?.url?.toString()?.trim()
                 if (reqUrl.isNullOrBlank()) return null
 
+                val isMainFrame = request.isForMainFrame
+                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+
+                // 1. Run AdBlock check FIRST: if blocked, skip sniffing completely.
+                val isTemporarilyAllowedMainFrame =
+                    isMainFrame && temporarilyAllowedUrlByTab[tabId] == reqUrl
+                if (!isTemporarilyAllowedMainFrame &&
+                    viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl) &&
+                    AdBlocker.shouldBlockResource(reqUrl, currentPageUrl)
+                ) {
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId] (mainFrame=$isMainFrame): $reqUrl")
+                    if (isMainFrame) {
+                        viewModel.onMainFrameBlocked(
+                            tabId = tabId,
+                            blockedUrl = reqUrl
+                        )
+                        view?.post { view.stopLoading() }
+                    }
+                    return AdBlocker.emptyWebResourceResponse()
+                }
+
+                // 2. For allowed GET/HEAD requests (including cross-origin <iframe> sub-resources),
+                //    capture exact per-request headers and sniff asynchronously without blocking.
                 val method = request.method?.uppercase(Locale.US)
                 val isInspectableMethod = method == null || method == "GET" || method == "HEAD"
 
-                if (isInspectableMethod) {
+                if (isInspectableMethod && isValidHttpUrl(reqUrl)) {
                     val headers = request.requestHeaders
-                    val referer = headers?.entries
-                        ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }
-                        ?.value
-                        ?: viewModel.pageUrlSnapshot(tabId)
-                    val userAgent = headers?.entries
-                        ?.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-                        ?.value
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
+                    var reqReferer: String? = null
+                    var reqOrigin: String? = null
+                    var reqUserAgent: String? = null
+                    var reqRange: String? = null
+                    var reqSecFetchDest: String? = null
+
+                    if (headers != null && headers.isNotEmpty()) {
+                        for ((key, value) in headers) {
+                            when {
+                                key.equals("Referer", ignoreCase = true) -> reqReferer = value
+                                key.equals("Origin", ignoreCase = true) -> reqOrigin = value
+                                key.equals("User-Agent", ignoreCase = true) -> reqUserAgent = value
+                                key.equals("Range", ignoreCase = true) -> reqRange = value
+                                key.equals("Sec-Fetch-Dest", ignoreCase = true) -> reqSecFetchDest = value
+                            }
+                        }
+                    }
+
+                    val effectiveReferer = reqReferer?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: currentPageUrl.takeIf { it.isNotBlank() }
+                    val effectiveOrigin = reqOrigin?.trim()?.takeIf { it.isNotEmpty() }
+                    val effectiveUserAgent = reqUserAgent?.trim()?.takeIf { it.isNotEmpty() }
                         ?: tabUserAgentByTab[tabId]
                         ?: BrowserUserAgentProvider.getUserAgent(context, isDesktopMode)
                     val cookie = if (isPrivate) {
-                        runCatching { privateCookieManager?.getCookie(reqUrl) }.getOrNull()
+                        runCatching { privateCookieManager?.getCookie(reqUrl) }
+                            .getOrNull()
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
                     } else {
-                        runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+                        runCatching { CookieManager.getInstance().getCookie(reqUrl) }
+                            .getOrNull()
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
                     }
 
                     val detectedItem = MediaSniffer.inspect(
                         url = reqUrl,
                         cookie = cookie,
-                        referer = referer,
-                        userAgent = userAgent
+                        referer = effectiveReferer,
+                        userAgent = effectiveUserAgent,
+                        origin = effectiveOrigin
                     )
                     if (detectedItem != null) {
                         viewModel.onMediaDetected(tabId, detectedItem)
-                        return null
+                        if (detectedItem.extension.equals("bin", ignoreCase = true)) {
+                            viewModel.enqueueDisguisedMediaProbe(
+                                tabId = tabId,
+                                requestContext = ProbeRequestContext(
+                                    url = reqUrl,
+                                    mainPageUrl = currentPageUrl.takeIf { it.isNotBlank() },
+                                    referer = effectiveReferer,
+                                    origin = effectiveOrigin,
+                                    userAgent = effectiveUserAgent,
+                                    cookie = cookie,
+                                    rangeHeader = reqRange,
+                                    secFetchDest = reqSecFetchDest
+                                ),
+                                allowUpgradeForBinaryExtension = true
+                            )
+                        }
+                    } else {
+                        viewModel.enqueueDisguisedMediaProbe(
+                            tabId = tabId,
+                            requestContext = ProbeRequestContext(
+                                url = reqUrl,
+                                mainPageUrl = currentPageUrl.takeIf { it.isNotBlank() },
+                                referer = effectiveReferer,
+                                origin = effectiveOrigin,
+                                userAgent = effectiveUserAgent,
+                                cookie = cookie,
+                                rangeHeader = reqRange,
+                                secFetchDest = reqSecFetchDest
+                            )
+                        )
                     }
                 }
 
-                if (viewModel.isAdBlockerEffectiveForTab(tabId) && AdBlocker.shouldBlockResource(reqUrl)) {
-                    viewModel.onAdBlocked(tabId)
-                    AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId]: $reqUrl")
-                    return AdBlocker.emptyWebResourceResponse()
-                }
-
+                // Never block shouldInterceptRequest synchronously; WebView loads natively at 60-120 FPS.
                 return null
             }
 
@@ -2116,6 +2400,175 @@ private fun RendererCrashedOverlay(
                             )
                             Spacer(modifier = Modifier.size(6.dp))
                             Text(text = stringResource(R.string.browser_renderer_crashed_reload))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BrowserPageErrorOverlay(
+    error: BrowserPageError,
+    canGoBack: Boolean,
+    onRetry: () -> Unit,
+    onGoBack: () -> Unit
+) {
+    val icon: ImageVector
+    val iconContainerColor: Color
+    val iconTint: Color
+    val titleRes: Int
+    val descRes: Int
+
+    when (error.kind) {
+        BrowserErrorKind.NETWORK -> {
+            icon = Icons.Rounded.WifiOff
+            iconContainerColor = MaterialTheme.colorScheme.errorContainer
+            iconTint = MaterialTheme.colorScheme.onErrorContainer
+            titleRes = R.string.browser_error_network_title
+            descRes = R.string.browser_error_network_desc
+        }
+        BrowserErrorKind.SSL_INTERCEPTED -> {
+            icon = Icons.Rounded.GppBad
+            iconContainerColor = SdmTheme.colors.warningContainer
+            iconTint = SdmTheme.colors.onWarningContainer
+            titleRes = R.string.browser_error_ssl_title
+            descRes = R.string.browser_error_ssl_desc
+        }
+        BrowserErrorKind.TIMEOUT -> {
+            icon = Icons.Rounded.TimerOff
+            iconContainerColor = SdmTheme.colors.warningContainer
+            iconTint = SdmTheme.colors.onWarningContainer
+            titleRes = R.string.browser_error_timeout_title
+            descRes = R.string.browser_error_timeout_desc
+        }
+        BrowserErrorKind.BLOCKED -> {
+            icon = Icons.Rounded.Block
+            iconContainerColor = MaterialTheme.colorScheme.secondaryContainer
+            iconTint = MaterialTheme.colorScheme.onSecondaryContainer
+            titleRes = R.string.browser_error_blocked_title
+            descRes = R.string.browser_error_blocked_desc
+        }
+    }
+
+    val hostDisplay = remember(error.url) {
+        AdBlocker.extractHost(error.url) ?: error.url.trim()
+    }
+    val diagnosticCode = remember(error.detail, error.errorCode) {
+        error.detail?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error.errorCode?.toString()
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(BROWSER_ERROR_OVERLAY_TEST_TAG),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            OutlinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp),
+                shape = RoundedCornerShape(20.dp),
+                border = SdmTheme.cardBorder
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = iconContainerColor
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(titleRes),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = stringResource(descRes),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (hostDisplay.isNotBlank()) {
+                        Text(
+                            text = hostDisplay,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    if (!diagnosticCode.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.browser_error_code_label, diagnosticCode),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onGoBack,
+                            enabled = canGoBack,
+                            modifier = Modifier.testTag(BROWSER_ERROR_BACK_BUTTON_TEST_TAG)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(text = stringResource(R.string.browser_error_go_back))
+                        }
+                        Button(
+                            onClick = onRetry,
+                            modifier = Modifier.testTag(BROWSER_ERROR_RETRY_BUTTON_TEST_TAG)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(text = stringResource(R.string.browser_error_retry))
                         }
                     }
                 }
@@ -2475,6 +2928,10 @@ private fun BrowserCompactSnackbar(
         }
     }
 }
+
+internal const val BROWSER_ERROR_OVERLAY_TEST_TAG = "browser_page_error_overlay"
+internal const val BROWSER_ERROR_RETRY_BUTTON_TEST_TAG = "browser_page_error_retry"
+internal const val BROWSER_ERROR_BACK_BUTTON_TEST_TAG = "browser_page_error_go_back"
 
 private const val DEBUG_TAG = "SDM_BROWSER"
 private const val TEMP_POPUP_WEBVIEW_TIMEOUT_MS = 4_000L

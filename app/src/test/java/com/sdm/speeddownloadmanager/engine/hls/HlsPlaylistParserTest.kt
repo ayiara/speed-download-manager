@@ -224,4 +224,28 @@ class HlsPlaylistParserTest {
         assertEquals("240p", HlsVariant.formatStandardResolutionLabel(426, 240))
         assertNull(HlsVariant.formatStandardResolutionLabel(null, null))
     }
+
+    @Test
+    fun parsePlaylist_masterWithSubtitleRenditions_extractsSubtitles() {
+        val baseUrl = "https://cdn.example.com/hls/movie/master.m3u8".toHttpUrl()
+        val masterContent = """
+            #EXTM3U
+            #EXT-X-VERSION:6
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="subs/en.vtt"
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Indonesian",LANGUAGE="id",DEFAULT=NO,AUTOSELECT=YES,URI="subs/id.vtt"
+            #EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,SUBTITLES="subs"
+            video/720p.m3u8
+        """.trimIndent()
+
+        val result = parser.parsePlaylist(baseUrl, masterContent)
+        assertTrue(result is HlsInspectionResult.MasterPlaylist)
+        val master = result as HlsInspectionResult.MasterPlaylist
+
+        assertEquals(2, master.subtitleRenditions.size)
+        assertEquals("en", master.subtitleRenditions[0].language)
+        assertEquals("English", master.subtitleRenditions[0].name)
+        assertEquals("https://cdn.example.com/hls/movie/subs/en.vtt", master.subtitleRenditions[0].uri)
+        assertEquals("id", master.subtitleRenditions[1].language)
+        assertEquals("https://cdn.example.com/hls/movie/subs/id.vtt", master.subtitleRenditions[1].uri)
+    }
 }

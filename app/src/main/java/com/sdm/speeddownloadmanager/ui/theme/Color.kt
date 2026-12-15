@@ -56,6 +56,23 @@ val DarkSwitchUncheckedTrack = Color(0xFF1E293B)
 val DarkSwitchUncheckedThumb = Color(0xFFCBD5E1)
 val DarkSwitchUncheckedBorder = Color(0xFF64748B)
 
+// AMOLED Pure Black Override Tokens
+val AmoledBackground = Color(0xFF000000)
+val AmoledSurface = Color(0xFF000000)
+val AmoledSurfaceDim = Color(0xFF000000)
+val AmoledSurfaceContainerLowest = Color(0xFF000000)
+val AmoledSurfaceContainerLow = Color(0xFF0A0A0A)
+val AmoledSurfaceContainer = Color(0xFF111111)
+val AmoledSurfaceContainerHigh = Color(0xFF181818)
+val AmoledSurfaceContainerHighest = Color(0xFF222222)
+val AmoledSurfaceVariant = Color(0xFF161616)
+val AmoledOutlineVariant = Color(0xFF262626)
+
+val AmoledSegmentTrack = Color(0xFF181818)
+val AmoledSwitchUncheckedTrack = Color(0xFF161616)
+val AmoledSwitchUncheckedThumb = Color(0xFFCBD5E1)
+val AmoledSwitchUncheckedBorder = Color(0xFF525252)
+
 // Light Theme Tokens
 val LightBackground = Color(0xFFF8FAFC)
 val LightSurface = Color(0xFFFFFFFF)

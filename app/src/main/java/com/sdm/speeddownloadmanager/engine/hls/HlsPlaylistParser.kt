@@ -2,6 +2,7 @@ package com.sdm.speeddownloadmanager.engine.hls
 
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -24,11 +25,14 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 class HlsPlaylistParser(
-    private val okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient,
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
 
-    private val shortTimeoutClient: OkHttpClient by lazy {
-        okHttpClient.newBuilder()
+    private fun resolveBaseClient(): OkHttpClient = clientProvider?.invoke() ?: okHttpClient
+
+    private fun resolveShortTimeoutClient(): OkHttpClient {
+        return resolveBaseClient().newBuilder()
             .connectTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -41,16 +45,18 @@ class HlsPlaylistParser(
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
+        customHeaders: Map<String, String> = emptyMap(),
         includeMetrics: Boolean = true,
         knownBandwidthBps: Long? = null,
         knownAverageBandwidthBps: Long? = null
     ): HlsInspectionResult = withContext(Dispatchers.IO) {
         val (resolvedBaseUrl, body) = fetchPlaylistText(
-            client = okHttpClient,
+            client = resolveBaseClient(),
             url = url,
             cookie = cookie,
             referer = referer,
-            userAgent = userAgent
+            userAgent = userAgent,
+            customHeaders = customHeaders
         )
 
         when (val parsed = parsePlaylist(resolvedBaseUrl, body)) {
@@ -60,7 +66,8 @@ class HlsPlaylistParser(
                     master = parsed,
                     cookie = cookie,
                     referer = referer,
-                    userAgent = userAgent
+                    userAgent = userAgent,
+                    customHeaders = customHeaders
                 )
             }
 
@@ -76,7 +83,8 @@ class HlsPlaylistParser(
                     knownAverageBandwidthBps = knownAverageBandwidthBps,
                     cookie = cookie,
                     referer = referer,
-                    userAgent = userAgent
+                    userAgent = userAgent,
+                    customHeaders = customHeaders
                 )
                 parsed.copy(
                     totalDurationSeconds = metrics.totalDurationSeconds,
@@ -92,9 +100,10 @@ class HlsPlaylistParser(
         url: String,
         cookie: String? = null,
         referer: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        customHeaders: Map<String, String> = emptyMap()
     ): HlsInspectionResult.MediaPlaylist = withContext(Dispatchers.IO) {
-        when (val result = inspect(url, cookie, referer, userAgent, includeMetrics = false)) {
+        when (val result = inspect(url, cookie, referer, userAgent, customHeaders, includeMetrics = false)) {
             is HlsInspectionResult.MediaPlaylist -> result
             is HlsInspectionResult.MasterPlaylist -> {
                 val bestVariant = result.variants.firstOrNull()
@@ -103,7 +112,7 @@ class HlsPlaylistParser(
                     DEBUG_TAG,
                     "resolveMediaPlaylist auto-selected highest variant: ${bestVariant.label} (${bestVariant.url})"
                 )
-                when (val subResult = inspect(bestVariant.url, cookie, referer, userAgent, includeMetrics = false)) {
+                when (val subResult = inspect(bestVariant.url, cookie, referer, userAgent, customHeaders, includeMetrics = false)) {
                     is HlsInspectionResult.MediaPlaylist -> subResult
                     is HlsInspectionResult.MasterPlaylist ->
                         throw IOException("Playlist HLS bersarang terlalu dalam (nested master playlist)")
@@ -117,10 +126,11 @@ class HlsPlaylistParser(
         explicitAudioPlaylistUrl: String? = null,
         cookie: String? = null,
         referer: String? = null,
-        userAgent: String? = null
+        userAgent: String? = null,
+        customHeaders: Map<String, String> = emptyMap()
     ): HlsResolvedPlaylists = withContext(Dispatchers.IO) {
         val (videoPlaylist, resolvedAudioUrl) = when (
-            val result = inspect(url, cookie, referer, userAgent, includeMetrics = false)
+            val result = inspect(url, cookie, referer, userAgent, customHeaders, includeMetrics = false)
         ) {
             is HlsInspectionResult.MediaPlaylist -> {
                 result to explicitAudioPlaylistUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -137,7 +147,7 @@ class HlsPlaylistParser(
                         "(video=${bestVariant.url}, audio=$audioUrl)"
                 )
                 val subVideo = when (
-                    val subResult = inspect(bestVariant.url, cookie, referer, userAgent, includeMetrics = false)
+                    val subResult = inspect(bestVariant.url, cookie, referer, userAgent, customHeaders, includeMetrics = false)
                 ) {
                     is HlsInspectionResult.MediaPlaylist -> subResult
                     is HlsInspectionResult.MasterPlaylist ->
@@ -152,12 +162,25 @@ class HlsPlaylistParser(
             resolvedAudioUrl != videoPlaylist.playlistUrl
         ) {
             try {
-                resolveMediaPlaylist(
+                val parsedAudio = resolveMediaPlaylist(
                     url = resolvedAudioUrl,
                     cookie = cookie,
                     referer = referer,
-                    userAgent = userAgent
-                ).takeIf { !it.isLiveStream && it.segments.isNotEmpty() }
+                    userAgent = userAgent,
+                    customHeaders = customHeaders
+                )
+                if (parsedAudio.segments.isEmpty()) {
+                    throw IOException("Audio playlist HLS tidak memiliki segmen ($resolvedAudioUrl)")
+                }
+                when {
+                    parsedAudio.isLiveStream && videoPlaylist.isLiveStream -> null
+                    parsedAudio.isLiveStream -> {
+                        // Some CDNs omit #EXT-X-ENDLIST on the companion audio playlist while video is VOD;
+                        // keep all audio segments instead of silently dropping audio.
+                        parsedAudio.copy(isLiveStream = false)
+                    }
+                    else -> parsedAudio
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -185,6 +208,7 @@ class HlsPlaylistParser(
         cookie: String? = null,
         referer: String? = null,
         userAgent: String? = null,
+        customHeaders: Map<String, String> = emptyMap(),
         samplePercentiles: DoubleArray = DEFAULT_SAMPLE_PERCENTILES
     ): HlsMediaMetrics = withContext(Dispatchers.IO) {
         val totalDuration = playlist.segments
@@ -224,7 +248,8 @@ class HlsPlaylistParser(
                         url = initUrl,
                         cookie = cookie,
                         referer = referer,
-                        userAgent = userAgent
+                        userAgent = userAgent,
+                        customHeaders = customHeaders
                     ) ?: 0L
                 }
             }
@@ -253,7 +278,8 @@ class HlsPlaylistParser(
                             url = segment.url,
                             cookie = cookie,
                             referer = referer,
-                            userAgent = userAgent
+                            userAgent = userAgent,
+                            customHeaders = customHeaders
                         )
                         if (length != null && length > 0L) {
                             length to segment.durationSeconds
@@ -300,7 +326,8 @@ class HlsPlaylistParser(
         master: HlsInspectionResult.MasterPlaylist,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): HlsInspectionResult.MasterPlaylist {
         if (master.variants.isEmpty()) return master
 
@@ -321,6 +348,7 @@ class HlsPlaylistParser(
                             cookie = cookie,
                             referer = referer,
                             userAgent = userAgent,
+                            customHeaders = customHeaders,
                             samplePercentiles = samplePercentiles
                         )
                     }
@@ -408,15 +436,17 @@ class HlsPlaylistParser(
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap(),
         samplePercentiles: DoubleArray
     ): VariantProbeResult {
         val sampledMedia = try {
             val (subBaseUrl, subBody) = fetchPlaylistText(
-                client = shortTimeoutClient,
+                client = resolveShortTimeoutClient(),
                 url = variant.url,
                 cookie = cookie,
                 referer = referer,
-                userAgent = userAgent
+                userAgent = userAgent,
+                customHeaders = customHeaders
             )
             parsePlaylist(subBaseUrl, subBody) as? HlsInspectionResult.MediaPlaylist
         } catch (e: CancellationException) {
@@ -445,6 +475,7 @@ class HlsPlaylistParser(
             cookie = cookie,
             referer = referer,
             userAgent = userAgent,
+            customHeaders = customHeaders,
             samplePercentiles = samplePercentiles
         )
         return VariantProbeResult(
@@ -503,13 +534,15 @@ class HlsPlaylistParser(
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? {
         val headLength = probeContentLengthHead(
             url = url,
             cookie = cookie,
             referer = referer,
-            userAgent = userAgent
+            userAgent = userAgent,
+            customHeaders = customHeaders
         )
         if (headLength != null && headLength > 0L) {
             return headLength
@@ -518,7 +551,8 @@ class HlsPlaylistParser(
             url = url,
             cookie = cookie,
             referer = referer,
-            userAgent = userAgent
+            userAgent = userAgent,
+            customHeaders = customHeaders
         )
     }
 
@@ -526,17 +560,18 @@ class HlsPlaylistParser(
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? {
         currentCoroutineContext().ensureActive()
 
         val request = Request.Builder()
             .url(url.trim())
             .head()
-            .applySessionHeaders(cookie, referer, userAgent)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
             .build()
 
-        val call = shortTimeoutClient.newCall(request)
+        val call = resolveShortTimeoutClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) {
                 call.cancel()
@@ -566,18 +601,19 @@ class HlsPlaylistParser(
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? {
         currentCoroutineContext().ensureActive()
 
         val request = Request.Builder()
             .url(url.trim())
             .get()
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
             .header("Range", "bytes=0-0")
-            .applySessionHeaders(cookie, referer, userAgent)
             .build()
 
-        val call = shortTimeoutClient.newCall(request)
+        val call = resolveShortTimeoutClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) {
                 call.cancel()
@@ -621,7 +657,8 @@ class HlsPlaylistParser(
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Pair<HttpUrl, String> {
         currentCoroutineContext().ensureActive()
 
@@ -629,7 +666,7 @@ class HlsPlaylistParser(
             .url(url.trim())
             .get()
             .header("Accept", "application/vnd.apple.mpegurl, application/x-mpegURL, */*")
-            .applySessionHeaders(cookie, referer, userAgent)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
 
         val call = client.newCall(requestBuilder.build())
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
@@ -696,6 +733,7 @@ class HlsPlaylistParser(
     ): HlsInspectionResult.MasterPlaylist {
         val rawVariants = mutableListOf<HlsVariant>()
         val audioRenditions = mutableListOf<HlsAudioRendition>()
+        val subtitleRenditions = mutableListOf<HlsSubtitleRendition>()
         val seenUrls = hashSetOf<String>()
 
         var pendingStreamInf: Map<String, String>? = null
@@ -717,6 +755,25 @@ class HlsPlaylistParser(
                                 HlsAudioRendition(
                                     groupId = groupId,
                                     name = name.ifEmpty { language ?: groupId },
+                                    language = language,
+                                    isDefault = isDefault,
+                                    autoSelect = autoSelect,
+                                    uri = uri
+                                )
+                            )
+                        }
+                    } else if (mediaType == "SUBTITLES") {
+                        val groupId = attrs["GROUP-ID"]?.trim().orEmpty()
+                        val name = attrs["NAME"]?.trim().orEmpty()
+                        val language = attrs["LANGUAGE"]?.trim()?.takeIf { it.isNotEmpty() }
+                        val isDefault = attrs["DEFAULT"]?.equals("YES", ignoreCase = true) == true
+                        val autoSelect = attrs["AUTOSELECT"]?.equals("YES", ignoreCase = true) == true
+                        val uri = attrs["URI"]?.let { resolveRelativeUrl(baseUrl, it) }
+                        if (!uri.isNullOrBlank()) {
+                            subtitleRenditions.add(
+                                HlsSubtitleRendition(
+                                    groupId = groupId,
+                                    name = name.ifEmpty { language ?: groupId.ifEmpty { "Subtitle" } },
                                     language = language,
                                     isDefault = isDefault,
                                     autoSelect = autoSelect,
@@ -783,10 +840,13 @@ class HlsPlaylistParser(
         }
 
         // Link default audio playlist URI from matching #EXT-X-MEDIA:TYPE=AUDIO group (may appear anywhere in playlist)
+        val hasAnyExplicitAudioGroup = rawVariants.any { !it.audioGroupId.isNullOrBlank() }
         val linkedVariants = rawVariants.map { variant ->
-            val matchedAudioUrl = selectDefaultAudioPlaylistUrl(
+            val matchedAudioUrl = resolveDefaultAudioPlaylistUrl(
                 audioGroupId = variant.audioGroupId,
-                audioRenditions = audioRenditions
+                audioRenditions = audioRenditions,
+                variantCodecs = variant.codecs,
+                allowFallbackWhenGroupMissing = !hasAnyExplicitAudioGroup
             )
             if (matchedAudioUrl != null) {
                 variant.copy(audioPlaylistUrl = matchedAudioUrl)
@@ -814,22 +874,9 @@ class HlsPlaylistParser(
         return HlsInspectionResult.MasterPlaylist(
             playlistUrl = baseUrl.toString(),
             variants = sortedVariants,
-            audioRenditions = audioRenditions
+            audioRenditions = audioRenditions,
+            subtitleRenditions = subtitleRenditions.distinctBy { it.uri }
         )
-    }
-
-    private fun selectDefaultAudioPlaylistUrl(
-        audioGroupId: String?,
-        audioRenditions: List<HlsAudioRendition>
-    ): String? {
-        if (audioGroupId.isNullOrBlank() || audioRenditions.isEmpty()) return null
-        val groupWithUri = audioRenditions.filter {
-            it.groupId == audioGroupId && !it.uri.isNullOrBlank()
-        }
-        if (groupWithUri.isEmpty()) return null
-        return groupWithUri.firstOrNull { it.isDefault }?.uri
-            ?: groupWithUri.firstOrNull { it.autoSelect }?.uri
-            ?: groupWithUri.first().uri
     }
 
     private fun parseMediaPlaylist(
@@ -1053,13 +1100,15 @@ class HlsPlaylistParser(
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Request.Builder {
         val sanitizedUserAgent = sanitizeHeaderValue(userAgent)
             ?: BrowserUserAgentProvider.getMobileUserAgent()
         header("User-Agent", sanitizedUserAgent)
         sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
         sanitizeHeaderValue(referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
     }
 
@@ -1152,6 +1201,85 @@ class HlsPlaylistParser(
             val withoutFragment = lower.substringBefore('#')
             val pathOnly = withoutFragment.substringBefore('?')
             return pathOnly.endsWith(".m3u8") || lower.contains(".m3u8")
+        }
+
+        /**
+         * Resolves the companion `#EXT-X-MEDIA:TYPE=AUDIO` URI for a video variant:
+         * 1. Exact `GROUP-ID` match (preferring `DEFAULT=YES`, then `AUTOSELECT=YES`, then first).
+         * 2. Case-insensitive `GROUP-ID` match (same preference order).
+         * 3. Fallback to the master's default/first external audio rendition when a variant omits
+         *    `AUDIO="..."` on a video-only codec or when no variant in the master specifies `AUDIO=`.
+         */
+        fun resolveDefaultAudioPlaylistUrl(
+            audioGroupId: String?,
+            audioRenditions: List<HlsAudioRendition>,
+            variantCodecs: String? = null,
+            allowFallbackWhenGroupMissing: Boolean = false
+        ): String? {
+            if (audioRenditions.isEmpty()) return null
+            val allWithUri = audioRenditions.filter { !it.uri.isNullOrBlank() }
+            if (allWithUri.isEmpty()) return null
+
+            val trimmedGroup = audioGroupId?.trim()?.takeIf { it.isNotEmpty() }
+            if (trimmedGroup != null) {
+                val exactGroup = allWithUri.filter { it.groupId == trimmedGroup }
+                if (exactGroup.isNotEmpty()) {
+                    return pickPreferredAudioRenditionUri(exactGroup)
+                }
+                val caseInsensitiveGroup = allWithUri.filter {
+                    it.groupId.equals(trimmedGroup, ignoreCase = true)
+                }
+                if (caseInsensitiveGroup.isNotEmpty()) {
+                    return pickPreferredAudioRenditionUri(caseInsensitiveGroup)
+                }
+                return null
+            }
+
+            if (allowFallbackWhenGroupMissing && !codecsDeclareAudio(variantCodecs)) {
+                return pickPreferredAudioRenditionUri(allWithUri)
+            }
+            if (codecsDeclareVideoOnly(variantCodecs)) {
+                return pickPreferredAudioRenditionUri(allWithUri)
+            }
+            return null
+        }
+
+        private fun pickPreferredAudioRenditionUri(candidates: List<HlsAudioRendition>): String? {
+            return candidates.firstOrNull { it.isDefault }?.uri
+                ?: candidates.firstOrNull { it.autoSelect }?.uri
+                ?: candidates.firstOrNull()?.uri
+        }
+
+        private fun codecsDeclareAudio(codecs: String?): Boolean {
+            if (codecs.isNullOrBlank()) return false
+            val tokens = codecs.split(',').map { it.trim().lowercase(Locale.US) }
+            return tokens.any { token ->
+                token.startsWith("mp4a") ||
+                    token.startsWith("ac-3") ||
+                    token.startsWith("ec-3") ||
+                    token.startsWith("opus") ||
+                    token.startsWith("flac") ||
+                    token.startsWith("vorbis") ||
+                    token.startsWith("alac") ||
+                    token.startsWith("dtsc") ||
+                    token.startsWith("dtse")
+            }
+        }
+
+        private fun codecsDeclareVideoOnly(codecs: String?): Boolean {
+            if (codecs.isNullOrBlank()) return false
+            val tokens = codecs.split(',').map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
+            if (tokens.isEmpty()) return false
+            val hasVideo = tokens.any { token ->
+                token.startsWith("avc1") ||
+                    token.startsWith("avc3") ||
+                    token.startsWith("hvc1") ||
+                    token.startsWith("hev1") ||
+                    token.startsWith("vp09") ||
+                    token.startsWith("vp9") ||
+                    token.startsWith("av01")
+            }
+            return hasVideo && !codecsDeclareAudio(codecs)
         }
     }
 }

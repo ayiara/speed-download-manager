@@ -83,7 +83,8 @@ class MainActivity : ComponentActivity() {
 
             SpeedDownloadManagerTheme(
                 darkTheme = darkTheme,
-                dynamicColor = appSettings.useDynamicColor
+                dynamicColor = appSettings.useDynamicColor,
+                amoledBlack = appSettings.amoledBlack
             ) {
                 val context = LocalContext.current
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -129,7 +130,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_SHARE_INTENT_CONSUMED, false)) return
         val extractedUrl = IntentUrlExtractor.extractUrl(intent) ?: return
+        intent.putExtra(EXTRA_SHARE_INTENT_CONSUMED, true)
         downloadViewModel.handleExternalUrl(extractedUrl)
+    }
+
+    companion object {
+        private const val EXTRA_SHARE_INTENT_CONSUMED =
+            "com.sdm.speeddownloadmanager.extra.SHARE_INTENT_CONSUMED"
     }
 }

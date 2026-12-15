@@ -28,12 +28,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -48,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -67,10 +73,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
+import com.sdm.speeddownloadmanager.ui.UpdateDownloadState
+import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLinks
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import kotlinx.coroutines.delay
@@ -103,8 +117,12 @@ fun AboutScreen(
     onCheckForUpdates: () -> Unit,
     onNotifyUpdatesChange: (Boolean) -> Unit,
     onDismissUpdateDialog: () -> Unit,
-    onDownloadUpdateApk: (apkUrl: String, versionTag: String) -> Unit,
+    onDownloadAndInstallUpdate: (UpdateCheckResult.UpdateAvailable) -> Unit,
+    onCancelUpdateDownload: () -> Unit,
+    onRetryInstallUpdate: () -> Unit,
+    onResumeCheckInstallPermission: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val settings = uiState.settings
@@ -297,17 +315,18 @@ fun AboutScreen(
     uiState.availableUpdate?.let { update ->
         UpdateAvailableDialog(
             update = update,
+            downloadState = uiState.updateDownloadState,
             onDismiss = onDismissUpdateDialog,
             onOpenRelease = {
-                onDismissUpdateDialog()
                 onOpenExternalUrl(update.releasePageUrl)
             },
-            onDownloadApk = update.apkDownloadUrl?.let { apkUrl ->
-                {
-                    onDismissUpdateDialog()
-                    onDownloadUpdateApk(apkUrl, update.latestVersion)
-                }
-            }
+            onDownloadAndInstall = update.apkDownloadUrl?.let {
+                { onDownloadAndInstallUpdate(update) }
+            },
+            onCancelDownload = onCancelUpdateDownload,
+            onRetryInstall = onRetryInstallUpdate,
+            onResumeCheckInstallPermission = onResumeCheckInstallPermission,
+            onShowMessage = onShowMessage
         )
     }
 
@@ -317,7 +336,7 @@ fun AboutScreen(
         ModalBottomSheet(
             onDismissRequest = { showLicensesSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ) {
             Column(
                 modifier = Modifier
@@ -554,12 +573,44 @@ private fun CreatorQuickActionButton(
 @Composable
 private fun UpdateAvailableDialog(
     update: UpdateCheckResult.UpdateAvailable,
+    downloadState: UpdateDownloadState,
     onDismiss: () -> Unit,
     onOpenRelease: () -> Unit,
-    onDownloadApk: (() -> Unit)?
+    onDownloadAndInstall: (() -> Unit)?,
+    onCancelDownload: () -> Unit,
+    onRetryInstall: () -> Unit,
+    onResumeCheckInstallPermission: () -> Unit,
+    onShowMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val isDownloading = downloadState is UpdateDownloadState.Downloading
+    val settingsOpenFailedMsg = stringResource(R.string.update_settings_open_failed)
+
+    // Automatically re-check permission and invoke ApkInstaller when returning from Settings
+    DisposableEffect(lifecycleOwner, downloadState) {
+        if (downloadState !is UpdateDownloadState.PermissionRequired) {
+            return@DisposableEffect onDispose {}
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                onResumeCheckInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!isDownloading) onDismiss()
+        },
+        properties = DialogProperties(
+            dismissOnBackPress = !isDownloading,
+            dismissOnClickOutside = !isDownloading
+        ),
         icon = {
             Icon(
                 imageVector = Icons.Rounded.SystemUpdate,
@@ -606,37 +657,229 @@ private fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp)
+                        .heightIn(max = 200.dp)
                         .verticalScroll(rememberScrollState())
                 )
+
+                when (downloadState) {
+                    UpdateDownloadState.Idle -> Unit
+
+                    is UpdateDownloadState.Downloading -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_dialog_downloading),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val fraction = downloadState.progressFraction
+                                if (fraction != null) {
+                                    LinearProgressIndicator(
+                                        progress = { fraction },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                                val percent = downloadState.progressPercent
+                                val progressText = if (percent != null && downloadState.totalBytes > 0L) {
+                                    stringResource(
+                                        R.string.update_dialog_progress_known,
+                                        percent,
+                                        FormatUtils.formatBytes(downloadState.downloadedBytes),
+                                        FormatUtils.formatBytes(downloadState.totalBytes)
+                                    )
+                                } else {
+                                    stringResource(
+                                        R.string.update_dialog_progress_unknown,
+                                        FormatUtils.formatBytes(downloadState.downloadedBytes)
+                                    )
+                                }
+                                Text(
+                                    text = progressText,
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.PermissionRequired -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = SdmTheme.colors.warningContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = SdmTheme.colors.onWarningContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.update_dialog_permission_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SdmTheme.colors.onWarningContainer
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.update_dialog_permission_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SdmTheme.colors.onWarningContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.ReadyToInstall -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = SdmTheme.colors.successContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SdmTheme.colors.onSuccessContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.update_dialog_install_ready),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SdmTheme.colors.onSuccessContainer
+                                )
+                            }
+                        }
+                    }
+
+                    is UpdateDownloadState.Failed -> {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = downloadState.errorMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            if (onDownloadApk != null) {
-                Button(onClick = onDownloadApk) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.size(6.dp))
-                    Text(stringResource(R.string.update_dialog_download_apk))
+            when (downloadState) {
+                is UpdateDownloadState.Downloading -> {
+                    Button(onClick = onCancelDownload) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
                 }
-            } else {
-                Button(onClick = onOpenRelease) {
-                    Text(stringResource(R.string.update_dialog_open_release))
+
+                is UpdateDownloadState.PermissionRequired -> {
+                    Button(
+                        onClick = {
+                            if (!ApkInstaller.openUnknownSourcesSettings(context)) {
+                                onShowMessage(settingsOpenFailedMsg)
+                            }
+                        }
+                    ) {
+                        Text(stringResource(R.string.update_dialog_open_settings))
+                    }
+                }
+
+                is UpdateDownloadState.ReadyToInstall -> {
+                    Button(onClick = onRetryInstall) {
+                        Text(stringResource(R.string.update_dialog_install_now))
+                    }
+                }
+
+                is UpdateDownloadState.Failed -> {
+                    if (onDownloadAndInstall != null) {
+                        Button(onClick = onDownloadAndInstall) {
+                            Text(stringResource(R.string.update_dialog_retry))
+                        }
+                    } else {
+                        Button(onClick = onOpenRelease) {
+                            Text(stringResource(R.string.update_dialog_open_release))
+                        }
+                    }
+                }
+
+                UpdateDownloadState.Idle -> {
+                    if (onDownloadAndInstall != null) {
+                        Button(onClick = onDownloadAndInstall) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(stringResource(R.string.update_dialog_download_install))
+                        }
+                    } else {
+                        Button(onClick = onOpenRelease) {
+                            Text(stringResource(R.string.update_dialog_open_release))
+                        }
+                    }
                 }
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (onDownloadApk != null) {
+                if (downloadState is UpdateDownloadState.PermissionRequired) {
+                    TextButton(onClick = onRetryInstall) {
+                        Text(stringResource(R.string.update_dialog_install_now))
+                    }
+                } else if (onDownloadAndInstall != null) {
                     TextButton(onClick = onOpenRelease) {
                         Text(stringResource(R.string.update_dialog_open_release))
                     }
                 }
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(R.string.action_close))
+                if (!isDownloading) {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_close))
+                    }
                 }
             }
         }

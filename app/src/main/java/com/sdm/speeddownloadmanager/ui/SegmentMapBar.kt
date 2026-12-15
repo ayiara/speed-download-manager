@@ -1,13 +1,14 @@
 package com.sdm.speeddownloadmanager.ui
 
+import android.content.Context
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,58 +25,168 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 
 /**
- * Modern IDM-style Visual Segment Map showing per-chunk / per-segment internal fill progress.
- * - Completed / downloaded portion fills in Electric Cyan (`primary`).
- * - Actively downloading blocks display a subtle pulsing leading-edge highlight.
- * - Remaining area renders in `surfaceContainerHighest`.
- * - Downsamples gracefully to [maxVisibleBlocks] so blocks remain crisp on narrow screens
- *   even when Dynamic Work Stealing spawns extra chunks.
+ * Formats the Segment Map metadata label accurately for both segmented streams (HLS / MPEG-DASH)
+ * and multi-part HTTP downloads.
+ */
+object SegmentMapLabelFormatter {
+    fun formatSummary(
+        context: Context,
+        downloadType: DownloadType,
+        status: DownloadStatus,
+        completedSegments: Int,
+        totalSegments: Int,
+        configuredThreads: Int,
+        activeThreads: Int,
+        supportsRange: Boolean,
+        chunkCount: Int = 0
+    ): String {
+        val isSegmentStream = downloadType == DownloadType.HLS || downloadType == DownloadType.DASH
+        if (isSegmentStream) {
+            val safeTotal = totalSegments.coerceAtLeast(completedSegments).coerceAtLeast(0)
+            val safeCompleted = completedSegments.coerceIn(0, safeTotal)
+            return when {
+                status == DownloadStatus.MERGING ->
+                    context.getString(R.string.segment_map_hls_merging, safeCompleted, safeTotal)
+                activeThreads > 0 ->
+                    context.getString(R.string.segment_map_hls_active, safeCompleted, safeTotal, activeThreads)
+                else ->
+                    context.getString(R.string.segment_map_hls_idle, safeCompleted, safeTotal)
+            }
+        }
+
+        val effectiveParts = when {
+            downloadType == DownloadType.REMOTE_ZIP_ENTRY -> 1
+            !supportsRange && chunkCount <= 1 -> 1
+            else -> configuredThreads.coerceAtLeast(1)
+        }
+        return when {
+            effectiveParts <= 1 ->
+                context.getString(R.string.segment_map_single_part)
+            activeThreads > 0 ->
+                context.getString(R.string.segment_map_parts_active, effectiveParts, activeThreads)
+            else ->
+                context.getString(R.string.segment_map_parts_idle, effectiveParts)
+        }
+    }
+}
+
+/**
+ * Resolves the canonical 1DM+-style per-thread progress blocks for a [DownloadItemUiModel],
+ * guaranteeing identical N-block counts across both [DownloadListScreen] cards and
+ * [DownloadDetailSheet].
+ */
+fun resolveDisplayThreadBlocks(item: DownloadItemUiModel): List<ThreadBlockProgress> {
+    if (item.threadBlocks.isNotEmpty()) {
+        return item.threadBlocks
+    }
+    if (item.chunkProgresses.isNotEmpty()) {
+        val isDownloading = item.status == DownloadStatus.DOWNLOADING
+        return item.chunkProgresses.mapIndexed { idx, raw ->
+            val progress = raw.coerceIn(0f, 1f)
+            val completed = progress >= 0.999f
+            ThreadBlockProgress(
+                index = idx,
+                progress = progress,
+                isActive = isDownloading && item.activeThreads > 0 && !completed,
+                isCompleted = completed
+            )
+        }
+    }
+    if (item.status == DownloadStatus.MERGING &&
+        (item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH)
+    ) {
+        val count = item.configuredThreads.coerceAtLeast(1)
+            .let { if (item.totalSegments > 0) minOf(it, item.totalSegments) else it }
+        return List(count) { idx ->
+            ThreadBlockProgress(
+                index = idx,
+                progress = 1f,
+                isActive = false,
+                isCompleted = true
+            )
+        }
+    }
+    if (item.status == DownloadStatus.DOWNLOADING) {
+        val isSegmentStream = item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH
+        val targetCount = when {
+            item.downloadType == DownloadType.REMOTE_ZIP_ENTRY -> 1
+            isSegmentStream -> item.configuredThreads.coerceAtLeast(1)
+                .let { if (item.totalSegments > 0) minOf(it, item.totalSegments) else it }
+            item.supportsRange -> item.configuredThreads.coerceAtLeast(1)
+            item.progressFraction != null -> 1
+            else -> 0
+        }
+        if (targetCount > 0) {
+            val baseProgress = if (targetCount == 1) (item.progressFraction ?: 0f) else 0f
+            return List(targetCount) { idx ->
+                ThreadBlockProgress(
+                    index = idx,
+                    progress = baseProgress,
+                    isActive = item.activeThreads > 0 && baseProgress < 0.999f,
+                    isCompleted = baseProgress >= 0.999f
+                )
+            }
+        }
+    }
+    return emptyList()
+}
+
+/**
+ * 1DM+/IDM-style Per-Thread Progress Blocks.
+ *
+ * Renders exactly `threadBlocks.size` evenly spaced rounded pill tracks (e.g., 8 threads = 8 blocks,
+ * 4 threads = 4 blocks, 1 thread = 1 block). Inside each clipped pill track, the filled region grows
+ * cleanly left-to-right proportional to `block.progress` (`0f..1f`), eliminating any collapsed
+ * vertical sliver or thin white-line artifacts on partially-filled blocks.
  */
 @Composable
 fun SegmentMapBar(
-    segmentProgresses: List<Float>,
+    threadBlocks: List<ThreadBlockProgress>,
     modifier: Modifier = Modifier,
-    barHeight: Dp = 7.dp,
-    cornerRadius: Dp = 3.dp,
-    gapWidth: Dp = 2.dp,
-    maxVisibleBlocks: Int = 20,
+    barHeight: Dp = 8.dp,
+    cornerRadius: Dp = 4.dp,
+    gapWidth: Dp = 4.dp,
     isActive: Boolean = true
 ) {
-    if (segmentProgresses.isEmpty()) return
+    if (threadBlocks.isEmpty()) return
 
-    val displaySegments = remember(segmentProgresses, maxVisibleBlocks) {
-        downsampleSegments(segmentProgresses, maxVisibleBlocks)
+    val hasActiveBlock = remember(threadBlocks, isActive) {
+        isActive && threadBlocks.any { it.isActive && !it.isCompleted }
     }
 
-    val hasActiveSegment = remember(displaySegments, isActive) {
-        isActive && displaySegments.any { it > 0.001f && it < 0.999f }
-    }
-
-    // Only run infinite transition when active; defer reading .value to Canvas draw phase
-    val pulseAlphaState: State<Float>? = if (hasActiveSegment) {
-        val transition = rememberInfiniteTransition(label = "segment_pulse")
+    // Only run infinite transition while at least one block is actively transferring;
+    // defer reading .value to drawBehind phase so recomposition never fires per animation frame.
+    val pulseState: State<Float>? = if (hasActiveBlock) {
+        val transition = rememberInfiniteTransition(label = "thread_block_pulse")
         transition.animateFloat(
-            initialValue = 0.35f,
-            targetValue = 0.95f,
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "segment_pulse_alpha"
+            label = "thread_block_pulse_fraction"
         )
     } else {
         null
@@ -84,94 +195,136 @@ fun SegmentMapBar(
     val colorScheme = MaterialTheme.colorScheme
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
     val primaryColor = colorScheme.primary
-    val onSurfaceColor = colorScheme.onSurface
-    val activeEdgeColor = remember(primaryColor, onSurfaceColor, isDarkTheme) {
+    val onPrimaryContainerColor = colorScheme.onPrimaryContainer
+    val trackColor = colorScheme.surfaceContainerHighest
+    val activeAccentColor = remember(primaryColor, onPrimaryContainerColor, isDarkTheme) {
         if (isDarkTheme) {
-            lerp(primaryColor, Color.White, 0.55f)
+            lerp(primaryColor, Color.White, 0.28f)
         } else {
-            lerp(primaryColor, onSurfaceColor, 0.25f)
+            lerp(primaryColor, onPrimaryContainerColor, 0.18f)
         }
     }
-    val trackColor = colorScheme.surfaceContainerHighest
+    val activeBorderColor = remember(primaryColor, isDarkTheme) {
+        primaryColor.copy(alpha = if (isDarkTheme) 0.55f else 0.45f)
+    }
+    val pillShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
-    Canvas(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(barHeight)
+            .testTag(SEGMENT_MAP_BAR_TEST_TAG),
+        horizontalArrangement = Arrangement.spacedBy(gapWidth),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        val count = displaySegments.size
-        if (count == 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+        threadBlocks.forEach { block ->
+            val blockIsActive = isActive && block.isActive && !block.isCompleted
+            val clampedProgress = block.progress.coerceIn(0f, 1f)
 
-        val pulseAlpha = pulseAlphaState?.value ?: 0f
-        val gapPx = gapWidth.toPx()
-        val totalGapsPx = gapPx * (count - 1).coerceAtLeast(0)
-        val cellWidth = ((size.width - totalGapsPx) / count).coerceAtLeast(1.5f)
-        val radiusPx = cornerRadius.toPx().coerceAtMost(size.height * 0.5f)
-        val corner = CornerRadius(radiusPx, radiusPx)
-
-        for (i in 0 until count) {
-            val left = i * (cellWidth + gapPx)
-            val progress = displaySegments[i].coerceIn(0f, 1f)
-
-            // Remaining track background
-            drawRoundRect(
-                color = trackColor,
-                topLeft = Offset(left, 0f),
-                size = Size(cellWidth, size.height),
-                cornerRadius = corner
-            )
-
-            if (progress > 0.001f) {
-                val filledWidth = (cellWidth * progress).coerceIn(2f.coerceAtMost(cellWidth), cellWidth)
-                drawRoundRect(
-                    color = primaryColor,
-                    topLeft = Offset(left, 0f),
-                    size = Size(filledWidth, size.height),
-                    cornerRadius = corner
-                )
-
-                // Subtle active pulse tip on the leading edge of partially-filled active blocks
-                if (isActive && progress < 0.999f && pulseAlpha > 0f) {
-                    val tipWidth = (cellWidth * 0.24f).coerceIn(2.dp.toPx(), 6.dp.toPx())
-                        .coerceAtMost(filledWidth)
-                    val tipLeft = (left + filledWidth - tipWidth).coerceAtLeast(left)
-                    drawRoundRect(
-                        color = activeEdgeColor.copy(alpha = pulseAlpha),
-                        topLeft = Offset(tipLeft, 0f),
-                        size = Size(tipWidth, size.height),
-                        cornerRadius = corner
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(barHeight)
+                    .clip(pillShape)
+                    .then(
+                        if (blockIsActive) {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = activeBorderColor,
+                                shape = pillShape
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
-                }
-            }
+                    .drawBehind {
+                        // Full muted pill track background
+                        drawRect(color = trackColor)
+
+                        if (clampedProgress > 0f) {
+                            val filledWidth = (size.width * clampedProgress).coerceIn(0f, size.width)
+                            if (blockIsActive) {
+                                val pulse = pulseState?.value ?: 0.5f
+                                val leadingColor = lerp(primaryColor, activeAccentColor, 0.35f + 0.65f * pulse)
+                                drawRect(
+                                    brush = Brush.horizontalGradient(
+                                        colors = listOf(primaryColor, leadingColor),
+                                        startX = 0f,
+                                        endX = filledWidth.coerceAtLeast(1f)
+                                    ),
+                                    topLeft = Offset.Zero,
+                                    size = Size(filledWidth, size.height)
+                                )
+                            } else {
+                                drawRect(
+                                    color = primaryColor,
+                                    topLeft = Offset.Zero,
+                                    size = Size(filledWidth, size.height)
+                                )
+                            }
+                        }
+                    }
+                    .testTag("$THREAD_BLOCK_TEST_TAG_PREFIX${block.index}")
+            )
         }
     }
 }
 
 /**
- * Detailed Visual Segment Map section for DownloadDetailSheet (16.dp bar height)
- * with active-thread count and Completed / Active / Remaining color legend.
+ * Detailed 1DM+-style Per-Thread Progress Block section for DownloadDetailSheet
+ * with accurate segment/part metadata and Completed / Active / Remaining color legend.
  */
 @Composable
 fun DetailedSegmentMapCard(
-    segmentProgresses: List<Float>,
+    threadBlocks: List<ThreadBlockProgress>,
     activeThreads: Int,
     modifier: Modifier = Modifier,
-    isActive: Boolean = activeThreads > 0
+    isActive: Boolean = activeThreads > 0,
+    downloadType: DownloadType = DownloadType.DIRECT,
+    status: DownloadStatus = DownloadStatus.DOWNLOADING,
+    completedSegments: Int = 0,
+    totalSegments: Int = 0,
+    configuredThreads: Int = threadBlocks.size.coerceAtLeast(1),
+    supportsRange: Boolean = configuredThreads > 1
 ) {
-    if (segmentProgresses.isEmpty()) return
+    if (threadBlocks.isEmpty()) return
 
+    val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
     val isDarkTheme = colorScheme.surface.luminance() < 0.5f
     val primaryColor = colorScheme.primary
-    val onSurfaceColor = colorScheme.onSurface
-    val activeLegendColor = remember(primaryColor, onSurfaceColor, isDarkTheme) {
+    val onPrimaryContainerColor = colorScheme.onPrimaryContainer
+    val activeLegendColor = remember(primaryColor, onPrimaryContainerColor, isDarkTheme) {
         if (isDarkTheme) {
-            lerp(primaryColor, Color.White, 0.45f)
+            lerp(primaryColor, Color.White, 0.28f)
         } else {
-            lerp(primaryColor, onSurfaceColor, 0.25f)
+            lerp(primaryColor, onPrimaryContainerColor, 0.18f)
         }
     }
     val remainingColor = colorScheme.surfaceContainerHighest
+
+    val summaryLabel = remember(
+        context,
+        downloadType,
+        status,
+        completedSegments,
+        totalSegments,
+        configuredThreads,
+        activeThreads,
+        supportsRange,
+        threadBlocks.size
+    ) {
+        SegmentMapLabelFormatter.formatSummary(
+            context = context,
+            downloadType = downloadType,
+            status = status,
+            completedSegments = completedSegments,
+            totalSegments = totalSegments,
+            configuredThreads = configuredThreads,
+            activeThreads = activeThreads,
+            supportsRange = supportsRange,
+            chunkCount = threadBlocks.size
+        )
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -186,30 +339,27 @@ fun DetailedSegmentMapCard(
                 text = stringResource(R.string.segment_map_title),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (activeThreads > 0) {
-                    stringResource(
-                        R.string.segment_map_legend_active,
-                        segmentProgresses.size,
-                        activeThreads
-                    )
-                } else {
-                    stringResource(R.string.segment_map_legend_blocks, segmentProgresses.size)
-                },
+                text = summaryLabel,
                 style = MaterialTheme.typography.labelSmall.tabular(),
                 color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         SegmentMapBar(
-            segmentProgresses = segmentProgresses,
-            barHeight = 16.dp,
-            cornerRadius = 4.dp,
-            gapWidth = 2.dp,
-            maxVisibleBlocks = 28,
+            threadBlocks = threadBlocks,
+            barHeight = 14.dp,
+            cornerRadius = 5.dp,
+            gapWidth = 4.dp,
             isActive = isActive
         )
 
@@ -225,7 +375,8 @@ fun DetailedSegmentMapCard(
             )
             SegmentLegendItem(
                 color = activeLegendColor,
-                label = stringResource(R.string.segment_legend_active)
+                label = stringResource(R.string.segment_legend_active),
+                borderColor = primaryColor.copy(alpha = if (isDarkTheme) 0.55f else 0.45f)
             )
             SegmentLegendItem(
                 color = remainingColor,
@@ -238,8 +389,10 @@ fun DetailedSegmentMapCard(
 @Composable
 private fun SegmentLegendItem(
     color: Color,
-    label: String
+    label: String,
+    borderColor: Color? = null
 ) {
+    val shape = RoundedCornerShape(2.dp)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -247,34 +400,26 @@ private fun SegmentLegendItem(
         Box(
             modifier = Modifier
                 .size(width = 10.dp, height = 7.dp)
-                .clip(RoundedCornerShape(2.dp))
+                .clip(shape)
                 .background(color)
+                .then(
+                    if (borderColor != null) {
+                        Modifier.border(width = 0.75.dp, color = borderColor, shape = shape)
+                    } else {
+                        Modifier
+                    }
+                )
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
-private fun downsampleSegments(
-    segments: List<Float>,
-    maxBlocks: Int
-): List<Float> {
-    val limit = maxBlocks.coerceAtLeast(1)
-    if (segments.size <= limit) return segments
-
-    val result = ArrayList<Float>(limit)
-    val total = segments.size
-    for (bucket in 0 until limit) {
-        val start = (bucket * total) / limit
-        val end = (((bucket + 1) * total) / limit).coerceAtLeast(start + 1).coerceAtMost(total)
-        var sum = 0f
-        for (i in start until end) {
-            sum += segments[i].coerceIn(0f, 1f)
-        }
-        result.add(sum / (end - start))
-    }
-    return result
-}
+const val SEGMENT_MAP_BAR_TEST_TAG = "segment_map_bar"
+const val THREAD_BLOCK_TEST_TAG_PREFIX = "thread_block_"

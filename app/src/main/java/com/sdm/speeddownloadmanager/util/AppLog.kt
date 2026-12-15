@@ -17,6 +17,12 @@ object AppLog {
         }
     }
 
+    fun i(tag: String = DEFAULT_TAG, message: String) {
+        if (BuildConfig.DEBUG) {
+            Log.i(tag, message)
+        }
+    }
+
     fun w(tag: String = DEFAULT_TAG, message: String, throwable: Throwable? = null) {
         if (BuildConfig.DEBUG) {
             if (throwable != null) {

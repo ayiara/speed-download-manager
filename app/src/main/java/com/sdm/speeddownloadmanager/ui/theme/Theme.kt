@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButtonColors
@@ -52,6 +53,13 @@ private val DarkExtendedColors = SdmExtendedColors(
     switchUncheckedTrack = DarkSwitchUncheckedTrack,
     switchUncheckedThumb = DarkSwitchUncheckedThumb,
     switchUncheckedBorder = DarkSwitchUncheckedBorder
+)
+
+private val AmoledExtendedColors = DarkExtendedColors.copy(
+    segmentTrack = AmoledSegmentTrack,
+    switchUncheckedTrack = AmoledSwitchUncheckedTrack,
+    switchUncheckedThumb = AmoledSwitchUncheckedThumb,
+    switchUncheckedBorder = AmoledSwitchUncheckedBorder
 )
 
 private val LightExtendedColors = SdmExtendedColors(
@@ -179,22 +187,67 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = LightOnErrorContainer
 )
 
+internal fun ColorScheme.withAmoledBlackOverride(): ColorScheme = copy(
+    background = AmoledBackground,
+    surface = AmoledSurface,
+    surfaceDim = AmoledSurfaceDim,
+    surfaceContainerLowest = AmoledSurfaceContainerLowest,
+    surfaceContainerLow = AmoledSurfaceContainerLow,
+    surfaceContainer = AmoledSurfaceContainer,
+    surfaceContainerHigh = AmoledSurfaceContainerHigh,
+    surfaceContainerHighest = AmoledSurfaceContainerHighest,
+    surfaceVariant = AmoledSurfaceVariant,
+    outlineVariant = AmoledOutlineVariant
+)
+
+internal fun resolveSdmColorScheme(
+    darkTheme: Boolean,
+    amoledBlack: Boolean,
+    dynamicDarkColorSchemeProvider: (() -> ColorScheme)? = null,
+    dynamicLightColorSchemeProvider: (() -> ColorScheme)? = null
+): ColorScheme {
+    val baseScheme = when {
+        darkTheme && dynamicDarkColorSchemeProvider != null -> dynamicDarkColorSchemeProvider()
+        !darkTheme && dynamicLightColorSchemeProvider != null -> dynamicLightColorSchemeProvider()
+        darkTheme -> DarkColorScheme
+        else -> LightColorScheme
+    }
+    return if (darkTheme && amoledBlack) {
+        baseScheme.withAmoledBlackOverride()
+    } else {
+        baseScheme
+    }
+}
+
 @Composable
 fun SpeedDownloadManagerTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
+    amoledBlack: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val context = LocalContext.current
+    val useDynamic = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val colorScheme = resolveSdmColorScheme(
+        darkTheme = darkTheme,
+        amoledBlack = amoledBlack,
+        dynamicDarkColorSchemeProvider = if (useDynamic) {
+            { dynamicDarkColorScheme(context) }
+        } else {
+            null
+        },
+        dynamicLightColorSchemeProvider = if (useDynamic) {
+            { dynamicLightColorScheme(context) }
+        } else {
+            null
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    )
 
-    val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
+    val extendedColors = when {
+        darkTheme && amoledBlack -> AmoledExtendedColors
+        darkTheme -> DarkExtendedColors
+        else -> LightExtendedColors
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {

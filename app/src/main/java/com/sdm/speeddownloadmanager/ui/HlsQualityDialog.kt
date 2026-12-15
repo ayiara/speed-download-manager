@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Hd
@@ -53,7 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.hls.HlsAudioRendition
 import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
+import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsVariant
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
@@ -72,11 +75,12 @@ sealed class HlsDialogState {
         val cookie: String? = null,
         val referer: String? = null,
         val userAgent: String? = null,
+        val customHeadersJson: String = "",
         val sourcePageUrl: String? = null,
         val isConfirming: Boolean = false
     ) : HlsDialogState() {
         val hasSessionHeaders: Boolean
-            get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank()
+            get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank() || customHeadersJson.isNotBlank()
     }
 
     data class Error(
@@ -230,6 +234,7 @@ private fun HlsReadyDialogContent(
 ) {
     val inspection = state.inspection
     var selectedVariantIndex by remember(state.originalUrl) { mutableIntStateOf(0) }
+    var selectedAudioOnlyUrl by remember(state.originalUrl) { mutableStateOf<String?>(null) }
     var fileName by remember(state.originalUrl, state.initialFileName) {
         mutableStateOf(state.initialFileName)
     }
@@ -237,6 +242,28 @@ private fun HlsReadyDialogContent(
         mutableIntStateOf(
             state.initialThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         )
+    }
+
+    val audioOnlyOptions: List<HlsAudioRendition> = remember(inspection) {
+        if (inspection is HlsInspectionResult.MasterPlaylist) {
+            val fromRenditions = inspection.audioRenditions.filter { !it.uri.isNullOrBlank() }
+            if (fromRenditions.isNotEmpty()) {
+                fromRenditions.distinctBy { it.uri }
+            } else {
+                inspection.variants
+                    .mapNotNull { it.audioPlaylistUrl?.takeIf { url -> url.isNotBlank() } }
+                    .distinct()
+                    .mapIndexed { idx, url ->
+                        HlsAudioRendition(
+                            groupId = "audio_$idx",
+                            name = if (idx == 0) "" else "Audio ${idx + 1}",
+                            uri = url
+                        )
+                    }
+            }
+        } else {
+            emptyList()
+        }
     }
 
     val selectedVariant: HlsVariant? = when (inspection) {
@@ -355,16 +382,38 @@ private fun HlsReadyDialogContent(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp)
+                                .heightIn(max = 260.dp)
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             inspection.variants.forEachIndexed { index, variant ->
                                 VariantOptionRow(
                                     variant = variant,
-                                    selected = selectedVariantIndex == index,
+                                    selected = selectedAudioOnlyUrl == null && selectedVariantIndex == index,
                                     enabled = !state.isConfirming,
-                                    onSelect = { selectedVariantIndex = index }
+                                    onSelect = {
+                                        selectedVariantIndex = index
+                                        if (selectedAudioOnlyUrl != null) {
+                                            selectedAudioOnlyUrl = null
+                                            if (fileName.endsWith(".m4a", ignoreCase = true)) {
+                                                fileName = fileName.dropLast(4) + ".mp4"
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                            audioOnlyOptions.forEach { audioRendition ->
+                                val audioUri = audioRendition.uri ?: return@forEach
+                                AudioOnlyOptionRow(
+                                    rendition = audioRendition,
+                                    selected = selectedAudioOnlyUrl == audioUri,
+                                    enabled = !state.isConfirming,
+                                    onSelect = {
+                                        selectedAudioOnlyUrl = audioUri
+                                        if (fileName.endsWith(".mp4", ignoreCase = true)) {
+                                            fileName = fileName.dropLast(4) + ".m4a"
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -540,12 +589,16 @@ private fun HlsReadyDialogContent(
 
                     when (inspection) {
                         is HlsInspectionResult.MasterPlaylist -> {
-                            val chosen = inspection.variants.getOrNull(selectedVariantIndex)
-                                ?: inspection.variants.first()
+                            val selection = resolveHlsMasterSelection(
+                                master = inspection,
+                                selectedVariantIndex = selectedVariantIndex,
+                                selectedAudioOnlyUrl = selectedAudioOnlyUrl,
+                                requestedFileName = effectiveName
+                            )
                             onConfirmDownload(
-                                chosen.url,
-                                chosen.audioPlaylistUrl,
-                                effectiveName,
+                                selection.mediaUrl,
+                                selection.audioPlaylistUrl,
+                                selection.fileName,
                                 threadCount,
                                 0,
                                 state.cookie,
@@ -584,7 +637,15 @@ private fun HlsReadyDialogContent(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.hls_checking))
                 } else {
-                    Text(stringResource(R.string.hls_download_mp4))
+                    Text(
+                        stringResource(
+                            if (selectedAudioOnlyUrl != null) {
+                                R.string.hls_download_m4a
+                            } else {
+                                R.string.hls_download_mp4
+                            }
+                        )
+                    )
                 }
             }
         },
@@ -943,3 +1004,128 @@ private fun VariantOptionRow(
         }
     }
 }
+
+@Composable
+private fun AudioOnlyOptionRow(
+    rendition: HlsAudioRendition,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onSelect),
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        },
+        border = if (selected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            SdmTheme.cardBorder
+        }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            RadioButton(
+                selected = selected,
+                onClick = if (enabled) onSelect else null
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                val trackLabel = listOfNotNull(
+                    rendition.name.takeIf { it.isNotBlank() && !it.equals("Default", ignoreCase = true) },
+                    rendition.language?.takeIf { it.isNotBlank() }
+                ).distinctBy { it.lowercase() }.joinToString(" • ")
+                Text(
+                    text = stringResource(R.string.hls_audio_only_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (trackLabel.isNotBlank()) {
+                        stringResource(R.string.hls_audio_only_subtitle_with_label, trackLabel)
+                    } else {
+                        stringResource(R.string.hls_audio_only_subtitle)
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.Audiotrack,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+        }
+    }
+}
+
+internal data class HlsMasterSelectionResult(
+    val mediaUrl: String,
+    val audioPlaylistUrl: String?,
+    val fileName: String,
+    val isAudioOnly: Boolean
+)
+
+internal fun resolveHlsMasterSelection(
+    master: HlsInspectionResult.MasterPlaylist,
+    selectedVariantIndex: Int,
+    selectedAudioOnlyUrl: String?,
+    requestedFileName: String
+): HlsMasterSelectionResult {
+    val cleanAudioOnly = selectedAudioOnlyUrl?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanAudioOnly != null) {
+        val audioFileName = if (requestedFileName.endsWith(".mp4", ignoreCase = true)) {
+            requestedFileName.dropLast(4) + ".m4a"
+        } else {
+            requestedFileName
+        }
+        return HlsMasterSelectionResult(
+            mediaUrl = cleanAudioOnly,
+            audioPlaylistUrl = null,
+            fileName = audioFileName,
+            isAudioOnly = true
+        )
+    }
+
+    val chosen = master.variants.getOrNull(selectedVariantIndex)
+        ?: master.variants.first()
+    val hasAnyExplicitAudioGroup = master.variants.any { !it.audioGroupId.isNullOrBlank() }
+    val resolvedAudioUrl = chosen.audioPlaylistUrl?.trim()?.takeIf { it.isNotEmpty() }
+        ?: HlsPlaylistParser.resolveDefaultAudioPlaylistUrl(
+            audioGroupId = chosen.audioGroupId,
+            audioRenditions = master.audioRenditions,
+            variantCodecs = chosen.codecs,
+            allowFallbackWhenGroupMissing = !hasAnyExplicitAudioGroup
+        )
+    val videoFileName = if (requestedFileName.endsWith(".m4a", ignoreCase = true)) {
+        requestedFileName.dropLast(4) + ".mp4"
+    } else {
+        requestedFileName
+    }
+    return HlsMasterSelectionResult(
+        mediaUrl = chosen.url,
+        audioPlaylistUrl = resolvedAudioUrl,
+        fileName = videoFileName,
+        isAudioOnly = false
+    )
+}
+
+

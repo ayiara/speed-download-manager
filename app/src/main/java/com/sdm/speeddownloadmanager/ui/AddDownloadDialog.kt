@@ -2,8 +2,14 @@ package com.sdm.speeddownloadmanager.ui
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,12 +21,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,14 +56,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
+import com.sdm.speeddownloadmanager.util.FileCategory
+import com.sdm.speeddownloadmanager.util.FileCategoryMapper
+import com.sdm.speeddownloadmanager.util.HeaderValidationError
 
 data class PrefilledDownloadRequest(
     val url: String,
@@ -53,17 +81,35 @@ data class PrefilledDownloadRequest(
     val cookie: String? = null,
     val referer: String? = null,
     val userAgent: String? = null,
+    val customHeadersJson: String = "",
     val sourceLabel: String? = null,
-    val sourcePageUrl: String? = null
+    val sourcePageUrl: String? = null,
+    val detectedType: DetectedMediaType? = null
 ) {
     val hasSessionHeaders: Boolean
-        get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank()
+        get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank() || customHeadersJson.isNotBlank()
 }
 
+private data class EditableHeaderRow(
+    val id: Long,
+    val name: String = "",
+    val value: String = ""
+)
+
+private val QUICK_HEADER_PRESETS = listOf("Referer", "Cookie", "User-Agent", "Authorization")
+
+private sealed interface DestinationFolderChoice {
+    data object Auto : DestinationFolderChoice
+    data object RootDownloads : DestinationFolderChoice
+    data class Category(val category: FileCategory) : DestinationFolderChoice
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddDownloadDialog(
     prefilledRequest: PrefilledDownloadRequest? = null,
     defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
+    autoCategorizeEnabled: Boolean = true,
     onDismiss: () -> Unit,
     onConfirm: (
         url: String,
@@ -72,7 +118,10 @@ fun AddDownloadDialog(
         cookie: String?,
         referer: String?,
         userAgent: String?,
-        sourcePageUrl: String?
+        sourcePageUrl: String?,
+        category: String?,
+        targetSubdir: String?,
+        customHeadersJson: String
     ) -> Unit,
     onPeekZip: (
         url: String,
@@ -94,8 +143,26 @@ fun AddDownloadDialog(
             defaultThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         )
     }
+    var destinationChoice by remember(prefilledRequest) {
+        mutableStateOf<DestinationFolderChoice>(DestinationFolderChoice.Auto)
+    }
+    var showDestinationMenu by remember { mutableStateOf(false) }
     var urlError by remember { mutableStateOf<String?>(null) }
+    var headersError by remember { mutableStateOf<String?>(null) }
     var detectedFromClipboard by remember(prefilledRequest) { mutableStateOf(false) }
+    var nextHeaderRowId by remember(prefilledRequest) { mutableStateOf(100L) }
+    var headerRows by remember(prefilledRequest) {
+        val parsed = CustomHeadersParser.parseJson(prefilledRequest?.customHeadersJson)
+        val initial = parsed.entries.mapIndexed { idx, (k, v) ->
+            EditableHeaderRow(id = idx.toLong() + 1L, name = k, value = v)
+        }
+        mutableStateOf(initial)
+    }
+    var showAdvancedHeaders by remember(prefilledRequest) {
+        mutableStateOf(headerRows.isNotEmpty())
+    }
+    val blankHeaderNameError = stringResource(R.string.dialog_add_header_error_blank_name)
+    val invalidHeaderError = stringResource(R.string.dialog_add_header_error_invalid)
 
     LaunchedEffect(prefilledRequest) {
         if (prefilledRequest == null && url.isBlank()) {
@@ -108,15 +175,40 @@ fun AddDownloadDialog(
     }
 
     val isHlsLink = remember(url) { HlsPlaylistParser.isHlsUrl(url) }
+    val isDashLink = remember(url) { DashManifestParser.isDashUrl(url) }
     val isZipLink = remember(url) { FormatUtils.isValidHttpUrl(url) && FormatUtils.isZipUrl(url) }
+    val autoDetectedCategory = remember(url, customFileName, isHlsLink, isDashLink) {
+        if (isHlsLink || isDashLink) {
+            FileCategory.VIDEO
+        } else {
+            FileCategoryMapper.resolveCategoryFromUrl(
+                url = url,
+                customFileName = customFileName.trim().takeIf { it.isNotEmpty() }
+            )
+        }
+    }
+    val resolvedDisplayPath = remember(destinationChoice, autoDetectedCategory, autoCategorizeEnabled) {
+        val rawRelativePath = when (val choice = destinationChoice) {
+            DestinationFolderChoice.Auto -> FileCategoryMapper.buildRelativePath(
+                category = autoDetectedCategory,
+                autoCategorizeEnabled = autoCategorizeEnabled
+            )
+            DestinationFolderChoice.RootDownloads -> FileCategoryMapper.ROOT_DOWNLOADS_DIR
+            is DestinationFolderChoice.Category -> FileCategoryMapper.buildRelativePath(
+                category = choice.category,
+                autoCategorizeEnabled = true
+            )
+        }
+        FileExporter.formatDisplayRelativePath(rawRelativePath)
+    }
     val autoNamePlaceholder = stringResource(R.string.dialog_add_filename_auto)
     val invalidUrlError = stringResource(R.string.error_invalid_url)
-    val inferredName = remember(url, isHlsLink, autoNamePlaceholder) {
+    val inferredName = remember(url, isHlsLink, isDashLink, autoNamePlaceholder) {
         if (FormatUtils.isValidHttpUrl(url)) {
-            if (isHlsLink) {
-                DownloadRepository.inferHlsFileNameFromUrl(url)
-            } else {
-                DownloadRepository.inferFileNameFromUrl(url)
+            when {
+                isHlsLink -> DownloadRepository.inferHlsFileNameFromUrl(url)
+                isDashLink -> DownloadRepository.inferDashFileNameFromUrl(url)
+                else -> DownloadRepository.inferFileNameFromUrl(url)
             }
         } else {
             autoNamePlaceholder
@@ -187,6 +279,7 @@ fun AddDownloadDialog(
                         when {
                             urlError != null -> Text(urlError!!)
                             isHlsLink -> Text(stringResource(R.string.dialog_add_hls_detected))
+                            isDashLink -> Text(stringResource(R.string.dialog_add_dash_detected))
                             detectedFromClipboard -> Text(stringResource(R.string.dialog_add_clipboard_detected))
                             preserveSessionHeaders && !prefilledRequest.sourceLabel.isNullOrBlank() ->
                                 Text(prefilledRequest.sourceLabel)
@@ -245,12 +338,370 @@ fun AddDownloadDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Compact Destination Folder / Category Selector
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    val isAutoMode = destinationChoice == DestinationFolderChoice.Auto
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showDestinationMenu = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.dialog_add_destination_label),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (isAutoMode) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        }
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                if (isAutoMode) {
+                                                    R.string.dialog_add_destination_auto_badge
+                                                } else {
+                                                    R.string.dialog_add_destination_custom_badge
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (isAutoMode) {
+                                                MaterialTheme.colorScheme.onSecondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            },
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = resolvedDisplayPath,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDropDown,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showDestinationMenu,
+                        onDismissRequest = { showDestinationMenu = false }
+                    ) {
+                        val autoSummaryTarget = if (autoCategorizeEnabled) {
+                            stringResource(autoDetectedCategory.labelRes())
+                        } else {
+                            stringResource(R.string.card_folder_downloads)
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = stringResource(
+                                        R.string.dialog_add_destination_auto,
+                                        autoSummaryTarget
+                                    )
+                                )
+                            },
+                            trailingIcon = if (destinationChoice == DestinationFolderChoice.Auto) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                destinationChoice = DestinationFolderChoice.Auto
+                                showDestinationMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.dialog_add_destination_root)) },
+                            trailingIcon = if (destinationChoice == DestinationFolderChoice.RootDownloads) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                destinationChoice = DestinationFolderChoice.RootDownloads
+                                showDestinationMenu = false
+                            }
+                        )
+                        HorizontalDivider()
+                        FileCategory.entries.forEach { category ->
+                            val isSelected = destinationChoice == DestinationFolderChoice.Category(category)
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = stringResource(category.labelRes()),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = "Downloads/${FileCategoryMapper.buildTargetSubdir(category)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    destinationChoice = DestinationFolderChoice.Category(category)
+                                    showDestinationMenu = false
+                                }
+                            )
+                        }
+                    }
+                }
+
                 ThreadSelectorControl(
                     threadCount = threadCount,
                     onThreadCountChange = { threadCount = it },
                     title = stringResource(R.string.dialog_add_threads_label),
                     helperText = stringResource(R.string.dialog_add_threads_helper)
                 )
+
+                // Collapsible Advanced (Custom Headers) Section
+                val configuredHeaderCount = headerRows.count { it.name.isNotBlank() }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (headersError != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                        }
+                    )
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAdvancedHeaders = !showAdvancedHeaders }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.dialog_add_advanced_headers),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (configuredHeaderCount > 0) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.dialog_add_headers_count,
+                                            configuredHeaderCount
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = if (showAdvancedHeaders) {
+                                    Icons.Rounded.ExpandLess
+                                } else {
+                                    Icons.Rounded.ExpandMore
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showAdvancedHeaders) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.dialog_add_headers_hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    QUICK_HEADER_PRESETS.forEach { presetName ->
+                                        AssistChip(
+                                            onClick = {
+                                                headersError = null
+                                                val alreadyExists = headerRows.any {
+                                                    it.name.equals(presetName, ignoreCase = true)
+                                                }
+                                                if (!alreadyExists) {
+                                                    val prefillVal = when (presetName) {
+                                                        "Referer" -> effectiveReferer.orEmpty()
+                                                        "Cookie" -> effectiveCookie.orEmpty()
+                                                        "User-Agent" -> effectiveUserAgent.orEmpty()
+                                                        else -> ""
+                                                    }
+                                                    val rowId = nextHeaderRowId++
+                                                    headerRows = headerRows + EditableHeaderRow(
+                                                        id = rowId,
+                                                        name = presetName,
+                                                        value = prefillVal
+                                                    )
+                                                }
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = "+ $presetName",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+
+                                headerRows.forEach { row ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = row.name,
+                                            onValueChange = { updatedName ->
+                                                headersError = null
+                                                headerRows = headerRows.map { item ->
+                                                    if (item.id == row.id) item.copy(name = updatedName) else item
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.dialog_add_header_name_label)) },
+                                            singleLine = true,
+                                            colors = SdmTheme.outlinedTextFieldColors(),
+                                            modifier = Modifier.weight(0.42f)
+                                        )
+                                        OutlinedTextField(
+                                            value = row.value,
+                                            onValueChange = { updatedVal ->
+                                                headersError = null
+                                                headerRows = headerRows.map { item ->
+                                                    if (item.id == row.id) item.copy(value = updatedVal) else item
+                                                }
+                                            },
+                                            label = { Text(stringResource(R.string.dialog_add_header_value_label)) },
+                                            singleLine = true,
+                                            colors = SdmTheme.outlinedTextFieldColors(),
+                                            modifier = Modifier.weight(0.58f)
+                                        )
+                                        IconButton(
+                                            onClick = {
+                                                headersError = null
+                                                headerRows = headerRows.filterNot { it.id == row.id }
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = stringResource(R.string.cd_remove_header_row),
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (headersError != null) {
+                                    Text(
+                                        text = headersError!!,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                TextButton(
+                                    onClick = {
+                                        headersError = null
+                                        if (headerRows.size < CustomHeadersParser.MAX_HEADERS) {
+                                            val rowId = nextHeaderRowId++
+                                            headerRows = headerRows + EditableHeaderRow(id = rowId)
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(stringResource(R.string.dialog_add_header_add))
+                                }
+                            }
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(2.dp))
             }
@@ -261,17 +712,60 @@ fun AddDownloadDialog(
                     val trimmed = url.trim()
                     if (!FormatUtils.isValidHttpUrl(trimmed)) {
                         urlError = invalidUrlError
-                    } else {
-                        onConfirm(
-                            trimmed,
-                            customFileName.trim().takeIf { it.isNotEmpty() },
-                            threadCount,
-                            effectiveCookie,
-                            effectiveReferer,
-                            effectiveUserAgent,
-                            effectiveSourcePageUrl
-                        )
+                        return@Button
                     }
+
+                    // Validate non-empty custom header rows
+                    val nonEmptyRows = headerRows.filter { it.name.isNotBlank() || it.value.isNotBlank() }
+                    for (row in nonEmptyRows) {
+                        val validationError = CustomHeadersParser.validateEntry(row.name, row.value)
+                        if (validationError != null) {
+                            showAdvancedHeaders = true
+                            headersError = when (validationError) {
+                                HeaderValidationError.BLANK_NAME -> blankHeaderNameError
+                                HeaderValidationError.INVALID_NAME_CHARS,
+                                HeaderValidationError.HEADER_INJECTION_DETECTED,
+                                HeaderValidationError.INVALID_VALUE_CHARS -> invalidHeaderError
+                            }
+                            return@Button
+                        }
+                    }
+
+                    val serializedCustomHeaders = CustomHeadersParser.serializeToJson(
+                        CustomHeadersParser.sanitizePairs(nonEmptyRows.map { it.name to it.value })
+                    )
+
+                    val trimmedName = customFileName.trim().takeIf { it.isNotEmpty() }
+                    val resolvedCategory = when (val choice = destinationChoice) {
+                        DestinationFolderChoice.Auto -> autoDetectedCategory.folderName
+                        DestinationFolderChoice.RootDownloads -> autoDetectedCategory.folderName
+                        is DestinationFolderChoice.Category -> choice.category.folderName
+                    }
+                    val resolvedTargetSubdir = when (val choice = destinationChoice) {
+                        DestinationFolderChoice.Auto -> {
+                            if (!autoCategorizeEnabled) {
+                                ""
+                            } else if (isHlsLink || FileCategoryMapper.hasKnownExtension(trimmedName ?: trimmed)) {
+                                FileCategoryMapper.buildTargetSubdir(autoDetectedCategory)
+                            } else {
+                                ""
+                            }
+                        }
+                        DestinationFolderChoice.RootDownloads -> FileCategoryMapper.EXPLICIT_ROOT_MARKER
+                        is DestinationFolderChoice.Category -> FileCategoryMapper.buildTargetSubdir(choice.category)
+                    }
+                    onConfirm(
+                        trimmed,
+                        trimmedName,
+                        threadCount,
+                        effectiveCookie,
+                        effectiveReferer,
+                        effectiveUserAgent,
+                        effectiveSourcePageUrl,
+                        resolvedCategory,
+                        resolvedTargetSubdir,
+                        serializedCustomHeaders
+                    )
                 }
             ) {
                 Text(stringResource(R.string.action_download))
@@ -296,4 +790,14 @@ internal fun readTextFromClipboard(context: Context): String? {
 internal fun readHttpUrlFromClipboard(context: Context): String? {
     val text = readTextFromClipboard(context) ?: return null
     return text.takeIf { FormatUtils.isValidHttpUrl(it) }
+}
+
+private fun FileCategory.labelRes(): Int = when (this) {
+    FileCategory.VIDEO -> R.string.folder_category_video
+    FileCategory.AUDIO -> R.string.folder_category_audio
+    FileCategory.DOCUMENTS -> R.string.folder_category_documents
+    FileCategory.ARCHIVES -> R.string.folder_category_archives
+    FileCategory.APKS -> R.string.folder_category_apks
+    FileCategory.IMAGES -> R.string.folder_category_images
+    FileCategory.OTHERS -> R.string.folder_category_others
 }

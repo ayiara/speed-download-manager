@@ -13,11 +13,14 @@ import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +38,6 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import java.util.zip.DataFormatException
@@ -51,8 +53,13 @@ class RemoteZipDownloadEngine(
     private val repository: DownloadRepository,
     private val fileExporter: FileExporter,
     private val settingsRepository: SettingsRepository,
-    private val bandwidthLimiter: BandwidthLimiter
+    private val bandwidthLimiter: BandwidthLimiter,
+    private val clientProvider: (() -> OkHttpClient)? = null
 ) {
+
+    private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
+        DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
+    }
 
     suspend fun downloadTask(
         taskId: Long,
@@ -81,9 +88,7 @@ class RemoteZipDownloadEngine(
 
         val settings = settingsRepository.currentSettings
         val maxRetries = settings.maxRetries.coerceIn(1, 10)
-        val client = okHttpClient.newBuilder()
-            .connectTimeout(settings.connectTimeoutSec.toLong(), TimeUnit.SECONDS)
-            .build()
+        val client = clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
 
         val tempFile = task.tempFilePath
             .takeIf { it.isNotBlank() }
@@ -107,6 +112,7 @@ class RemoteZipDownloadEngine(
             tempFilePath = tempFile.absolutePath,
             threadCount = 1
         )
+        repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
         val writtenUncompressed = AtomicLong(0L)
@@ -118,6 +124,7 @@ class RemoteZipDownloadEngine(
                     var lastSampleBytes = 0L
                     var lastSampleTimeMs = SystemClock.elapsedRealtime()
                     var smoothedSpeed = 0.0
+                    var sessionPeakSpeedBps = 0L
 
                     while (isActive) {
                         delay(PROGRESS_TICK_MS)
@@ -135,6 +142,7 @@ class RemoteZipDownloadEngine(
                         lastSampleTimeMs = now
 
                         val speedLong = smoothedSpeed.toLong().coerceAtLeast(0L)
+                        sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedLong)
                         val remaining = (uncompressedSize - currentBytes).coerceAtLeast(0L)
                         val eta = if (speedLong > 0L && uncompressedSize > 0L) remaining / speedLong else null
                         val fraction = when {
@@ -142,15 +150,23 @@ class RemoteZipDownloadEngine(
                             compressedSize > 0L -> (downloadedCompressed.get().toDouble() / compressedSize.toDouble()).toFloat().coerceIn(0f, 1f)
                             else -> 0f
                         }
+                        val block = ThreadBlockProgress(
+                            index = 0,
+                            progress = fraction,
+                            isActive = fraction < 0.999f,
+                            isCompleted = fraction >= 0.999f
+                        )
 
                         repository.updateTaskProgress(taskId, currentBytes)
                         repository.updateRuntimeMetrics(
                             taskId = taskId,
                             metrics = DownloadRuntimeMetrics(
                                 speedBytesPerSec = speedLong,
+                                peakSpeedBytesPerSec = sessionPeakSpeedBps,
                                 etaSeconds = eta,
                                 activeThreads = 1,
-                                chunkProgresses = listOf(fraction)
+                                chunkProgresses = listOf(fraction),
+                                threadBlocks = listOf(block)
                             )
                         )
                         onProgressSnapshot(
@@ -211,7 +227,8 @@ class RemoteZipDownloadEngine(
                 context = context,
                 tempFile = tempFile,
                 fileName = task.fileName,
-                mimeType = task.mimeType
+                mimeType = task.mimeType,
+                targetSubdir = task.targetSubdir
             )
             repository.markTaskCompleted(
                 taskId = taskId,
@@ -219,7 +236,9 @@ class RemoteZipDownloadEngine(
                 totalBytes = finalSize,
                 exportedUri = exportInfo.uriString,
                 fileName = exportInfo.actualFileName,
-                exportedRelativePath = exportInfo.actualRelativePath
+                exportedRelativePath = exportInfo.actualRelativePath,
+                category = exportInfo.category,
+                targetSubdir = exportInfo.targetSubdir
             )
             runCatching { tempFile.delete() }
             AppLog.d(TAG, "Remote ZIP entry completed: ${exportInfo.actualFileName} (${finalSize}B)")
@@ -479,6 +498,11 @@ class RemoteZipDownloadEngine(
         header("Cache-Control", "no-cache")
         MultiThreadDownloadEngine.sanitizeHeaderValue(task.cookie)?.let { header("Cookie", it) }
         MultiThreadDownloadEngine.sanitizeHeaderValue(task.referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(
+            this,
+            CustomHeadersParser.parseJson(task.customHeadersJson),
+            skipProtectedHeaders = true
+        )
         return this
     }
 

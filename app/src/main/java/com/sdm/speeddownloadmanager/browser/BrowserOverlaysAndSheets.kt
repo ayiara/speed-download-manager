@@ -204,8 +204,7 @@ fun BrowserTopAddressBar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
@@ -1369,15 +1368,19 @@ fun SiteShieldBottomSheet(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.browser_whitelist_site),
+                                text = if (isCurrentSiteWhitelisted) {
+                                    stringResource(R.string.browser_resume_adblock_site)
+                                } else {
+                                    stringResource(R.string.browser_pause_adblock_site)
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
                                 text = if (isCurrentSiteWhitelisted) {
-                                    stringResource(R.string.browser_shield_whitelisted_status, hostDomain)
+                                    stringResource(R.string.browser_adblock_paused_site_desc, hostDomain)
                                 } else {
-                                    stringResource(R.string.browser_whitelist_site_desc)
+                                    stringResource(R.string.browser_adblock_active_site_desc)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1708,7 +1711,7 @@ fun BrowserGridMenuBottomSheet(
                     )
                     GridFeatureTile(
                         icon = Icons.Rounded.GppGood,
-                        title = stringResource(R.string.browser_grid_whitelist),
+                        title = stringResource(R.string.browser_pause_adblock_tile),
                         subtitle = when {
                             currentHostDomain == null -> stringResource(R.string.browser_state_off)
                             isCurrentSiteWhitelisted -> currentHostDomain

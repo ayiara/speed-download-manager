@@ -23,6 +23,7 @@ import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
+import com.sdm.speeddownloadmanager.engine.DownloadQueueCoordinator
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
@@ -51,6 +52,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class DownloadForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Strict lock hierarchy: dispatchMutex -> taskMutex(id) -> queueMutex
+    private val dispatchMutex = Mutex()
     private val queueMutex = Mutex()
     private val latestSnapshots = ConcurrentHashMap<Long, DownloadProgressSnapshot>()
     private val waitingForWifiTaskIds = ConcurrentHashMap.newKeySet<Long>()
@@ -131,6 +134,18 @@ class DownloadForegroundService : Service() {
                 if (!isTimedOut) {
                     if (ensureForegroundStarted(getString(R.string.notif_starting_queue))) {
                         startAllTasks()
+                    } else {
+                        handleForegroundStartDenied(
+                            fallbackTaskIds = emptySet(),
+                            includeAllResumable = true
+                        )
+                    }
+                }
+            }
+            ACTION_DISPATCH_QUEUE -> {
+                if (!isTimedOut) {
+                    if (ensureForegroundStarted(getString(R.string.notif_starting_queue))) {
+                        dispatchQueuedTasksFromCommand()
                     } else {
                         handleForegroundStartDenied(
                             fallbackTaskIds = emptySet(),
@@ -424,8 +439,24 @@ class DownloadForegroundService : Service() {
         }
     }
 
-    private suspend fun dispatchNextQueuedTasks() {
-        if (isTimedOut) return
+    private fun dispatchQueuedTasksFromCommand() {
+        pendingControlOps.incrementAndGet()
+        serviceScope.launch {
+            try {
+                app.startupRecoveryJob.join()
+                if (isTimedOut) return@launch
+                dispatchNextQueuedTasks()
+            } finally {
+                val remainingOps = pendingControlOps.decrementAndGet()
+                if (remainingOps == 0) {
+                    maybeStopServiceIfIdle()
+                }
+            }
+        }
+    }
+
+    private suspend fun dispatchNextQueuedTasks() = dispatchMutex.withLock {
+        if (isTimedOut) return@withLock
         val settings = app.settingsRepository.currentSettings
         val env = networkBatteryMonitor.currentSnapshot()
 
@@ -443,7 +474,7 @@ class DownloadForegroundService : Service() {
                     }
                 }
             }
-            return
+            return@withLock
         }
         if (settings.wifiOnly && !env.isWifi) {
             val queued = app.repository.getTasksByStatuses(listOf(DownloadStatus.QUEUED))
@@ -459,7 +490,7 @@ class DownloadForegroundService : Service() {
                     }
                 }
             }
-            return
+            return@withLock
         }
         if (!env.isConnected && settings.autoResumeOnNetworkRestore) {
             val queued = app.repository.getTasksByStatuses(listOf(DownloadStatus.QUEUED))
@@ -475,21 +506,30 @@ class DownloadForegroundService : Service() {
                     }
                 }
             }
-            return
+            return@withLock
         }
 
         val maxConcurrent = settings.maxConcurrentDownloads
             .coerceIn(AppSettings.MIN_CONCURRENT, AppSettings.MAX_CONCURRENT)
-        val candidates = app.repository.getTasksByStatuses(listOf(DownloadStatus.QUEUED))
-            .filter { !activeJobs.containsKey(it.id) && !ScheduledDownloadWorker.isTaskActiveInWorker(it.id) }
+        val queuedInFifo = app.repository.getTasksByStatuses(listOf(DownloadStatus.QUEUED))
+            .filter { !ScheduledDownloadWorker.isTaskActiveInWorker(it.id) }
+        val activeSnapshot = activeJobs.entries
+            .filter { it.value.isActive }
+            .map { it.key }
+            .toSet()
+        val candidateIdsToPromote = DownloadQueueCoordinator.selectTasksToPromote(
+            activeTaskIds = activeSnapshot,
+            queuedTaskIdsInFifoOrder = queuedInFifo.map { it.id },
+            maxConcurrentDownloads = maxConcurrent
+        )
 
-        for (candidate in candidates) {
+        for (candidateId in candidateIdsToPromote) {
             if (isTimedOut) break
             var reachedLimit = false
-            // Strict lock hierarchy: always acquire taskMutex(id) BEFORE queueMutex
-            taskMutex(candidate.id).withLock {
+            // Strict lock hierarchy: dispatchMutex -> taskMutex(id) -> queueMutex
+            taskMutex(candidateId).withLock {
                 if (isTimedOut) return@withLock
-                val fresh = app.repository.getTask(candidate.id)
+                val fresh = app.repository.getTask(candidateId)
                 if (fresh == null || fresh.status != DownloadStatus.QUEUED) return@withLock
                 if (ScheduledDownloadWorker.isTaskActiveInWorker(fresh.id)) return@withLock
 
@@ -556,8 +596,20 @@ class DownloadForegroundService : Service() {
                 when (freshTask.downloadType) {
                     DownloadType.HLS -> {
                         app.hlsDownloadEngine.downloadTask(taskId) { snapshot ->
+                            val prev = latestSnapshots[taskId]
                             latestSnapshots[taskId] = snapshot
-                            updateForegroundNotification(force = snapshot.isMerging)
+                            val forceUpdate = snapshot.isMerging &&
+                                (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                            updateForegroundNotification(force = forceUpdate)
+                        }
+                    }
+                    DownloadType.DASH -> {
+                        app.dashDownloadEngine.downloadTask(taskId) { snapshot ->
+                            val prev = latestSnapshots[taskId]
+                            latestSnapshots[taskId] = snapshot
+                            val forceUpdate = snapshot.isMerging &&
+                                (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                            updateForegroundNotification(force = forceUpdate)
                         }
                     }
                     DownloadType.REMOTE_ZIP_ENTRY -> {
@@ -709,7 +761,7 @@ class DownloadForegroundService : Service() {
                         val task = app.repository.getTask(taskId)
                         if (task != null && task.status != DownloadStatus.COMPLETED) {
                             cleanupTempArtifacts(app, taskId, task.tempFilePath)
-                            if (task.downloadType == DownloadType.HLS) {
+                            if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
                                 app.repository.replaceHlsSegments(taskId, emptyList())
                                 app.repository.updateTaskHlsProgress(taskId, 0, 0, 0L)
                             } else {
@@ -1238,15 +1290,16 @@ class DownloadForegroundService : Service() {
         snapshot: DownloadProgressSnapshot,
         activeCount: Int
     ): Notification {
-        val isHls = snapshot.downloadType == DownloadType.HLS
+        val isHls = snapshot.downloadType == DownloadType.HLS || snapshot.downloadType == DownloadType.DASH
         val isMerging = snapshot.isMerging
+        val mergePct = snapshot.mergeProgressPercent?.coerceIn(0, 100)
         val isIndeterminate = when {
-            isMerging -> true
+            isMerging -> mergePct == null
             isHls -> snapshot.totalSegments <= 0
             else -> snapshot.totalBytes <= 0L
         }
         val percent = when {
-            isMerging -> 0
+            isMerging -> mergePct ?: 0
             isHls && snapshot.totalSegments > 0 ->
                 ((snapshot.completedSegments * 100L) / snapshot.totalSegments.toLong())
                     .toInt()
@@ -1264,6 +1317,7 @@ class DownloadForegroundService : Service() {
         }
 
         val contentText = when {
+            isMerging && mergePct != null -> getString(R.string.card_merging_video_progress, mergePct)
             isMerging -> getString(R.string.card_merging_video)
             isHls && snapshot.totalSegments > 0 ->
                 getString(R.string.card_segments_progress, snapshot.completedSegments, snapshot.totalSegments, speedText)
@@ -1274,7 +1328,8 @@ class DownloadForegroundService : Service() {
         }
 
         val subText = if (isMerging) {
-            "HLS • ${getString(R.string.card_remux_mp4)}"
+            val streamTag = if (snapshot.downloadType == DownloadType.DASH) "DASH" else "HLS"
+            "$streamTag • ${getString(R.string.card_remux_mp4)}"
         } else {
             getString(R.string.card_threads_count, snapshot.activeThreads.coerceAtLeast(1))
         }
@@ -1501,6 +1556,7 @@ class DownloadForegroundService : Service() {
         private const val DEBUG_TAG = "SDM_DEBUG"
         const val ACTION_START_OR_RESUME = "com.sdm.speeddownloadmanager.action.START_OR_RESUME"
         const val ACTION_START_ALL = "com.sdm.speeddownloadmanager.action.START_ALL"
+        const val ACTION_DISPATCH_QUEUE = "com.sdm.speeddownloadmanager.action.DISPATCH_QUEUE"
         const val ACTION_PAUSE = "com.sdm.speeddownloadmanager.action.PAUSE"
         const val ACTION_CANCEL = "com.sdm.speeddownloadmanager.action.CANCEL"
         const val ACTION_DELETE = "com.sdm.speeddownloadmanager.action.DELETE"
@@ -1558,7 +1614,7 @@ class DownloadForegroundService : Service() {
             completedSegments: Int,
             totalSegments: Int
         ): Int {
-            return if (downloadType == DownloadType.HLS && totalSegments > 0) {
+            return if ((downloadType == DownloadType.HLS || downloadType == DownloadType.DASH) && totalSegments > 0) {
                 ((completedSegments * 100L) / totalSegments.toLong()).toInt().coerceIn(0, 100)
             } else {
                 FormatUtils.calculatePercent(downloadedBytes, totalBytes)
@@ -1578,6 +1634,12 @@ class DownloadForegroundService : Service() {
                 val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
                 if (hlsDir.exists()) {
                     hlsDir.deleteRecursively()
+                }
+            }
+            runCatching {
+                val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
+                if (dashDir.exists()) {
+                    dashDir.deleteRecursively()
                 }
             }
         }
@@ -1609,7 +1671,7 @@ class DownloadForegroundService : Service() {
                     val task = app.repository.getTask(taskId)
                     if (task != null && task.status != DownloadStatus.COMPLETED) {
                         cleanupTempArtifacts(app, taskId, task.tempFilePath)
-                        if (task.downloadType == DownloadType.HLS) {
+                        if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
                             app.repository.replaceHlsSegments(taskId, emptyList())
                             app.repository.updateTaskHlsProgress(taskId, 0, 0, 0L)
                         } else {
@@ -1816,6 +1878,24 @@ class DownloadForegroundService : Service() {
             notificationManager.cancel(WAITING_STATUS_NOTIFICATION_ID)
             val intent = Intent(context, DownloadForegroundService::class.java).apply {
                 action = ACTION_START_ALL
+            }
+            tryStartForegroundServiceOrFallback(
+                context = context,
+                intent = intent,
+                fallbackTaskIds = emptySet(),
+                includeAllResumable = true
+            )
+        }
+
+        /**
+         * Promotes only `QUEUED` downloads in FIFO order up to `maxConcurrentDownloads`,
+         * leaving manually `PAUSED` or `FAILED` tasks untouched.
+         */
+        fun dispatchQueue(context: Context) {
+            val notificationManager = context.getSystemService(NotificationManager::class.java)
+            notificationManager.cancel(WAITING_STATUS_NOTIFICATION_ID)
+            val intent = Intent(context, DownloadForegroundService::class.java).apply {
+                action = ACTION_DISPATCH_QUEUE
             }
             tryStartForegroundServiceOrFallback(
                 context = context,

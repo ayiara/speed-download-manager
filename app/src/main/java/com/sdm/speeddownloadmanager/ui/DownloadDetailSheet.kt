@@ -5,16 +5,19 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -63,6 +67,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -98,13 +103,59 @@ private sealed interface ChecksumUiState {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DownloadDetailSheet(
-    item: DownloadItemUiModel,
+    downloadId: Long,
+    itemProvider: () -> DownloadItemUiModel?,
+    onDismiss: () -> Unit,
+    onOpenCompletedClick: (DownloadItemUiModel) -> Unit,
+    scrollState: ScrollState = rememberScrollState()
+) {
+    // Keep sheetState and ModalBottomSheet isolated from high-frequency telemetry ticks:
+    // only the inner DownloadDetailSheetContent reads itemProvider().
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        modifier = Modifier.statusBarsPadding(),
+        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 24.dp)
+                .testTag(DETAIL_SHEET_SCROLL_COLUMN_TEST_TAG),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            DownloadDetailSheetContent(
+                downloadId = downloadId,
+                itemProvider = itemProvider,
+                onDismiss = onDismiss,
+                onOpenCompletedClick = onOpenCompletedClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadDetailSheetContent(
+    downloadId: Long,
+    itemProvider: () -> DownloadItemUiModel?,
     onDismiss: () -> Unit,
     onOpenCompletedClick: (DownloadItemUiModel) -> Unit
 ) {
+    val item = itemProvider()
+    if (item == null) {
+        LaunchedEffect(downloadId) {
+            onDismiss()
+        }
+        return
+    }
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val urlCopiedToast = stringResource(R.string.detail_url_copied)
     val hashCopiedToast = stringResource(R.string.checksum_copied)
 
@@ -112,20 +163,6 @@ fun DownloadDetailSheet(
         mutableStateOf<ChecksumUiState>(ChecksumUiState.Idle)
     }
     var expectedHashInput by remember(item.id) { mutableStateOf("") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
             // Header: File name + Status + Type badges
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -158,21 +195,25 @@ fun DownloadDetailSheet(
 
                     val typeContainer = when (item.downloadType) {
                         DownloadType.HLS -> MaterialTheme.colorScheme.tertiaryContainer
+                        DownloadType.DASH -> MaterialTheme.colorScheme.tertiaryContainer
                         DownloadType.REMOTE_ZIP_ENTRY -> SdmTheme.colors.warningContainer
                         DownloadType.DIRECT -> MaterialTheme.colorScheme.secondaryContainer
                     }
                     val typeContent = when (item.downloadType) {
                         DownloadType.HLS -> MaterialTheme.colorScheme.onTertiaryContainer
+                        DownloadType.DASH -> MaterialTheme.colorScheme.onTertiaryContainer
                         DownloadType.REMOTE_ZIP_ENTRY -> SdmTheme.colors.onWarningContainer
                         DownloadType.DIRECT -> MaterialTheme.colorScheme.onSecondaryContainer
                     }
                     val typeIcon = when (item.downloadType) {
                         DownloadType.HLS -> Icons.Rounded.Movie
+                        DownloadType.DASH -> Icons.Rounded.Movie
                         DownloadType.REMOTE_ZIP_ENTRY -> Icons.Rounded.FolderZip
                         DownloadType.DIRECT -> Icons.Rounded.Bolt
                     }
                     val typeLabel = when (item.downloadType) {
                         DownloadType.HLS -> stringResource(R.string.detail_type_hls)
+                        DownloadType.DASH -> stringResource(R.string.detail_type_dash)
                         DownloadType.REMOTE_ZIP_ENTRY -> stringResource(R.string.detail_type_zip_entry)
                         DownloadType.DIRECT -> stringResource(R.string.detail_type_direct)
                     }
@@ -203,7 +244,21 @@ fun DownloadDetailSheet(
                 }
             }
 
-            // Live Transfer Telemetry (Speed Sparkline + Segment Map) for active downloads
+            // Live Transfer Telemetry (Speed Sparkline + 1DM+-style Per-Thread Progress Blocks)
+            val displayBlocks = remember(
+                item.threadBlocks,
+                item.chunkProgresses,
+                item.status,
+                item.downloadType,
+                item.configuredThreads,
+                item.activeThreads,
+                item.supportsRange,
+                item.totalSegments,
+                item.progressFraction
+            ) {
+                resolveDisplayThreadBlocks(item)
+            }
+
             if (item.status == DownloadStatus.DOWNLOADING) {
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -236,7 +291,10 @@ fun DownloadDetailSheet(
                                 text = stringResource(R.string.detail_live_telemetry_title),
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -244,20 +302,27 @@ fun DownloadDetailSheet(
                             samplesBps = item.speedHistoryBps,
                             currentSpeedBps = item.speedBytesPerSec,
                             etaSeconds = item.etaSeconds,
+                            peakSpeedBps = item.peakSpeedBytesPerSec,
                             chartHeight = 88.dp
                         )
 
-                        if (item.chunkProgresses.isNotEmpty()) {
+                        if (displayBlocks.isNotEmpty()) {
                             HorizontalDivider()
                             DetailedSegmentMapCard(
-                                segmentProgresses = item.chunkProgresses,
+                                threadBlocks = displayBlocks,
                                 activeThreads = item.activeThreads,
-                                isActive = true
+                                isActive = true,
+                                downloadType = item.downloadType,
+                                status = item.status,
+                                completedSegments = item.completedSegments,
+                                totalSegments = item.totalSegments,
+                                configuredThreads = item.configuredThreads,
+                                supportsRange = item.supportsRange
                             )
                         }
                     }
                 }
-            } else if (item.chunkProgresses.isNotEmpty()) {
+            } else if (displayBlocks.isNotEmpty()) {
                 OutlinedCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
@@ -267,9 +332,15 @@ fun DownloadDetailSheet(
                     )
                 ) {
                     DetailedSegmentMapCard(
-                        segmentProgresses = item.chunkProgresses,
+                        threadBlocks = displayBlocks,
                         activeThreads = item.activeThreads,
                         isActive = false,
+                        downloadType = item.downloadType,
+                        status = item.status,
+                        completedSegments = item.completedSegments,
+                        totalSegments = item.totalSegments,
+                        configuredThreads = item.configuredThreads,
+                        supportsRange = item.supportsRange,
                         modifier = Modifier.padding(14.dp)
                     )
                 }
@@ -353,7 +424,9 @@ fun DownloadDetailSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val unknownLabel = stringResource(R.string.unknown)
-                    val progressValue = if (item.downloadType == DownloadType.HLS) {
+                    val isSegmentStream = item.downloadType == DownloadType.HLS ||
+                        item.downloadType == DownloadType.DASH
+                    val progressValue = if (isSegmentStream) {
                         when {
                             item.status == DownloadStatus.COMPLETED && item.totalSegments > 0 ->
                                 "${FormatUtils.formatBytes(item.downloadedBytes)} (${item.totalSegments}/${item.totalSegments} • 100%)"
@@ -379,7 +452,7 @@ fun DownloadDetailSheet(
                     DetailInfoRow(
                         icon = Icons.Rounded.Storage,
                         label = stringResource(
-                            if (item.downloadType == DownloadType.HLS) {
+                            if (isSegmentStream) {
                                 R.string.detail_size_segments
                             } else {
                                 R.string.detail_size_progress
@@ -409,6 +482,8 @@ fun DownloadDetailSheet(
                     val resumeValue = when {
                         item.downloadType == DownloadType.HLS ->
                             stringResource(R.string.detail_resume_hls)
+                        item.downloadType == DownloadType.DASH ->
+                            stringResource(R.string.detail_resume_dash)
                         item.supportsRange ->
                             stringResource(R.string.detail_resume_range)
                         item.totalBytes > 0L ->
@@ -437,6 +512,17 @@ fun DownloadDetailSheet(
                             icon = Icons.Rounded.FolderZip,
                             label = stringResource(R.string.detail_zip_entry_path),
                             value = item.remoteZipEntryName
+                        )
+                    }
+
+                    if (item.status != DownloadStatus.COMPLETED && item.targetSubdir.isNotBlank()) {
+                        val plannedPath = FileExporter.formatDisplayRelativePath(
+                            if (item.targetSubdir == ".") "Download" else "Download/${item.targetSubdir}"
+                        )
+                        DetailInfoRow(
+                            icon = Icons.Rounded.FolderOpen,
+                            label = stringResource(R.string.detail_destination_folder),
+                            value = plannedPath
                         )
                     }
 
@@ -597,8 +683,6 @@ fun DownloadDetailSheet(
                     }
                 }
             }
-        }
-    }
 }
 
 @Composable
@@ -839,7 +923,8 @@ private fun DetailInfoRow(
     icon: ImageVector,
     label: String,
     value: String,
-    tabularValue: Boolean = false
+    tabularValue: Boolean = false,
+    singleLineValue: Boolean = tabularValue
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -858,7 +943,10 @@ private fun DetailInfoRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
@@ -868,7 +956,10 @@ private fun DetailInfoRow(
                     MaterialTheme.typography.bodyMedium
                 },
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = if (singleLineValue) 1 else Int.MAX_VALUE,
+                softWrap = !singleLineValue,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -959,3 +1050,4 @@ private fun readClipboardTextForChecksum(context: Context): String? {
 }
 
 private const val CHECKSUM_BUFFER_SIZE = 64 * 1024
+const val DETAIL_SHEET_SCROLL_COLUMN_TEST_TAG = "download_detail_sheet_scroll_column"
