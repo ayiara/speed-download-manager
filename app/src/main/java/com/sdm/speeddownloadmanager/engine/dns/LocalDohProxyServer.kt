@@ -12,13 +12,16 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Lightweight, loopback-only (`127.0.0.1`, ephemeral port) local HTTP + HTTPS `CONNECT` proxy
@@ -35,7 +38,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class LocalDohProxyServer(
     private val dns: Dns,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
-    private val headerReadTimeoutMs: Int = DEFAULT_HEADER_READ_TIMEOUT_MS
+    private val headerReadTimeoutMs: Int = DEFAULT_HEADER_READ_TIMEOUT_MS,
+    private val tunnelIdleTimeoutMs: Int = DEFAULT_TUNNEL_IDLE_TIMEOUT_MS
 ) : Closeable {
 
     private val lifecycleLock = Any()
@@ -249,9 +253,11 @@ class LocalDohProxyServer(
 
         activeSockets.add(upstream)
         try {
-            // Disable read timeout once tunnel is established so idle HTTP/2 & media streams stay alive
-            client.soTimeout = 0
-            upstream.soTimeout = 0
+            // Apply bounded idle read timeout so abandoned WebView video sockets close promptly
+            // and stop occupying concurrent CDN connection slots alongside download engines.
+            val effectiveTunnelTimeoutMs = tunnelIdleTimeoutMs.coerceAtLeast(0)
+            client.soTimeout = effectiveTunnelTimeoutMs
+            upstream.soTimeout = effectiveTunnelTimeoutMs
             upstream.tcpNoDelay = true
 
             clientOut.write(CONNECT_ESTABLISHED_RESPONSE)
@@ -259,21 +265,24 @@ class LocalDohProxyServer(
 
             val upstreamIn = upstream.getInputStream()
             val upstreamOut = upstream.getOutputStream()
+            val lastActivityNs = AtomicLong(System.nanoTime())
 
             val downToClient = executor.submit {
                 try {
-                    pumpStream(upstreamIn, clientOut)
+                    pumpTunnelStream(upstreamIn, clientOut, effectiveTunnelTimeoutMs, lastActivityNs)
                     runCatching { client.shutdownOutput() }
                 } catch (_: Throwable) {
                     runCatching { client.close() }
+                    runCatching { upstream.close() }
                 }
             }
 
             try {
-                pumpStream(clientIn, upstreamOut)
+                pumpTunnelStream(clientIn, upstreamOut, effectiveTunnelTimeoutMs, lastActivityNs)
                 runCatching { upstream.shutdownOutput() }
             } catch (_: Throwable) {
                 runCatching { upstream.close() }
+                runCatching { client.close() }
             }
 
             runCatching { downToClient.get() }
@@ -561,6 +570,37 @@ class LocalDohProxyServer(
         }
     }
 
+    @Throws(IOException::class)
+    private fun pumpTunnelStream(
+        input: InputStream,
+        output: OutputStream,
+        idleTimeoutMs: Int,
+        lastActivityNs: AtomicLong
+    ) {
+        val buffer = ByteArray(BUFFER_SIZE)
+        val timeoutThresholdMs = if (idleTimeoutMs > 0) {
+            idleTimeoutMs.toLong() - minOf(20L, (idleTimeoutMs / 10).toLong())
+        } else {
+            0L
+        }
+        while (true) {
+            val read = try {
+                input.read(buffer)
+            } catch (e: SocketTimeoutException) {
+                if (idleTimeoutMs <= 0) continue
+                val idleMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - lastActivityNs.get())
+                if (idleMs >= timeoutThresholdMs) {
+                    throw e
+                }
+                continue
+            }
+            if (read == -1) break
+            lastActivityNs.set(System.nanoTime())
+            output.write(buffer, 0, read)
+            output.flush()
+        }
+    }
+
     private fun sendSimpleError(out: OutputStream, statusCode: Int, reason: String) {
         runCatching {
             val payload = "HTTP/1.1 $statusCode $reason\r\n" +
@@ -579,6 +619,7 @@ class LocalDohProxyServer(
         private const val MAX_HEADER_BYTES = 64 * 1024
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
         const val DEFAULT_HEADER_READ_TIMEOUT_MS = 15_000
+        const val DEFAULT_TUNNEL_IDLE_TIMEOUT_MS = 60_000
         private const val PLAIN_HTTP_IO_TIMEOUT_MS = 30_000
 
         private val CONNECT_ESTABLISHED_RESPONSE =

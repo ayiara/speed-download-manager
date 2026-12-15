@@ -17,6 +17,8 @@ import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.Locale
 import java.util.concurrent.Callable
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -285,7 +287,8 @@ class DohDnsResolver(
     private val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
     private val minTtlSec: Int = DEFAULT_MIN_TTL_SEC,
     private val maxTtlSec: Int = DEFAULT_MAX_TTL_SEC,
-    private val queryExecutor: ((endpointUrl: String, wireQuery: ByteArray) -> ByteArray?)? = null
+    private val queryExecutor: ((endpointUrl: String, wireQuery: ByteArray) -> ByteArray?)? = null,
+    private val aaaaGraceWaitMs: Long = DEFAULT_AAAA_GRACE_WAIT_MS
 ) : Dns {
 
     private data class CacheKey(
@@ -304,6 +307,7 @@ class DohDnsResolver(
             return size > maxCacheEntries
         }
     }
+    private val inFlightLookups = ConcurrentHashMap<CacheKey, CompletableFuture<List<InetAddress>>>()
 
     @Volatile
     private var lastObservedEndpoint: String? = null
@@ -362,8 +366,71 @@ class DohDnsResolver(
 
         val normalizedHost = trimmed.trimEnd('.').lowercase(Locale.US)
         val cacheKey = CacheKey(endpointUrl = endpointUrl, hostname = normalizedHost)
-        val nowMs = clockMillis()
 
+        getCachedAddresses(cacheKey, clockMillis())?.let { return it }
+
+        // Single-flight deduplication per (endpointUrl, normalizedHost): concurrent callers
+        // await the leader's lookup instead of issuing N redundant upstream DoH queries.
+        val candidateFuture = CompletableFuture<List<InetAddress>>()
+        val existingFuture = inFlightLookups.putIfAbsent(cacheKey, candidateFuture)
+        if (existingFuture != null) {
+            val sharedAddresses = try {
+                existingFuture.get(IN_FLIGHT_WAIT_TIMEOUT_SEC, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                null
+            } catch (_: Throwable) {
+                null
+            }
+            if (!sharedAddresses.isNullOrEmpty()) {
+                return sharedAddresses
+            }
+            logDebug("Coalesced DoH lookup failed/empty for $normalizedHost via $endpointUrl; falling back to system DNS")
+            return systemDns.lookup(hostname)
+        }
+
+        var leaderError: Throwable? = null
+        try {
+            // Re-check cache in case a previous leader populated it right before our putIfAbsent
+            getCachedAddresses(cacheKey, clockMillis())?.let { cached ->
+                candidateFuture.complete(cached)
+                return cached
+            }
+
+            val resolved = resolveViaDoh(endpointUrl = endpointUrl, hostname = normalizedHost)
+            if (resolved != null && resolved.addresses.isNotEmpty()) {
+                val clampedTtlSec = (if (resolved.minTtlSec > 0) resolved.minTtlSec else DEFAULT_FALLBACK_TTL_SEC)
+                    .coerceIn(minTtlSec, maxTtlSec)
+                val expiresAtMs = clockMillis() + clampedTtlSec * 1_000L
+                val immutableList = resolved.addresses.toList()
+                synchronized(cacheLock) {
+                    lruCache[cacheKey] = CacheEntry(
+                        addresses = immutableList,
+                        expiresAtMs = expiresAtMs
+                    )
+                }
+                candidateFuture.complete(immutableList)
+                return immutableList
+            }
+            candidateFuture.complete(emptyList())
+        } catch (t: Throwable) {
+            leaderError = t
+            candidateFuture.completeExceptionally(t)
+            logDebug("DoH lookup threw for $normalizedHost via $endpointUrl: ${t.message}; falling back to system DNS")
+        } finally {
+            inFlightLookups.remove(cacheKey, candidateFuture)
+            if (!candidateFuture.isDone) {
+                candidateFuture.completeExceptionally(
+                    leaderError ?: IOException("DoH lookup aborted for $normalizedHost")
+                )
+            }
+        }
+
+        logDebug("DoH lookup failed/empty for $normalizedHost via $endpointUrl; falling back to system DNS")
+        return systemDns.lookup(hostname)
+    }
+
+    private fun getCachedAddresses(cacheKey: CacheKey, nowMs: Long): List<InetAddress>? {
         synchronized(cacheLock) {
             val cached = lruCache[cacheKey]
             if (cached != null) {
@@ -373,25 +440,8 @@ class DohDnsResolver(
                     lruCache.remove(cacheKey)
                 }
             }
+            return null
         }
-
-        val resolved = resolveViaDoh(endpointUrl = endpointUrl, hostname = normalizedHost)
-        if (resolved != null && resolved.addresses.isNotEmpty()) {
-            val clampedTtlSec = (if (resolved.minTtlSec > 0) resolved.minTtlSec else DEFAULT_FALLBACK_TTL_SEC)
-                .coerceIn(minTtlSec, maxTtlSec)
-            val expiresAtMs = clockMillis() + clampedTtlSec * 1_000L
-            val immutableList = resolved.addresses.toList()
-            synchronized(cacheLock) {
-                lruCache[cacheKey] = CacheEntry(
-                    addresses = immutableList,
-                    expiresAtMs = expiresAtMs
-                )
-            }
-            return immutableList
-        }
-
-        logDebug("DoH lookup failed/empty for $normalizedHost via $endpointUrl; falling back to system DNS")
-        return systemDns.lookup(hostname)
     }
 
     fun clearCache() {
@@ -406,8 +456,10 @@ class DohDnsResolver(
         }
     }
 
+    internal fun inFlightCount(): Int = inFlightLookups.size
+
     private fun resolveViaDoh(endpointUrl: String, hostname: String): DnsRecordResult? {
-        // Run AAAA query concurrently with A query to avoid doubling latency
+        // Run AAAA query concurrently with primary A query so IPv4+IPv6 resolve in parallel
         val aaaaFuture = runCatching {
             parallelQueryPool.submit(
                 Callable {
@@ -417,10 +469,20 @@ class DohDnsResolver(
         }.getOrNull()
 
         val aResult = executeSingleRecordQuery(endpointUrl, hostname, DnsWireCodec.TYPE_A)
+        val hasValidIpv4 = aResult != null &&
+            aResult.rcode == DnsWireCodec.RCODE_NOERROR &&
+            aResult.addresses.isNotEmpty()
 
+        // Once primary A returns valid IPv4 addresses, wait at most aaaaGraceWaitMs (default 300ms)
+        // for AAAA so IPv4-only Wi-Fi connections never stall waiting on IPv6.
+        // If A returned empty, allow AAAA up to the full normal timeout.
         val aaaaResult = if (aaaaFuture != null) {
             runCatching {
-                aaaaFuture.get(BOOTSTRAP_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+                if (hasValidIpv4) {
+                    aaaaFuture.get(aaaaGraceWaitMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                } else {
+                    aaaaFuture.get(BOOTSTRAP_CALL_TIMEOUT_SEC, TimeUnit.SECONDS)
+                }
             }.onFailure {
                 aaaaFuture.cancel(true)
             }.getOrNull()
@@ -431,7 +493,7 @@ class DohDnsResolver(
         val combined = LinkedHashSet<InetAddress>()
         var minPositiveTtl = Int.MAX_VALUE
 
-        if (aResult != null && aResult.rcode == DnsWireCodec.RCODE_NOERROR && aResult.addresses.isNotEmpty()) {
+        if (hasValidIpv4) {
             combined.addAll(aResult.addresses)
             if (aResult.minTtlSec > 0 && aResult.minTtlSec < minPositiveTtl) {
                 minPositiveTtl = aResult.minTtlSec
@@ -538,9 +600,11 @@ class DohDnsResolver(
         const val DEFAULT_MAX_TTL_SEC = 600
         const val DEFAULT_FALLBACK_TTL_SEC = 60
         const val DEFAULT_MAX_CACHE_ENTRIES = 256
+        const val DEFAULT_AAAA_GRACE_WAIT_MS = 300L
 
         private const val BOOTSTRAP_TIMEOUT_SEC = 4L
         private const val BOOTSTRAP_CALL_TIMEOUT_SEC = 5L
+        private const val IN_FLIGHT_WAIT_TIMEOUT_SEC = 10L
         private const val MAX_DNS_RESPONSE_BYTES = 65_536
 
         private fun logDebug(message: String) {

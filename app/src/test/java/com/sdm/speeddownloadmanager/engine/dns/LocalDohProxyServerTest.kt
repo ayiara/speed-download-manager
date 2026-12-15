@@ -192,4 +192,72 @@ class LocalDohProxyServerTest {
         assertFalse("Stopped proxy port must not accept connections", connectSucceeded)
         assertEquals(0, proxy.activeSocketCount)
     }
+
+    @Test
+    fun connectTunnel_idleTunnelClosesCleanlyAfterConfiguredIdleTimeout() {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val upstreamServer = ServerSocket(0, 10, loopback)
+        val executor = Executors.newCachedThreadPool()
+        val upstreamSocketRef = AtomicReference<Socket?>(null)
+        val upstreamTask = executor.submit {
+            val accepted = upstreamServer.accept()
+            upstreamSocketRef.set(accepted)
+            try {
+                // Simulate an idle origin holding the socket open until peer closes
+                accepted.soTimeout = 5_000
+                accepted.getInputStream().read()
+            } catch (_: Throwable) {
+                // Expected once proxy closes idle tunnel
+            } finally {
+                runCatching { accepted.close() }
+            }
+        }
+
+        val fakeDohDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> = listOf(loopback)
+        }
+
+        val proxy = LocalDohProxyServer(
+            dns = fakeDohDns,
+            tunnelIdleTimeoutMs = 300
+        )
+        try {
+            val proxyPort = proxy.start()
+            Socket().use { client ->
+                client.soTimeout = 5_000
+                client.connect(InetSocketAddress(loopback, proxyPort), 3_000)
+
+                val out = client.getOutputStream()
+                val connectReq = "CONNECT idle-stream.example.test:${upstreamServer.localPort} HTTP/1.1\r\n" +
+                    "Host: idle-stream.example.test:${upstreamServer.localPort}\r\n\r\n"
+                out.write(connectReq.toByteArray(Charsets.ISO_8859_1))
+                out.flush()
+
+                val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.ISO_8859_1))
+                assertEquals("HTTP/1.1 200 Connection Established", reader.readLine())
+                assertEquals("", reader.readLine())
+
+                // Stay completely idle; proxy must tear down the tunnel after ~300ms
+                val idleStartMs = System.nanoTime()
+                val nextByte = client.getInputStream().read()
+                val elapsedMs = (System.nanoTime() - idleStartMs) / 1_000_000L
+
+                assertEquals("Expected EOF when proxy closes idle CONNECT tunnel", -1, nextByte)
+                assertTrue("Expected idle close around 300ms, got ${elapsedMs}ms", elapsedMs in 150L..2_500L)
+            }
+
+            // Wait briefly for proxy worker thread finally blocks to unregister both sockets
+            val deadline = System.currentTimeMillis() + 2_000L
+            while (proxy.activeSocketCount > 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(25L)
+            }
+            assertEquals("Expected zero active sockets after idle tunnel timeout", 0, proxy.activeSocketCount)
+        } finally {
+            proxy.stop()
+            runCatching { upstreamSocketRef.get()?.close() }
+            runCatching { upstreamServer.close() }
+            upstreamTask.cancel(true)
+            executor.shutdownNow()
+        }
+    }
 }

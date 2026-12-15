@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -23,6 +24,18 @@ import java.time.Duration
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class BandwidthLimiterTest {
+
+    @After
+    fun tearDown() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val settingsRepository = SettingsRepository(context)
+            settingsRepository.setSpeedLimitKBps(0)
+            withTimeout(5_000L) {
+                settingsRepository.settingsFlow.first { it.speedLimitKBps == 0 }
+            }
+        }
+    }
 
     @Test
     fun acquire_returnsImmediatelyWhenSpeedLimitIsUnlimited() = runBlocking {

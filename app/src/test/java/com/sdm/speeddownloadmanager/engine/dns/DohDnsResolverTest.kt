@@ -14,6 +14,10 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
@@ -266,6 +270,167 @@ class DohDnsResolverTest {
         assertFalse(DohConfig.isValidCustomDohUrl("https://dns.example.com/dns query"))
         assertFalse(DohConfig.isValidCustomDohUrl("https://dns.example.com/dns-query\r\nX-Injected: 1"))
         assertFalse(DohConfig(DohMode.CUSTOM, "http://insecure.example.com/dns-query").isValid)
+    }
+
+    @Test
+    fun singleFlightLookup_eightConcurrentThreadsIssueExactlyOneUpstreamAQuery() {
+        val aQueryCount = AtomicInteger(0)
+        val aaaaQueryCount = AtomicInteger(0)
+        val resolver = DohDnsResolver(
+            configProvider = { DohConfig(mode = DohMode.CLOUDFLARE) },
+            systemDns = FailingDns(),
+            queryExecutor = { _, wireQuery ->
+                val (host, after) = DnsWireCodec.readName(wireQuery, 12)
+                val qtype = ((wireQuery[after].toInt() and 0xFF) shl 8) or (wireQuery[after + 1].toInt() and 0xFF)
+                if (qtype == DnsWireCodec.TYPE_A) {
+                    aQueryCount.incrementAndGet()
+                    Thread.sleep(150L)
+                    buildDnsResponse(
+                        hostname = host,
+                        qtype = DnsWireCodec.TYPE_A,
+                        rcode = DnsWireCodec.RCODE_NOERROR,
+                        answers = listOf(
+                            TestAnswer(
+                                type = DnsWireCodec.TYPE_A,
+                                ttlSec = 120,
+                                rdata = byteArrayOf(203.toByte(), 0, 113, 42)
+                            )
+                        )
+                    )
+                } else {
+                    aaaaQueryCount.incrementAndGet()
+                    buildDnsResponse(host, DnsWireCodec.TYPE_AAAA, DnsWireCodec.RCODE_NOERROR, emptyList())
+                }
+            }
+        )
+
+        val threadCount = 8
+        val readyLatch = CountDownLatch(threadCount)
+        val goLatch = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(threadCount)
+        try {
+            val futures = List(threadCount) {
+                pool.submit(
+                    Callable {
+                        readyLatch.countDown()
+                        assertTrue(goLatch.await(5, TimeUnit.SECONDS))
+                        resolver.lookup("o13.so279tk.cc")
+                    }
+                )
+            }
+            assertTrue(readyLatch.await(5, TimeUnit.SECONDS))
+            goLatch.countDown()
+
+            val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+            assertEquals("Expected exactly 1 upstream A query across 8 concurrent threads", 1, aQueryCount.get())
+            assertEquals("Expected exactly 1 upstream AAAA query across 8 concurrent threads", 1, aaaaQueryCount.get())
+            val expected = results.first()
+            assertEquals(1, expected.size)
+            assertEquals("203.0.113.42", expected[0].hostAddress)
+            for (result in results) {
+                assertEquals(expected, result)
+            }
+            assertEquals("In-flight map must have zero leaked entries", 0, resolver.inFlightCount())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun singleFlightLookup_failurePropagatesCleanlyToSystemFallbackWithoutLeakingEntries() {
+        val fallbackIp = InetAddress.getByAddress("broken.example.test", byteArrayOf(10, 0, 0, 99))
+        val systemFallbackCount = AtomicInteger(0)
+        val dohAttempts = AtomicInteger(0)
+        val fakeSystemDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                systemFallbackCount.incrementAndGet()
+                return listOf(fallbackIp)
+            }
+        }
+
+        val resolver = DohDnsResolver(
+            configProvider = { DohConfig(mode = DohMode.CLOUDFLARE) },
+            systemDns = fakeSystemDns,
+            queryExecutor = { _, wireQuery ->
+                val (_, after) = DnsWireCodec.readName(wireQuery, 12)
+                val qtype = ((wireQuery[after].toInt() and 0xFF) shl 8) or (wireQuery[after + 1].toInt() and 0xFF)
+                if (qtype == DnsWireCodec.TYPE_A) {
+                    dohAttempts.incrementAndGet()
+                    Thread.sleep(100L)
+                }
+                throw IOException("Simulated upstream failure")
+            }
+        )
+
+        val threadCount = 4
+        val readyLatch = CountDownLatch(threadCount)
+        val goLatch = CountDownLatch(1)
+        val pool = Executors.newFixedThreadPool(threadCount)
+        try {
+            val futures = List(threadCount) {
+                pool.submit(
+                    Callable {
+                        readyLatch.countDown()
+                        assertTrue(goLatch.await(5, TimeUnit.SECONDS))
+                        resolver.lookup("broken.example.test")
+                    }
+                )
+            }
+            assertTrue(readyLatch.await(5, TimeUnit.SECONDS))
+            goLatch.countDown()
+
+            val results = futures.map { it.get(5, TimeUnit.SECONDS) }
+            assertEquals(1, dohAttempts.get())
+            assertEquals(threadCount, systemFallbackCount.get())
+            for (res in results) {
+                assertEquals(listOf(fallbackIp), res)
+            }
+            assertEquals(0, resolver.inFlightCount())
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun boundedIpv6Wait_slowAaaaDoesNotStallAlreadyResolvedAQuery() {
+        val resolver = DohDnsResolver(
+            configProvider = { DohConfig(mode = DohMode.CLOUDFLARE) },
+            systemDns = FailingDns(),
+            queryExecutor = { _, wireQuery ->
+                val (host, after) = DnsWireCodec.readName(wireQuery, 12)
+                val qtype = ((wireQuery[after].toInt() and 0xFF) shl 8) or (wireQuery[after + 1].toInt() and 0xFF)
+                if (qtype == DnsWireCodec.TYPE_A) {
+                    buildDnsResponse(
+                        hostname = host,
+                        qtype = DnsWireCodec.TYPE_A,
+                        rcode = DnsWireCodec.RCODE_NOERROR,
+                        answers = listOf(
+                            TestAnswer(
+                                type = DnsWireCodec.TYPE_A,
+                                ttlSec = 120,
+                                rdata = byteArrayOf(198.toByte(), 51, 100, 7)
+                            )
+                        )
+                    )
+                } else {
+                    // Simulate a stalled/hanging AAAA lookup on IPv4-only Wi-Fi
+                    Thread.sleep(3_000L)
+                    buildDnsResponse(host, DnsWireCodec.TYPE_AAAA, DnsWireCodec.RCODE_NOERROR, emptyList())
+                }
+            }
+        )
+
+        val startNs = System.nanoTime()
+        val addresses = resolver.lookup("ipv4-only.example.test")
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+
+        assertEquals(1, addresses.size)
+        assertEquals("198.51.100.7", addresses[0].hostAddress)
+        assertTrue(
+            "Lookup stalled for ${elapsedMs}ms waiting on slow AAAA; expected <= 1200ms (300ms grace bound)",
+            elapsedMs < 1_200L
+        )
+        assertEquals(0, resolver.inFlightCount())
     }
 
     private class TestAnswer(
