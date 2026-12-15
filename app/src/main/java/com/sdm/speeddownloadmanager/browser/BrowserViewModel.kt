@@ -5,33 +5,56 @@ import android.content.Context
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.net.http.SslError
 import android.os.SystemClock
 import android.util.LruCache
+import android.webkit.CookieManager
+import android.webkit.WebViewClient
 import androidx.annotation.StringRes
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
+import com.sdm.speeddownloadmanager.browser.grabber.CandidateDecision
+import com.sdm.speeddownloadmanager.browser.grabber.DisguisedMediaProber
+import com.sdm.speeddownloadmanager.browser.grabber.ProbeRequestContext
+import com.sdm.speeddownloadmanager.browser.sw.ServiceWorkerInterceptHandler
+import com.sdm.speeddownloadmanager.browser.sw.SpeedBrowserServiceWorkerManager
+import com.sdm.speeddownloadmanager.browser.sw.TabSnapshot
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserDao
 import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
+import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
+import com.sdm.speeddownloadmanager.engine.dash.DashManifest
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.engine.dash.DashSubtitleTrack
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
 import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentInfo
+import com.sdm.speeddownloadmanager.engine.hls.HlsSubtitleRendition
 import com.sdm.speeddownloadmanager.engine.hls.HlsVariant
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
+import com.sdm.speeddownloadmanager.util.SubtitleConverter
+import org.json.JSONArray
+import org.json.JSONTokener
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -59,6 +82,20 @@ enum class BookmarkHistoryTab(@param:StringRes val labelRes: Int) {
     HISTORY(R.string.browser_menu_history)
 }
 
+enum class BrowserErrorKind {
+    NETWORK,
+    SSL_INTERCEPTED,
+    TIMEOUT,
+    BLOCKED
+}
+
+data class BrowserPageError(
+    val url: String,
+    val kind: BrowserErrorKind,
+    val errorCode: Int? = null,
+    val detail: String? = null
+)
+
 data class BrowserTabState(
     val tabId: String,
     val url: String = "",
@@ -72,7 +109,8 @@ data class BrowserTabState(
     val isDesktopMode: Boolean = false,
     val isNewTabPage: Boolean = true,
     val isPrivate: Boolean = false,
-    val isRendererCrashed: Boolean = false
+    val isRendererCrashed: Boolean = false,
+    val pageError: BrowserPageError? = null
 )
 
 data class PendingTabLoadCommand(
@@ -123,6 +161,9 @@ data class BrowserUiState(
 
     val isLoading: Boolean
         get() = activeTab.isLoading
+
+    val activePageError: BrowserPageError?
+        get() = activeTab.pageError
 
     val canGoBack: Boolean
         get() = activeTab.canGoBack
@@ -180,12 +221,41 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val app: SpeedDownloadApp = application as SpeedDownloadApp
     private val browserDao: BrowserDao = app.database.browserDao()
     private val hlsPlaylistParser: HlsPlaylistParser = app.hlsPlaylistParser
-    private val probeOkHttpClient: OkHttpClient = app.okHttpClient.newBuilder()
-        .connectTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .readTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .writeTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .callTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .build()
+    private val dashManifestParser: DashManifestParser = app.dashManifestParser
+    private val disguisedMediaProber: DisguisedMediaProber = DisguisedMediaProber(
+        okHttpClient = app.okHttpClient,
+        clientProvider = app.okHttpClientProvider::resolveClient
+    )
+    private val probeClientLock = Any()
+
+    @Volatile
+    private var lastBaseProbeClient: OkHttpClient? = null
+
+    @Volatile
+    private var cachedProbeOkHttpClient: OkHttpClient? = null
+
+    private fun resolveProbeOkHttpClient(): OkHttpClient {
+        val base = app.okHttpClientProvider.resolveClient()
+        val existing = cachedProbeOkHttpClient
+        if (existing != null && lastBaseProbeClient === base) {
+            return existing
+        }
+        synchronized(probeClientLock) {
+            val recheck = cachedProbeOkHttpClient
+            if (recheck != null && lastBaseProbeClient === base) {
+                return recheck
+            }
+            val built = base.newBuilder()
+                .connectTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .readTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .writeTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .callTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
+            lastBaseProbeClient = base
+            cachedProbeOkHttpClient = built
+            return built
+        }
+    }
 
     private val tabIdCounter = AtomicLong(1L)
     private val initialTabId = "tab_1"
@@ -220,15 +290,57 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // Bounded metadata LRU cache (max 200 entries; skipped for private tabs), tab-scoped Master->Variant correlation map, and concurrency throttle
     private val metadataCache = LruCache<String, ProbedMediaMetadata>(MAX_METADATA_CACHE_ENTRIES)
     private val variantMetaByTabId = ConcurrentHashMap<String, ConcurrentHashMap<String, VariantHint>>()
+    internal val hlsMasterChildTracker = HlsMasterChildTracker()
     private val probeSemaphore = Semaphore(permits = MAX_CONCURRENT_PROBES)
     private val activeProbeJobs = ConcurrentHashMap<String, Job>()
+    private val activeDisguisedProbeJobs = ConcurrentHashMap<String, Job>()
 
     // Debounced history recording & protection against gestureless redirect spam
     private val pendingHistoryJobs = ConcurrentHashMap<String, Job>()
     private val suppressedHistoryUrlByTab = ConcurrentHashMap<String, String>()
 
+    // Per-tab ISP blackhole / stalled-load timeout watchdog and navigation lifecycle tracking
+    internal var loadWatchdogTimeoutMs: Long = DEFAULT_LOAD_WATCHDOG_TIMEOUT_MS
+    private val loadWatchdogJobs = ConcurrentHashMap<String, Job>()
+    private val failedNavigationUrlByTab = ConcurrentHashMap<String, String>()
+    private val userInitiatedNavigationByTab = ConcurrentHashMap<String, Boolean>()
+    private val committedNavigationByTab = ConcurrentHashMap<String, Boolean>()
+    private val tabStoppedByUserOrError = ConcurrentHashMap<String, Boolean>()
+    private val _stopLoadingTabEvents = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val stopLoadingTabEvents: SharedFlow<String> = _stopLoadingTabEvents.asSharedFlow()
+
+    // Service Worker interception handler wired to SpeedBrowserServiceWorkerManager
+    private val serviceWorkerInterceptHandler = ServiceWorkerInterceptHandler(
+        tabRegistry = SpeedBrowserServiceWorkerManager.tabRegistry,
+        isGlobalAdBlockEnabled = { adBlockerEnabledRef.get() },
+        disguisedMediaProber = disguisedMediaProber,
+        cookieProvider = { reqUrl ->
+            runCatching { CookieManager.getInstance().getCookie(reqUrl) }.getOrNull()
+        },
+        defaultUserAgentProvider = { BrowserUserAgentProvider.getMobileUserAgent(app) },
+        isHlsChildSuppressed = { tabId, url -> hlsMasterChildTracker.isSuppressedChild(tabId, url) },
+        onAdBlocked = { tabId, _ -> onAdBlocked(tabId) },
+        onMediaVerified = { tabId, item, _ -> onMediaDetected(tabId, item) },
+        probeScope = viewModelScope
+    )
+
     init {
         AdBlocker.updateWhitelistedDomains(initialSettings.adBlockerWhitelistedDomains)
+        syncServiceWorkerTabRegistry(_uiState.value)
+        SpeedBrowserServiceWorkerManager.attachHandler(serviceWorkerInterceptHandler)
+
+        viewModelScope.launch {
+            _uiState
+                .map { state ->
+                    state.activeTabId to state.tabs.map { tab ->
+                        Triple(tab.tabId, if (tab.isNewTabPage) "" else tab.url, tab.isPrivate)
+                    }
+                }
+                .distinctUntilChanged()
+                .collect {
+                    syncServiceWorkerTabRegistry(_uiState.value)
+                }
+        }
 
         viewModelScope.launch {
             app.settingsRepository.settingsFlow
@@ -364,6 +476,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
+        if (cleanUrl != null) {
+            userInitiatedNavigationByTab[newTabId] = true
+            failedNavigationUrlByTab.remove(newTabId)
+            tabStoppedByUserOrError.remove(newTabId)
+            startLoadWatchdog(newTabId, cleanUrl)
+        }
+
         if (!switchToTab && cleanUrl != null) {
             showSnackbar(app.getString(R.string.browser_opened_bg_tab))
         }
@@ -393,6 +512,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         suppressedHistoryUrlByTab.remove(tabId)
         cancelPendingHistorySave(tabId)
         cancelActiveProbesForTab(tabId)
+        clearTabNavigationTracking(tabId)
 
         var shouldNotifyPrivateCleanup = false
 
@@ -460,6 +580,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             toClose.forEach { tab ->
                 cancelActiveProbesForTab(tab.tabId)
                 cancelPendingHistorySave(tab.tabId)
+                clearTabNavigationTracking(tab.tabId)
                 suppressedHistoryUrlByTab.remove(tab.tabId)
                 tabUrlById.remove(tab.tabId)
                 tabTitleById.remove(tab.tabId)
@@ -526,6 +647,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         suppressedHistoryUrlByTab.remove(activeId)
         cancelPendingHistorySave(activeId)
         cancelActiveProbesForTab(activeId)
+        clearTabNavigationTracking(activeId)
         _uiState.update { current ->
             current.copy(
                 tabs = current.tabs.map { tab ->
@@ -539,7 +661,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             canGoForward = false,
                             detectedLinks = emptyList(),
                             isNewTabPage = true,
-                            isRendererCrashed = false
+                            isRendererCrashed = false,
+                            pageError = null
                         )
                     } else {
                         tab
@@ -562,6 +685,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         suppressedHistoryUrlByTab.remove(tabId)
         cancelPendingHistorySave(tabId)
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+        userInitiatedNavigationByTab[tabId] = true
         val previousUrl = tabUrlById[tabId]
         val shouldClearDetected = shouldResetDetectedLinks(previousUrl, cleanUrl)
         tabUrlById[tabId] = cleanUrl
@@ -581,6 +707,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             isLoading = true,
                             progress = 0.1f,
                             isRendererCrashed = false,
+                            pageError = null,
                             detectedLinks = if (shouldClearDetected) emptyList() else tab.detectedLinks
                         )
                     } else {
@@ -598,6 +725,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
         }
+
+        startLoadWatchdog(tabId, cleanUrl)
     }
 
     fun consumePendingLoadCommand(commandId: Long) {
@@ -728,9 +857,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         suppressedHistoryUrlByTab.remove(tabId)
     }
 
+    fun isUserInitiatedNavigationPending(tabId: String): Boolean =
+        userInitiatedNavigationByTab[tabId] == true
+
+    fun isTabLoadingSnapshot(tabId: String): Boolean =
+        _uiState.value.tabs.firstOrNull { it.tabId == tabId }?.isLoading == true
+
     fun onTabRenderProcessGone(tabId: String) {
         cancelPendingHistorySave(tabId)
         cancelActiveProbesForTab(tabId)
+        cancelLoadWatchdog(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError[tabId] = true
         var wasActiveTab = false
         _uiState.update { current ->
             var changed = false
@@ -741,7 +880,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tab.copy(
                         isLoading = false,
                         progress = 0f,
-                        isRendererCrashed = true
+                        isRendererCrashed = true,
+                        pageError = null
                     )
                 } else {
                     tab
@@ -764,18 +904,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { current ->
                 current.copy(
                     tabs = current.tabs.map { tab ->
-                        if (tab.tabId == tabId) tab.copy(isRendererCrashed = false) else tab
+                        if (tab.tabId == tabId) {
+                            tab.copy(isRendererCrashed = false, pageError = null)
+                        } else {
+                            tab
+                        }
                     }
                 )
             }
             return
         }
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+        userInitiatedNavigationByTab[tabId] = true
         _uiState.update { current ->
             current.copy(
                 tabs = current.tabs.map { tab ->
                     if (tab.tabId == tabId) {
                         tab.copy(
                             isRendererCrashed = false,
+                            pageError = null,
                             isLoading = true,
                             progress = 0.1f
                         )
@@ -789,14 +937,125 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
         }
+        startLoadWatchdog(tabId, reloadUrl)
+    }
+
+    fun onStopLoading(tabId: String) {
+        cancelLoadWatchdog(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+        tabStoppedByUserOrError[tabId] = true
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        tab.copy(
+                            isLoading = false,
+                            progress = 0f
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+    }
+
+    fun onReloadStarted(tabId: String) {
+        val target = _uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return
+        if (target.isNewTabPage) return
+        val reloadUrl = target.url.trim()
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+        userInitiatedNavigationByTab[tabId] = true
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        tab.copy(
+                            pageError = null,
+                            isLoading = true,
+                            progress = 0.1f
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+        if (reloadUrl.isNotEmpty()) {
+            startLoadWatchdog(tabId, reloadUrl)
+        }
+    }
+
+    fun retryTabError(tabId: String, bypassAdBlockOnce: Boolean = false) {
+        val target = _uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return
+        val retryUrl = target.pageError?.url?.trim()?.takeIf { it.isNotEmpty() }
+            ?: target.url.trim()
+        if (retryUrl.isEmpty() || target.isNewTabPage) {
+            _uiState.update { current ->
+                current.copy(
+                    tabs = current.tabs.map { tab ->
+                        if (tab.tabId == tabId) tab.copy(pageError = null) else tab
+                    }
+                )
+            }
+            return
+        }
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+        userInitiatedNavigationByTab[tabId] = true
+        tabUrlById[tabId] = retryUrl
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        tab.copy(
+                            url = retryUrl,
+                            isNewTabPage = false,
+                            isRendererCrashed = false,
+                            pageError = null,
+                            isLoading = true,
+                            progress = 0.1f
+                        )
+                    } else {
+                        tab
+                    }
+                },
+                pendingLoadCommand = PendingTabLoadCommand(
+                    tabId = tabId,
+                    url = retryUrl,
+                    bypassAdBlockOnce = bypassAdBlockOnce
+                )
+            )
+        }
+        startLoadWatchdog(tabId, retryUrl)
+    }
+
+    fun clearTabErrorForBackNavigation(tabId: String) {
+        cancelLoadWatchdog(tabId)
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId && tab.pageError != null) {
+                        tab.copy(pageError = null)
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
     }
 
     fun onPageStarted(tabId: String, url: String?, canGoBack: Boolean, canGoForward: Boolean) {
         val nextUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        if (nextUrl.equals("about:blank", ignoreCase = true)) return
+        if (isIgnoredInternalUrl(nextUrl)) return
 
         // Any new navigation immediately cancels a pending debounced history write for the previous hop
         cancelPendingHistorySave(tabId)
+        failedNavigationUrlByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
 
         val previousUrl = tabUrlById[tabId]
         val shouldClearDetected = shouldResetDetectedLinks(previousUrl, nextUrl)
@@ -819,8 +1078,37 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
                             isRendererCrashed = false,
+                            pageError = null,
                             detectedLinks = if (shouldClearDetected) emptyList() else tab.detectedLinks
                         )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+
+        startLoadWatchdog(tabId, nextUrl)
+    }
+
+    fun onPageCommitVisible(tabId: String, url: String?) {
+        val cleanUrl = url?.trim()
+        if (!cleanUrl.isNullOrEmpty() && isIgnoredInternalUrl(cleanUrl)) return
+
+        cancelLoadWatchdog(tabId)
+
+        // Chromium often fires onPageCommitVisible for its built-in error page immediately after
+        // onReceivedError/onReceivedSslError/BLOCKED; preserve the tab's error overlay in that case.
+        if (failedNavigationUrlByTab.containsKey(tabId)) return
+
+        userInitiatedNavigationByTab.remove(tabId)
+        committedNavigationByTab[tabId] = true
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId && tab.pageError != null) {
+                        tab.copy(pageError = null)
                     } else {
                         tab
                     }
@@ -836,9 +1124,53 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         canGoBack: Boolean,
         canGoForward: Boolean
     ) {
-        val resolvedUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: tabUrlById[tabId].orEmpty()
-        if (resolvedUrl.isBlank() || resolvedUrl.equals("about:blank", ignoreCase = true)) return
+        cancelLoadWatchdog(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+
+        val rawUrl = url?.trim()
+        val isFailedNavigation =
+            (!rawUrl.isNullOrEmpty() && isInternalErrorUrl(rawUrl)) ||
+                failedNavigationUrlByTab.containsKey(tabId)
+
+        if (isFailedNavigation) {
+            _uiState.update { current ->
+                current.copy(
+                    tabs = current.tabs.map { tab ->
+                        if (tab.tabId == tabId) {
+                            tab.copy(
+                                isLoading = false,
+                                progress = 0f,
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward
+                            )
+                        } else {
+                            tab
+                        }
+                    }
+                )
+            }
+            return
+        }
+
+        val resolvedUrl = rawUrl?.takeIf { it.isNotEmpty() } ?: tabUrlById[tabId].orEmpty()
+        if (resolvedUrl.isBlank() || isIgnoredInternalUrl(resolvedUrl)) {
+            _uiState.update { current ->
+                current.copy(
+                    tabs = current.tabs.map { tab ->
+                        if (tab.tabId == tabId && tab.isLoading) {
+                            tab.copy(isLoading = false, progress = 0f)
+                        } else {
+                            tab
+                        }
+                    }
+                )
+            }
+            return
+        }
+
         tabUrlById[tabId] = resolvedUrl
+        committedNavigationByTab[tabId] = true
+        tabStoppedByUserOrError.remove(tabId)
 
         val cleanTitle = title?.trim()?.takeIf { it.isNotEmpty() && !it.equals("about:blank", ignoreCase = true) }
         if (cleanTitle != null) {
@@ -871,6 +1203,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             progress = 1f,
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
+                            pageError = null,
                             detectedLinks = enrichedLinks
                         )
                     } else {
@@ -889,6 +1222,246 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun onReceivedError(
+        tabId: String,
+        requestUrl: String?,
+        isForMainFrame: Boolean,
+        errorCode: Int,
+        description: String?,
+        canGoBack: Boolean = false,
+        canGoForward: Boolean = false
+    ) {
+        // Never let broken sub-resources (images/trackers/scripts) wipe out a working page.
+        if (!isForMainFrame) return
+
+        // Ignore SafeBrowsing unsafe-resource callback if surfaced separately.
+        if (errorCode == WebViewClient.ERROR_UNSAFE_RESOURCE) return
+
+        val cleanDetail = description?.trim()?.takeIf { it.isNotEmpty() }
+
+        // ERR_ABORTED can fire when the user taps Stop or a download/redirect cancels a previous load.
+        // Always ensure loading clears without flashing a spurious error screen.
+        if (cleanDetail?.contains("ERR_ABORTED", ignoreCase = true) == true) {
+            cancelLoadWatchdog(tabId)
+            userInitiatedNavigationByTab.remove(tabId)
+            _uiState.update { current ->
+                current.copy(
+                    tabs = current.tabs.map { tab ->
+                        if (tab.tabId == tabId && tab.isLoading) {
+                            tab.copy(isLoading = false, progress = 0f)
+                        } else {
+                            tab
+                        }
+                    }
+                )
+            }
+            return
+        }
+
+        cancelLoadWatchdog(tabId)
+        cancelPendingHistorySave(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+
+        val failingUrl = requestUrl?.trim()?.takeIf { it.isNotEmpty() && !isIgnoredInternalUrl(it) }
+            ?: tabUrlById[tabId].orEmpty()
+        val errorKind = classifyWebViewErrorKind(errorCode, cleanDetail)
+        failedNavigationUrlByTab[tabId] = BrowserUiState.normalizeUrlKey(failingUrl)
+        tabStoppedByUserOrError[tabId] = true
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        val effectiveUrl = failingUrl.ifBlank { tab.url }
+                        tab.copy(
+                            url = effectiveUrl,
+                            isNewTabPage = false,
+                            isLoading = false,
+                            progress = 0f,
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
+                            pageError = BrowserPageError(
+                                url = effectiveUrl,
+                                kind = errorKind,
+                                errorCode = errorCode,
+                                detail = cleanDetail
+                            )
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Evaluates an SSL error for [tabId] after the caller has already invoked `handler.cancel()`.
+     * Returns `true` when the error matches the tab's main frame (so the caller should stop loading),
+     * or `false` when it came from a third-party sub-resource and was safely ignored.
+     */
+    fun onReceivedSslError(
+        tabId: String,
+        errorUrl: String?,
+        primaryError: Int?,
+        webViewUrl: String? = null,
+        canGoBack: Boolean = false,
+        canGoForward: Boolean = false
+    ): Boolean {
+        val currentTab = _uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return false
+        val isMainFrame = isMainFrameSslError(
+            errorUrl = errorUrl,
+            tabUrl = tabUrlById[tabId] ?: currentTab.url,
+            webViewUrl = webViewUrl,
+            isTabLoading = currentTab.isLoading,
+            hasCommittedPage = committedNavigationByTab[tabId] == true
+        )
+        if (!isMainFrame) return false
+
+        cancelLoadWatchdog(tabId)
+        cancelPendingHistorySave(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+
+        val failingUrl = errorUrl?.trim()?.takeIf { it.isNotEmpty() && !isIgnoredInternalUrl(it) }
+            ?: tabUrlById[tabId]?.takeIf { it.isNotBlank() }
+            ?: webViewUrl?.trim()?.takeIf { it.isNotEmpty() && !isIgnoredInternalUrl(it) }
+            ?: currentTab.url
+
+        failedNavigationUrlByTab[tabId] = BrowserUiState.normalizeUrlKey(failingUrl)
+        tabStoppedByUserOrError[tabId] = true
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        val effectiveUrl = failingUrl.ifBlank { tab.url }
+                        tab.copy(
+                            url = effectiveUrl,
+                            isNewTabPage = false,
+                            isLoading = false,
+                            progress = 0f,
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
+                            pageError = BrowserPageError(
+                                url = effectiveUrl,
+                                kind = BrowserErrorKind.SSL_INTERCEPTED,
+                                errorCode = primaryError,
+                                detail = formatSslErrorDetail(primaryError)
+                            )
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+        return true
+    }
+
+    /**
+     * Called when `shouldInterceptRequest` explicitly blocks a top-level main-frame request
+     * via AdBlock/malware rules. Clears `isLoading` immediately and shows the per-tab BLOCKED card.
+     */
+    fun onMainFrameBlocked(
+        tabId: String,
+        blockedUrl: String,
+        canGoBack: Boolean? = null,
+        canGoForward: Boolean? = null
+    ) {
+        cancelLoadWatchdog(tabId)
+        cancelPendingHistorySave(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+
+        val cleanUrl = blockedUrl.trim()
+        failedNavigationUrlByTab[tabId] = BrowserUiState.normalizeUrlKey(cleanUrl)
+        tabStoppedByUserOrError[tabId] = true
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        val effectiveUrl = cleanUrl.ifBlank { tab.url }
+                        tab.copy(
+                            url = effectiveUrl,
+                            isNewTabPage = false,
+                            isLoading = false,
+                            progress = 0f,
+                            canGoBack = canGoBack ?: tab.canGoBack,
+                            canGoForward = canGoForward ?: tab.canGoForward,
+                            pageError = BrowserPageError(
+                                url = effectiveUrl,
+                                kind = BrowserErrorKind.BLOCKED,
+                                errorCode = null,
+                                detail = null
+                            )
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Called whenever `shouldOverrideUrlLoading` blocks a main-frame redirect/popunder/external URL.
+     * Always clears `isLoading` and cancels the watchdog so the toolbar progress bar never sticks.
+     * Shows the BLOCKED error card only if the tab has no committed working page to remain on.
+     * Returns `true` if a BLOCKED error card was displayed (caller should also call `stopLoading()`).
+     */
+    fun onMainFrameNavigationBlocked(
+        tabId: String,
+        blockedUrl: String,
+        canGoBack: Boolean = false,
+        canGoForward: Boolean = false
+    ): Boolean {
+        cancelLoadWatchdog(tabId)
+        val shouldShowBlockedCard =
+            committedNavigationByTab[tabId] != true || userInitiatedNavigationByTab[tabId] == true
+        userInitiatedNavigationByTab.remove(tabId)
+        tabStoppedByUserOrError[tabId] = true
+
+        val cleanUrl = blockedUrl.trim()
+        if (shouldShowBlockedCard) {
+            cancelPendingHistorySave(tabId)
+            failedNavigationUrlByTab[tabId] = BrowserUiState.normalizeUrlKey(cleanUrl)
+        }
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId) {
+                        if (shouldShowBlockedCard) {
+                            val effectiveUrl = cleanUrl.ifBlank { tab.url }
+                            tab.copy(
+                                url = effectiveUrl,
+                                isNewTabPage = false,
+                                isLoading = false,
+                                progress = 0f,
+                                canGoBack = canGoBack,
+                                canGoForward = canGoForward,
+                                pageError = BrowserPageError(
+                                    url = effectiveUrl,
+                                    kind = BrowserErrorKind.BLOCKED,
+                                    errorCode = null,
+                                    detail = null
+                                )
+                            )
+                        } else {
+                            tab.copy(
+                                isLoading = false,
+                                progress = if (tab.progress in 0.01f..0.99f) 0f else tab.progress
+                            )
+                        }
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+        return shouldShowBlockedCard
+    }
+
     fun onVisitedHistoryUpdated(
         tabId: String,
         url: String?,
@@ -896,7 +1469,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         canGoForward: Boolean
     ) {
         val resolvedUrl = url?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        if (resolvedUrl.equals("about:blank", ignoreCase = true)) return
+        if (isIgnoredInternalUrl(resolvedUrl)) return
 
         val previousUrl = tabUrlById[tabId]
         val shouldClear = shouldResetDetectedLinks(previousUrl, resolvedUrl)
@@ -927,15 +1500,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onProgressChanged(tabId: String, progressPercent: Int) {
-        val normalized = (progressPercent.coerceIn(0, 100)) / 100f
+        val clamped = progressPercent.coerceIn(0, 100)
+        if (clamped >= WATCHDOG_CANCEL_PROGRESS_THRESHOLD) {
+            cancelLoadWatchdog(tabId)
+        }
+        val normalized = clamped / 100f
+        val isStoppedOrErrored = tabStoppedByUserOrError[tabId] == true
         _uiState.update { current ->
             current.copy(
                 tabs = current.tabs.map { tab ->
                     if (tab.tabId == tabId && !tab.isNewTabPage) {
-                        tab.copy(
-                            progress = normalized,
-                            isLoading = progressPercent in 1..99
-                        )
+                        if (tab.pageError != null || isStoppedOrErrored) {
+                            if (tab.isLoading) {
+                                tab.copy(isLoading = false, progress = 0f)
+                            } else {
+                                tab
+                            }
+                        } else {
+                            tab.copy(
+                                progress = normalized,
+                                isLoading = clamped in 1..99
+                            )
+                        }
                     } else {
                         tab
                     }
@@ -995,9 +1581,68 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
+     * Thread-safe, non-blocking candidate handoff from `WebViewClient.shouldInterceptRequest`.
+     * Immediately returns without blocking WebView network threads; queues a bounded 8 KB
+     * async probe on [Dispatchers.IO] only for high-signal disguised/extensionless candidates.
+     */
+    fun enqueueDisguisedMediaProbe(
+        tabId: String,
+        requestContext: ProbeRequestContext,
+        allowUpgradeForBinaryExtension: Boolean = false
+    ) {
+        val trimmedUrl = requestContext.url.trim()
+        if (trimmedUrl.isEmpty()) return
+
+        if (!allowUpgradeForBinaryExtension &&
+            disguisedMediaProber.evaluateCandidate(tabId, requestContext) != CandidateDecision.PROBE
+        ) {
+            return
+        }
+
+        val jobKey = probeJobKey(tabId, trimmedUrl)
+        if (activeDisguisedProbeJobs[jobKey]?.isActive == true) {
+            return
+        }
+
+        val enrichedContext = if (requestContext.pageTitle.isNullOrBlank()) {
+            requestContext.copy(url = trimmedUrl, pageTitle = tabTitleById[tabId])
+        } else {
+            requestContext.copy(url = trimmedUrl)
+        }
+
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val detected = disguisedMediaProber.probe(
+                    tabId = tabId,
+                    context = enrichedContext,
+                    bypassCandidateFilter = allowUpgradeForBinaryExtension
+                )
+                if (detected != null) {
+                    onMediaDetected(tabId, detected)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                AppLog.d(DEBUG_TAG, "Disguised media probe skipped/failed for $trimmedUrl: ${e.message}")
+            } finally {
+                activeDisguisedProbeJobs.remove(jobKey)
+            }
+        }
+        activeDisguisedProbeJobs[jobKey] = job
+    }
+
+    /**
      * Thread-safe: dapat dipanggil dari WebViewClient.shouldInterceptRequest pada background thread.
      */
     fun onMediaDetected(tabId: String, item: DetectedMediaItem) {
+        // Proactive suppression: ignore child video/audio HLS playlists already owned by a captured master.m3u8
+        if (hlsMasterChildTracker.shouldSuppressItem(tabId, item)) {
+            activeProbeJobs.remove(probeJobKey(tabId, item.url))?.cancel()
+            return
+        }
+        if (item.detectedType != DetectedMediaType.OTHER) {
+            disguisedMediaProber.markKnown(tabId, item)
+        }
         val pageTitle = tabTitleById[tabId]
         val smartTitle = item.suggestedTitle ?: MediaSniffer.buildSmartTitleFromPage(pageTitle, item)
         val enrichedItem = applyImmediateHints(
@@ -1005,30 +1650,78 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             item = if (smartTitle != null) item.copy(suggestedTitle = smartTitle) else item
         )
         var shouldProbeNow = false
+        var backgroundHlsProbeCandidate: DetectedMediaItem? = null
 
         _uiState.update { current ->
             var changed = false
             val updatedTabs = current.tabs.map { tab ->
                 if (tab.tabId != tabId) {
                     tab
-                } else if (tab.detectedLinks.any { it.url == enrichedItem.url }) {
-                    tab
                 } else {
-                    changed = true
-                    val finalItem = if (enrichedItem.suggestedTitle == null) {
-                        val fallbackTitle = MediaSniffer.buildSmartTitleFromPage(tab.title, enrichedItem)
-                        if (fallbackTitle != null) enrichedItem.copy(suggestedTitle = fallbackTitle) else enrichedItem
+                    val existing = tab.detectedLinks.firstOrNull { it.url == enrichedItem.url }
+                    if (existing != null) {
+                        val shouldUpgradeType =
+                            existing.detectedType == DetectedMediaType.OTHER &&
+                                enrichedItem.detectedType != DetectedMediaType.OTHER
+                        val mergedHeaders = if (enrichedItem.headers.isNotEmpty()) {
+                            LinkedHashMap(existing.headers).apply { putAll(enrichedItem.headers) }
+                        } else {
+                            existing.headers
+                        }
+                        val hasNewMetadata = shouldUpgradeType ||
+                            mergedHeaders != existing.headers ||
+                            (enrichedItem.isMasterPlaylist && !existing.isMasterPlaylist) ||
+                            (existing.fileSizeBytes == null && enrichedItem.fileSizeBytes != null)
+                        if (!hasNewMetadata) {
+                            tab
+                        } else {
+                            changed = true
+                            val upgraded = if (shouldUpgradeType) {
+                                enrichedItem.copy(
+                                    detectedAt = existing.detectedAt,
+                                    headers = mergedHeaders,
+                                    suggestedTitle = enrichedItem.suggestedTitle
+                                        ?: MediaSniffer.buildSmartTitleFromPage(tab.title, enrichedItem)
+                                )
+                            } else {
+                                existing.copy(
+                                    headers = mergedHeaders,
+                                    referer = enrichedItem.referer ?: existing.referer,
+                                    cookie = enrichedItem.cookie ?: existing.cookie,
+                                    isMasterPlaylist = existing.isMasterPlaylist || enrichedItem.isMasterPlaylist,
+                                    fileSizeBytes = existing.fileSizeBytes ?: enrichedItem.fileSizeBytes
+                                )
+                            }
+                            if (current.activeTabId == tabId && current.isDetectedSheetVisible && !upgraded.metadataLoaded) {
+                                shouldProbeNow = true
+                            } else if (upgraded.isHls && !upgraded.isSubtitle && !upgraded.metadataLoaded) {
+                                backgroundHlsProbeCandidate = upgraded
+                            }
+                            tab.copy(
+                                detectedLinks = MediaSniffer.sortDetectedMediaItems(
+                                    tab.detectedLinks.map { if (it.url == existing.url) upgraded else it }
+                                )
+                            )
+                        }
                     } else {
-                        enrichedItem
-                    }
-                    if (current.activeTabId == tabId && current.isDetectedSheetVisible && !finalItem.metadataLoaded) {
-                        shouldProbeNow = true
-                    }
-                    tab.copy(
-                        detectedLinks = MediaSniffer.sortDetectedMediaItems(
-                            listOf(finalItem) + tab.detectedLinks
+                        changed = true
+                        val finalItem = if (enrichedItem.suggestedTitle == null) {
+                            val fallbackTitle = MediaSniffer.buildSmartTitleFromPage(tab.title, enrichedItem)
+                            if (fallbackTitle != null) enrichedItem.copy(suggestedTitle = fallbackTitle) else enrichedItem
+                        } else {
+                            enrichedItem
+                        }
+                        if (current.activeTabId == tabId && current.isDetectedSheetVisible && !finalItem.metadataLoaded) {
+                            shouldProbeNow = true
+                        } else if (finalItem.isHls && !finalItem.isSubtitle && !finalItem.metadataLoaded) {
+                            backgroundHlsProbeCandidate = finalItem
+                        }
+                        tab.copy(
+                            detectedLinks = MediaSniffer.sortDetectedMediaItems(
+                                listOf(finalItem) + tab.detectedLinks
+                            )
                         )
-                    )
+                    }
                 }
             }
             if (changed) current.copy(tabs = updatedTabs) else current
@@ -1036,6 +1729,76 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         if (shouldProbeNow) {
             probeDetectedMediaMetadata()
+        } else {
+            backgroundHlsProbeCandidate?.let { candidate ->
+                scheduleSingleMediaProbe(tabId, candidate)
+            }
+        }
+    }
+
+    /**
+     * Parses JSON returned by `evaluateJavascript(MediaSniffer.SUBTITLE_TRACK_EXTRACTION_JS)`
+     * and registers discovered HTML `<track kind="subtitles|captions" src="...">` items.
+     */
+    fun onDomSubtitleTracksExtracted(
+        tabId: String,
+        rawJsResult: String?,
+        referer: String?,
+        cookie: String?,
+        userAgent: String
+    ) {
+        val raw = rawJsResult?.trim() ?: return
+        if (raw.isEmpty() || raw == "null" || raw == "[]" || raw == "\"[]\"") return
+        val jsonArray = runCatching {
+            val parsed = JSONTokener(raw).nextValue()
+            when (parsed) {
+                is JSONArray -> parsed
+                is String -> JSONArray(parsed)
+                else -> null
+            }
+        }.getOrNull() ?: return
+
+        for (i in 0 until jsonArray.length()) {
+            val obj = jsonArray.optJSONObject(i) ?: continue
+            val url = obj.optString("url").trim()
+            if (!url.startsWith("http://", ignoreCase = true) &&
+                !url.startsWith("https://", ignoreCase = true)
+            ) {
+                continue
+            }
+            val srclang = obj.optString("srclang").trim().takeIf { it.isNotEmpty() }
+            val label = obj.optString("label").trim().takeIf { it.isNotEmpty() }
+            val badge = SubtitleConverter.extractLanguageBadge(
+                language = srclang,
+                label = label,
+                url = url
+            )
+            val inspected = MediaSniffer.inspect(
+                url = url,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                mimeType = if (url.substringBefore('?').endsWith(".srt", ignoreCase = true)) {
+                    "application/x-subrip"
+                } else {
+                    "text/vtt"
+                },
+                languageLabel = badge
+            ) ?: continue
+
+            val titleHint = label?.takeIf { it.isNotBlank() }?.let { cleanLabel ->
+                val ext = inspected.extension
+                val safeBase = DownloadRepository.sanitizeFileName(cleanLabel)
+                if (safeBase.endsWith(".$ext", ignoreCase = true)) safeBase else "$safeBase.$ext"
+            }
+
+            onMediaDetected(
+                tabId = tabId,
+                item = inspected.copy(
+                    suggestedTitle = titleHint ?: inspected.suggestedTitle,
+                    languageLabel = badge ?: inspected.languageLabel
+                )
+            )
         }
     }
 
@@ -1304,7 +2067,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun probeDetectedMediaMetadata() {
         val activeTab = _uiState.value.activeTab
         val tabId = activeTab.tabId
-        val isPrivateTab = activeTab.isPrivate
         val currentItems = activeTab.detectedLinks
         if (currentItems.isEmpty()) return
 
@@ -1317,6 +2079,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val lower = candidate.url.lowercase(Locale.US)
                 when {
                     candidate.isHls && !candidate.isAudioHls && (lower.contains("master") || lower.contains("playlist") || lower.contains("manifest")) -> 3
+                    candidate.isDash -> 3
                     candidate.isHls && !candidate.isAudioHls -> 2
                     candidate.isAudioHls -> 1
                     else -> 0
@@ -1324,55 +2087,102 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
 
         for (item in orderedCandidates) {
-            val cached = if (!isPrivateTab) metadataCache.get(item.url) else null
-            if (cached != null) {
-                applyMetadataToItem(tabId, item.url, cached)
-                continue
+            scheduleSingleMediaProbe(tabId, item)
+        }
+    }
+
+    private fun scheduleSingleMediaProbe(tabId: String, item: DetectedMediaItem) {
+        if (hlsMasterChildTracker.shouldSuppressItem(tabId, item)) return
+        val jobKey = probeJobKey(tabId, item.url)
+        if (item.metadataLoaded || item.isMetadataLoading || activeProbeJobs[jobKey]?.isActive == true) {
+            return
+        }
+        val isPrivateTab = tabPrivateById[tabId] == true
+
+        val cached = if (!isPrivateTab) metadataCache.get(item.url) else null
+        if (cached != null) {
+            if (cached.suppressedChildUrls.isNotEmpty()) {
+                pruneSuppressedChildrenFromTab(tabId, cached.suppressedChildUrls)
             }
+            applyMetadataToItem(tabId, item.url, cached)
+            return
+        }
 
-            val existingHint = if (item.isHls) findVariantHint(tabId, item.url) else null
-            if (existingHint != null && isVariantHintComplete(existingHint)) {
-                val hintMeta = buildMetadataFromVariantHint(existingHint)
-                if (!isPrivateTab) {
-                    metadataCache.put(item.url, hintMeta)
-                }
-                applyMetadataToItem(tabId, item.url, hintMeta)
-                continue
+        val existingHint = if (item.isHls) findVariantHint(tabId, item.url) else null
+        if (existingHint != null && isVariantHintComplete(existingHint)) {
+            val hintMeta = buildMetadataFromVariantHint(existingHint)
+            if (!isPrivateTab) {
+                metadataCache.put(item.url, hintMeta)
             }
+            applyMetadataToItem(tabId, item.url, hintMeta)
+            return
+        }
 
-            markItemLoading(tabId, item.url, isLoading = true)
-            val jobKey = probeJobKey(tabId, item.url)
+        markItemLoading(tabId, item.url, isLoading = true)
 
-            val job = viewModelScope.launch(Dispatchers.IO) {
-                try {
-                    probeSemaphore.withPermit {
-                        currentCoroutineContext().ensureActive()
-                        val probed = if (item.isHls) {
-                            probeHlsMetadata(tabId, item)
-                        } else {
-                            probeDirectFileMetadata(item)
-                        }
-                        if (probed != null) {
-                            if (!isPrivateTab && tabPrivateById[tabId] != true) {
-                                metadataCache.put(item.url, probed)
-                            }
-                            applyMetadataToItem(tabId, item.url, probed)
-                        } else {
-                            markItemFinishedWithoutData(tabId, item.url)
-                        }
+        val job = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                probeSemaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    if (hlsMasterChildTracker.shouldSuppressItem(tabId, item)) {
+                        return@withPermit
                     }
-                } catch (e: CancellationException) {
-                    markItemLoading(tabId, item.url, isLoading = false)
-                    throw e
-                } catch (e: Throwable) {
-                    AppLog.d(DEBUG_TAG, "Metadata probe gagal untuk ${item.url}: ${e.message}")
-                    markItemFinishedWithoutData(tabId, item.url)
-                } finally {
-                    activeProbeJobs.remove(jobKey)
+                    val probed = when {
+                        item.isHls -> probeHlsMetadata(tabId, item)
+                        item.isDash -> probeDashMetadata(tabId, item)
+                        else -> probeDirectFileMetadata(item)
+                    }
+                    if (probed != null) {
+                        if (!isPrivateTab && tabPrivateById[tabId] != true) {
+                            metadataCache.put(item.url, probed)
+                        }
+                        applyMetadataToItem(tabId, item.url, probed)
+                    } else {
+                        markItemFinishedWithoutData(tabId, item.url)
+                    }
+                }
+            } catch (e: CancellationException) {
+                markItemLoading(tabId, item.url, isLoading = false)
+                throw e
+            } catch (e: Throwable) {
+                AppLog.d(DEBUG_TAG, "Metadata probe gagal untuk ${item.url}: ${e.message}")
+                markItemFinishedWithoutData(tabId, item.url)
+            } finally {
+                activeProbeJobs.remove(jobKey)
+            }
+        }
+
+        activeProbeJobs[jobKey] = job
+    }
+
+    private fun pruneSuppressedChildrenFromTab(tabId: String, suppressedNormalizedUrls: Set<String>) {
+        if (suppressedNormalizedUrls.isEmpty()) return
+        hlsMasterChildTracker.registerSuppressedUrls(tabId, suppressedNormalizedUrls)
+        val removedUrls = mutableListOf<String>()
+        _uiState.update { current ->
+            var changed = false
+            val updatedTabs = current.tabs.map { tab ->
+                if (tab.tabId != tabId) {
+                    tab
+                } else {
+                    val filtered = tab.detectedLinks.filterNot { existing ->
+                        val match = existing.isHls && !existing.isSubtitle &&
+                            HlsMasterChildTracker.normalizePlaylistUrl(existing.url) in suppressedNormalizedUrls
+                        if (match) removedUrls.add(existing.url)
+                        match
+                    }
+                    if (filtered.size != tab.detectedLinks.size) {
+                        changed = true
+                        tab.copy(detectedLinks = filtered)
+                    } else {
+                        tab
+                    }
                 }
             }
-
-            activeProbeJobs[jobKey] = job
+            if (changed) current.copy(tabs = updatedTabs) else current
+        }
+        for (removedUrl in removedUrls) {
+            activeProbeJobs.remove(probeJobKey(tabId, removedUrl))?.cancel()
         }
     }
 
@@ -1387,6 +2197,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             cookie = item.cookie,
             referer = item.referer,
             userAgent = item.userAgent,
+            customHeaders = item.headers,
             includeMetrics = true,
             knownBandwidthBps = hintBefore?.bandwidthBps,
             knownAverageBandwidthBps = hintBefore?.averageBandwidthBps
@@ -1399,6 +2210,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     item = item
                 )
                 registerAndPropagateMasterVariants(tabId, enrichedMaster.master)
+                registerHlsSubtitleRenditions(tabId, enrichedMaster.master.subtitleRenditions, item)
                 buildMasterPlaylistMetadata(
                     master = enrichedMaster.master,
                     isAudioOnly = enrichedMaster.isAudioOnly
@@ -1491,6 +2303,155 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     isAudioOnly = isAudioOnly
                 )
             }
+        }
+    }
+
+    private suspend fun probeDashMetadata(tabId: String, item: DetectedMediaItem): ProbedMediaMetadata {
+        val manifest = dashManifestParser.fetchAndParse(
+            url = item.url,
+            cookie = item.cookie,
+            referer = item.referer,
+            userAgent = item.userAgent,
+            customHeaders = item.headers
+        )
+        registerDashSubtitleTracks(tabId, manifest.subtitleTracks, item)
+        return buildDashManifestMetadata(manifest)
+    }
+
+    private fun buildDashManifestMetadata(manifest: DashManifest): ProbedMediaMetadata {
+        val localized = LocaleHelper.localizedContext(app)
+        val playableVideos = manifest.playableVideoTracks
+        val allVideos = manifest.videoTracks
+        val videosForLabel = playableVideos.ifEmpty { allVideos }
+
+        val resolutionLabel = when {
+            manifest.isLiveStream -> localized.getString(R.string.hls_live_stream_label)
+            videosForLabel.size == 1 -> {
+                val only = videosForLabel.first()
+                only.shortResolutionLabel ?: only.bitrateLabel
+            }
+            videosForLabel.size > 1 -> {
+                val distinctHeights = videosForLabel.mapNotNull { it.height?.takeIf { h -> h > 0 } }.distinct().sorted()
+                when {
+                    distinctHeights.size >= 2 -> {
+                        val minLabel = HlsVariant.formatStandardResolutionLabel(null, distinctHeights.first())
+                            ?: "${distinctHeights.first()}p"
+                        val maxLabel = HlsVariant.formatStandardResolutionLabel(null, distinctHeights.last())
+                            ?: "${distinctHeights.last()}p"
+                        "$minLabel \u2013 $maxLabel"
+                    }
+                    distinctHeights.size == 1 ->
+                        HlsVariant.formatStandardResolutionLabel(null, distinctHeights.first())
+                            ?: "${distinctHeights.first()}p"
+                    else -> "${videosForLabel.size} ${localized.getString(R.string.media_category_dash)}"
+                }
+            }
+            manifest.audioTracks.isNotEmpty() -> localized.getString(R.string.dash_audio_only_title)
+            else -> null
+        }
+
+        val estimatedSizes = videosForLabel.mapNotNull { it.estimatedSizeBytes?.takeIf { s -> s > 0L } }
+        val minSize = estimatedSizes.minOrNull()
+        val maxSize = estimatedSizes.maxOrNull()
+        val sizeRange = if (minSize != null && maxSize != null && maxSize > minSize) {
+            "~${FormatUtils.formatBytes(minSize)} \u2013 ${FormatUtils.formatBytes(maxSize)}"
+        } else {
+            null
+        }
+        val singleSize = if (sizeRange == null) maxSize else null
+
+        return ProbedMediaMetadata(
+            resolutionLabel = resolutionLabel,
+            fileSizeBytes = singleSize,
+            isEstimatedSize = singleSize != null,
+            sizeRangeLabel = sizeRange,
+            durationSeconds = if (manifest.isLiveStream) null else manifest.mediaPresentationDurationSeconds,
+            isMasterPlaylist = true,
+            hasSeparateAudio = manifest.audioTracks.isNotEmpty(),
+            isDrmProtected = manifest.isDrmProtected
+        )
+    }
+
+    private fun registerHlsSubtitleRenditions(
+        tabId: String,
+        renditions: List<HlsSubtitleRendition>,
+        parentItem: DetectedMediaItem
+    ) {
+        for (sub in renditions) {
+            val uri = sub.uri?.takeIf { it.isNotBlank() } ?: continue
+            val cleanLower = uri.substringBefore('#').substringBefore('?').lowercase(Locale.US)
+            val ext = when {
+                cleanLower.endsWith(".srt") -> "srt"
+                cleanLower.endsWith(".vtt") || cleanLower.endsWith(".webvtt") -> "vtt"
+                else -> "vtt"
+            }
+            val badge = SubtitleConverter.extractLanguageBadge(
+                language = sub.language,
+                label = sub.name,
+                url = uri
+            )
+            val displayBase = sub.name.takeIf { it.isNotBlank() }
+                ?: badge
+                ?: "subtitle"
+            val sanitizedFileName = DownloadRepository.sanitizeFileName(
+                if (displayBase.endsWith(".$ext", ignoreCase = true)) displayBase else "$displayBase.$ext"
+            )
+            val host = runCatching { Uri.parse(uri).host }.getOrNull()?.lowercase(Locale.US)
+                ?: parentItem.domain
+            onMediaDetected(
+                tabId = tabId,
+                item = DetectedMediaItem(
+                    url = uri,
+                    fileName = sanitizedFileName,
+                    extension = ext,
+                    category = MediaCategory.SUBTITLE,
+                    domain = host,
+                    cookie = parentItem.cookie,
+                    referer = parentItem.referer,
+                    userAgent = parentItem.userAgent,
+                    suggestedTitle = sanitizedFileName,
+                    languageLabel = badge,
+                    detectedType = DetectedMediaType.SUBTITLE,
+                    headers = parentItem.headers
+                )
+            )
+        }
+    }
+
+    private fun registerDashSubtitleTracks(
+        tabId: String,
+        tracks: List<DashSubtitleTrack>,
+        parentItem: DetectedMediaItem
+    ) {
+        for (sub in tracks) {
+            val badge = sub.displayLanguageBadge
+            val ext = sub.formatExtension.ifBlank { "vtt" }
+            val displayBase = sub.label?.takeIf { it.isNotBlank() }
+                ?: badge
+                ?: sub.id.takeIf { it.isNotBlank() }
+                ?: "subtitle"
+            val sanitizedFileName = DownloadRepository.sanitizeFileName(
+                if (displayBase.endsWith(".$ext", ignoreCase = true)) displayBase else "$displayBase.$ext"
+            )
+            val host = runCatching { Uri.parse(sub.url).host }.getOrNull()?.lowercase(Locale.US)
+                ?: parentItem.domain
+            onMediaDetected(
+                tabId = tabId,
+                item = DetectedMediaItem(
+                    url = sub.url,
+                    fileName = sanitizedFileName,
+                    extension = ext,
+                    category = MediaCategory.SUBTITLE,
+                    domain = host,
+                    cookie = parentItem.cookie,
+                    referer = parentItem.referer,
+                    userAgent = parentItem.userAgent,
+                    suggestedTitle = sanitizedFileName,
+                    languageLabel = badge,
+                    detectedType = DetectedMediaType.SUBTITLE,
+                    headers = parentItem.headers
+                )
+            )
         }
     }
 
@@ -1597,7 +2558,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             .applySessionHeaders(cookie, referer, userAgent)
             .build()
 
-        val call = probeOkHttpClient.newCall(request)
+        val call = resolveProbeOkHttpClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -1744,6 +2705,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val tabHintMap = variantMetaByTabId.computeIfAbsent(tabId) { ConcurrentHashMap() }
         tabHintMap.putAll(localHints)
 
+        // Register all child video & audio playlists owned by this master so they are hidden
+        hlsMasterChildTracker.registerMasterPlaylist(tabId, master)
+
         if (!isPrivateTab) {
             for (variant in master.variants) {
                 val hint = localHints[variant.url] ?: continue
@@ -1761,9 +2725,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tab
                 } else {
                     var changed = false
-                    val updatedLinks = tab.detectedLinks.map { existing ->
+                    val updatedLinks = ArrayList<DetectedMediaItem>(tab.detectedLinks.size)
+                    for (existing in tab.detectedLinks) {
+                        // Retroactive cleanup: drop already-captured child video/audio playlists
+                        if (existing.url != master.playlistUrl &&
+                            hlsMasterChildTracker.shouldSuppressItem(tabId, existing)
+                        ) {
+                            changed = true
+                            completedChildUrls.add(existing.url)
+                            continue
+                        }
                         if (!existing.isHls || existing.url == master.playlistUrl) {
-                            existing
+                            updatedLinks.add(existing)
                         } else {
                             val hint = localHints[existing.url]
                                 ?: normalizedPathKey(existing.url)?.let { localHints[it] }
@@ -1818,20 +2791,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                                     (hasFullInfo && (!existing.metadataLoaded || existing.isMetadataLoading))
                                 ) {
                                     changed = true
-                                    existing.copy(
-                                        category = nextCategory,
-                                        resolutionLabel = mergedResolution,
-                                        durationSeconds = mergedDuration,
-                                        fileSizeBytes = mergedSize,
-                                        isEstimatedSize = mergedSize != null && mergedIsEstimated,
-                                        isMetadataLoading = if (hasFullInfo) false else existing.isMetadataLoading,
-                                        metadataLoaded = if (hasFullInfo) true else existing.metadataLoaded
+                                    updatedLinks.add(
+                                        existing.copy(
+                                            category = nextCategory,
+                                            resolutionLabel = mergedResolution,
+                                            durationSeconds = mergedDuration,
+                                            fileSizeBytes = mergedSize,
+                                            isEstimatedSize = mergedSize != null && mergedIsEstimated,
+                                            isMetadataLoading = if (hasFullInfo) false else existing.isMetadataLoading,
+                                            metadataLoaded = if (hasFullInfo) true else existing.metadataLoaded
+                                        )
                                     )
                                 } else {
-                                    existing
+                                    updatedLinks.add(existing)
                                 }
                             } else {
-                                existing
+                                updatedLinks.add(existing)
                             }
                         }
                     }
@@ -1886,17 +2861,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             durationSeconds = master.totalDurationSeconds,
             isAudioOnly = isAudioOnly,
             isMasterPlaylist = !isAudioOnly,
-            hasSeparateAudio = master.audioRenditions.isNotEmpty()
+            hasSeparateAudio = master.audioRenditions.isNotEmpty(),
+            suppressedChildUrls = HlsMasterChildTracker.extractSuppressedChildUrls(master)
         )
     }
 
     private suspend fun probeDirectFileMetadata(item: DetectedMediaItem): ProbedMediaMetadata? {
-        val sizeBytes = probeDirectContentLength(
-            url = item.url,
-            cookie = item.cookie,
-            referer = item.referer,
-            userAgent = item.userAgent
-        )
+        val sizeBytes = item.fileSizeBytes?.takeIf { it > 0L }
+            ?: probeDirectContentLength(
+                url = item.url,
+                cookie = item.cookie,
+                referer = item.referer,
+                userAgent = item.userAgent,
+                customHeaders = item.headers
+            )
         val resHint = if (item.category == MediaCategory.VIDEO) {
             HlsPlaylistParser.extractResolutionHintFromUrl(item.url)
         } else {
@@ -1916,29 +2894,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? = withContext(Dispatchers.IO) {
-        val headLength = executeHeadProbe(url, cookie, referer, userAgent)
+        val headLength = executeHeadProbe(url, cookie, referer, userAgent, customHeaders)
         if (headLength != null && headLength > 0L) {
             return@withContext headLength
         }
-        executeRangeZeroProbe(url, cookie, referer, userAgent)
+        executeRangeZeroProbe(url, cookie, referer, userAgent, customHeaders)
     }
 
     private suspend fun executeHeadProbe(
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? {
         currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url.trim())
             .head()
-            .applySessionHeaders(cookie, referer, userAgent)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
             .build()
 
-        val call = probeOkHttpClient.newCall(request)
+        val call = resolveProbeOkHttpClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -1965,17 +2945,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Long? {
         currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(url.trim())
             .get()
             .header("Range", "bytes=0-0")
-            .applySessionHeaders(cookie, referer, userAgent)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
             .build()
 
-        val call = probeOkHttpClient.newCall(request)
+        val call = resolveProbeOkHttpClient().newCall(request)
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause != null) call.cancel()
         }
@@ -2117,7 +3098,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 isMetadataLoading = false,
                 metadataLoaded = true,
                 isMasterPlaylist = meta.isMasterPlaylist || item.isMasterPlaylist,
-                hasSeparateAudio = meta.hasSeparateAudio || item.hasSeparateAudio
+                hasSeparateAudio = meta.hasSeparateAudio || item.hasSeparateAudio,
+                isDrmProtected = meta.isDrmProtected || item.isDrmProtected
             )
         }
     }
@@ -2178,23 +3160,56 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         for (key in keys) {
             activeProbeJobs.remove(key)?.cancel()
         }
+        val disguisedKeys = activeDisguisedProbeJobs.keys.filter { it.startsWith(prefix) }
+        for (key in disguisedKeys) {
+            activeDisguisedProbeJobs.remove(key)?.cancel()
+        }
+        disguisedMediaProber.clearTabCache(tabId)
         variantMetaByTabId.remove(tabId)
+        hlsMasterChildTracker.clearTab(tabId)
+        serviceWorkerInterceptHandler.cancelTabProbes(tabId)
     }
 
     private fun cancelAllActiveProbes() {
         val snapshot = activeProbeJobs.values.toList()
         activeProbeJobs.clear()
+        val disguisedSnapshot = activeDisguisedProbeJobs.values.toList()
+        activeDisguisedProbeJobs.clear()
+        disguisedMediaProber.clearAllCaches()
         variantMetaByTabId.clear()
+        hlsMasterChildTracker.clearAll()
+        serviceWorkerInterceptHandler.cancelAllProbes()
         snapshot.forEach { it.cancel() }
+        disguisedSnapshot.forEach { it.cancel() }
+    }
+
+    private fun syncServiceWorkerTabRegistry(state: BrowserUiState) {
+        val snapshots = state.tabs.map { tab ->
+            val effectiveUrl = if (tab.isNewTabPage) "" else tab.url.trim()
+            TabSnapshot(
+                tabId = tab.tabId,
+                currentUrl = effectiveUrl,
+                currentHost = TabSnapshot.normalizeHost(effectiveUrl),
+                isPrivate = tab.isPrivate,
+                isActive = tab.tabId == state.activeTabId,
+                updatedAtMs = 0L
+            )
+        }
+        SpeedBrowserServiceWorkerManager.tabRegistry.syncTabs(snapshots)
     }
 
     private fun shouldResetDetectedLinks(previousUrl: String?, nextUrl: String): Boolean {
+        if (previousUrl.isNullOrBlank()) {
+            return false
+        }
         if (nextUrl.startsWith("about:", ignoreCase = true) ||
-            nextUrl.startsWith("javascript:", ignoreCase = true)
+            nextUrl.startsWith("javascript:", ignoreCase = true) ||
+            nextUrl.startsWith("data:", ignoreCase = true) ||
+            nextUrl.startsWith("blob:", ignoreCase = true)
         ) {
             return false
         }
-        val prevBase = previousUrl?.substringBefore('#')?.trimEnd('/')
+        val prevBase = previousUrl.substringBefore('#').trimEnd('/')
         val nextBase = nextUrl.substringBefore('#').trimEnd('/')
         return prevBase != nextBase
     }
@@ -2202,13 +3217,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
     ): Request.Builder {
         val sanitizedUserAgent = sanitizeHeaderValue(userAgent)
             ?: BrowserUserAgentProvider.getMobileUserAgent(getApplication())
         header("User-Agent", sanitizedUserAgent)
         sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
         sanitizeHeaderValue(referer)?.let { header("Referer", it) }
+        CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
     }
 
@@ -2224,9 +3241,82 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return cleaned.takeIf { it.isNotEmpty() }
     }
 
+    private fun startLoadWatchdog(tabId: String, targetUrl: String) {
+        loadWatchdogJobs.remove(tabId)?.cancel()
+        val timeoutMs = loadWatchdogTimeoutMs
+        if (timeoutMs <= 0L) return
+
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            delay(timeoutMs)
+            val currentJob = coroutineContext.job
+            val trackedJob = loadWatchdogJobs[tabId]
+            if (trackedJob !== currentJob) return@launch
+            loadWatchdogJobs.remove(tabId, currentJob)
+            onLoadWatchdogExpired(tabId, targetUrl)
+        }
+        loadWatchdogJobs.put(tabId, job)?.cancel()
+        job.start()
+    }
+
+    private fun cancelLoadWatchdog(tabId: String) {
+        loadWatchdogJobs.remove(tabId)?.cancel()
+    }
+
+    private fun cancelAllLoadWatchdogs() {
+        loadWatchdogJobs.values.forEach { it.cancel() }
+        loadWatchdogJobs.clear()
+    }
+
+    private fun clearTabNavigationTracking(tabId: String) {
+        cancelLoadWatchdog(tabId)
+        failedNavigationUrlByTab.remove(tabId)
+        userInitiatedNavigationByTab.remove(tabId)
+        committedNavigationByTab.remove(tabId)
+        tabStoppedByUserOrError.remove(tabId)
+    }
+
+    private fun onLoadWatchdogExpired(tabId: String, fallbackUrl: String) {
+        val targetTab = _uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return
+        if (targetTab.isNewTabPage || !targetTab.isLoading || targetTab.isRendererCrashed || targetTab.pageError != null) {
+            return
+        }
+
+        val failingUrl = targetTab.url.trim().takeIf { it.isNotEmpty() && !isIgnoredInternalUrl(it) }
+            ?: fallbackUrl.trim()
+
+        userInitiatedNavigationByTab.remove(tabId)
+        failedNavigationUrlByTab[tabId] = BrowserUiState.normalizeUrlKey(failingUrl)
+        tabStoppedByUserOrError[tabId] = true
+
+        _uiState.update { current ->
+            current.copy(
+                tabs = current.tabs.map { tab ->
+                    if (tab.tabId == tabId && tab.isLoading && !tab.isNewTabPage && tab.pageError == null) {
+                        tab.copy(
+                            isLoading = false,
+                            progress = 0f,
+                            pageError = BrowserPageError(
+                                url = failingUrl.ifBlank { tab.url },
+                                kind = BrowserErrorKind.TIMEOUT,
+                                errorCode = WebViewClient.ERROR_TIMEOUT,
+                                detail = "ERR_TIMED_OUT"
+                            )
+                        )
+                    } else {
+                        tab
+                    }
+                }
+            )
+        }
+
+        _stopLoadingTabEvents.tryEmit(tabId)
+    }
+
     override fun onCleared() {
+        SpeedBrowserServiceWorkerManager.detachHandler(serviceWorkerInterceptHandler)
         cancelAllPendingHistorySaves()
         cancelAllActiveProbes()
+        cancelAllLoadWatchdogs()
     }
 
     private data class ProbedMediaMetadata(
@@ -2237,7 +3327,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val durationSeconds: Double? = null,
         val isAudioOnly: Boolean = false,
         val isMasterPlaylist: Boolean = false,
-        val hasSeparateAudio: Boolean = false
+        val hasSeparateAudio: Boolean = false,
+        val isDrmProtected: Boolean = false,
+        val suppressedChildUrls: Set<String> = emptySet()
     )
 
     internal data class VariantHint(
@@ -2282,6 +3374,96 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         private const val HISTORY_RECORD_DEBOUNCE_MS = 1_500L
         private const val SNACKBAR_THROTTLE_MS = 1_800L
         private const val AD_BLOCK_SNACKBAR_COOLDOWN_MS = 1_500L
+        internal const val DEFAULT_LOAD_WATCHDOG_TIMEOUT_MS = 20_000L
+        internal const val WATCHDOG_CANCEL_PROGRESS_THRESHOLD = 80
+
+        internal fun isInternalErrorUrl(url: String?): Boolean {
+            val clean = url?.trim() ?: return false
+            return clean.startsWith("chrome-error://", ignoreCase = true) ||
+                clean.startsWith("data:text/html;charset=utf-8;base64,", ignoreCase = true)
+        }
+
+        internal fun isIgnoredInternalUrl(url: String?): Boolean {
+            val clean = url?.trim() ?: return true
+            return clean.equals("about:blank", ignoreCase = true) || isInternalErrorUrl(clean)
+        }
+
+        internal fun classifyWebViewErrorKind(
+            errorCode: Int,
+            description: String?
+        ): BrowserErrorKind {
+            val upper = description?.uppercase(Locale.US).orEmpty()
+            return when {
+                errorCode == WebViewClient.ERROR_FAILED_SSL_HANDSHAKE ||
+                    upper.contains("ERR_SSL") ||
+                    upper.contains("ERR_CERT") -> BrowserErrorKind.SSL_INTERCEPTED
+                errorCode == WebViewClient.ERROR_TIMEOUT ||
+                    upper.contains("ERR_TIMED_OUT") ||
+                    upper.contains("ERR_CONNECTION_TIMED_OUT") -> BrowserErrorKind.TIMEOUT
+                else -> BrowserErrorKind.NETWORK
+            }
+        }
+
+        internal fun formatSslErrorDetail(primaryError: Int?): String = when (primaryError) {
+            SslError.SSL_UNTRUSTED -> "SSL_UNTRUSTED"
+            SslError.SSL_IDMISMATCH -> "SSL_IDMISMATCH"
+            SslError.SSL_EXPIRED -> "SSL_EXPIRED"
+            SslError.SSL_NOTYETVALID -> "SSL_NOTYETVALID"
+            SslError.SSL_DATE_INVALID -> "SSL_DATE_INVALID"
+            SslError.SSL_INVALID -> "SSL_INVALID"
+            else -> "SSL_ERROR"
+        }
+
+        private fun normalizeComparableHost(url: String?): String? {
+            val host = AdBlocker.extractHost(url) ?: return null
+            return host.removePrefix("www.")
+        }
+
+        private fun looksLikeStaticSubresourceUrl(url: String): Boolean {
+            val path = runCatching { url.toUri().path?.lowercase(Locale.US) }.getOrNull().orEmpty()
+            return path.endsWith(".js") ||
+                path.endsWith(".css") ||
+                path.endsWith(".png") ||
+                path.endsWith(".jpg") ||
+                path.endsWith(".jpeg") ||
+                path.endsWith(".gif") ||
+                path.endsWith(".webp") ||
+                path.endsWith(".svg") ||
+                path.endsWith(".ico") ||
+                path.endsWith(".woff") ||
+                path.endsWith(".woff2") ||
+                path.endsWith(".ttf")
+        }
+
+        internal fun isMainFrameSslError(
+            errorUrl: String?,
+            tabUrl: String?,
+            webViewUrl: String?,
+            isTabLoading: Boolean,
+            hasCommittedPage: Boolean
+        ): Boolean {
+            val cleanErrorUrl = errorUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanErrorUrl == null) {
+                return isTabLoading && !hasCommittedPage
+            }
+            val normalizedError = BrowserUiState.normalizeUrlKey(cleanErrorUrl)
+            val errorHost = normalizeComparableHost(cleanErrorUrl)
+
+            val candidates = listOfNotNull(
+                tabUrl?.trim()?.takeIf { it.isNotEmpty() },
+                webViewUrl?.trim()?.takeIf { it.isNotEmpty() }
+            )
+            for (candidate in candidates) {
+                if (BrowserUiState.normalizeUrlKey(candidate).equals(normalizedError, ignoreCase = true)) {
+                    return true
+                }
+                val candidateHost = normalizeComparableHost(candidate)
+                if (errorHost != null && candidateHost != null && errorHost.equals(candidateHost, ignoreCase = true)) {
+                    return true
+                }
+            }
+            return isTabLoading && !hasCommittedPage && !looksLikeStaticSubresourceUrl(cleanErrorUrl)
+        }
 
         private val RESOLUTION_LABEL_REGEX = Regex("\\b\\d{3,4}p\\b", RegexOption.IGNORE_CASE)
 

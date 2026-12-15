@@ -3,6 +3,7 @@ package com.sdm.speeddownloadmanager.engine
 enum class DownloadType {
     DIRECT,
     HLS,
+    DASH,
     REMOTE_ZIP_ENTRY
 }
 
@@ -25,12 +26,22 @@ enum class DownloadStatus {
         get() = this == PAUSED || this == FAILED || this == CANCELLED
 }
 
+data class ThreadBlockProgress(
+    val index: Int,
+    val progress: Float,
+    val isActive: Boolean = false,
+    val isCompleted: Boolean = progress >= 0.999f
+)
+
 data class DownloadRuntimeMetrics(
     val speedBytesPerSec: Long = 0L,
+    val peakSpeedBytesPerSec: Long = 0L,
     val etaSeconds: Long? = null,
     val activeThreads: Int = 0,
     val chunkProgresses: List<Float> = emptyList(),
-    val speedHistoryBps: List<Long> = emptyList()
+    val threadBlocks: List<ThreadBlockProgress> = emptyList(),
+    val speedHistoryBps: List<Long> = emptyList(),
+    val mergeProgressPercent: Int? = null
 )
 
 data class ProbeResult(

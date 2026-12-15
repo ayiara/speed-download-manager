@@ -136,6 +136,9 @@ class CustomHeadersParserTest {
         val custom = mapOf(
             "Range" to "bytes=0-1",
             "Host" to "spoofed.example.com",
+            "Referer" to "https://origin.example.com/watch?v=99",
+            "Cookie" to "session=xyz789; pref=hd",
+            "User-Agent" to "SDM-CustomUA/1.1",
             "Authorization" to "Bearer abc",
             "X-Download-Token" to "xyz"
         )
@@ -144,6 +147,9 @@ class CustomHeadersParserTest {
 
         assertEquals("bytes=0-1048575", request.header("Range"))
         assertNull(request.header("Host"))
+        assertEquals("https://origin.example.com/watch?v=99", request.header("Referer"))
+        assertEquals("session=xyz789; pref=hd", request.header("Cookie"))
+        assertEquals("SDM-CustomUA/1.1", request.header("User-Agent"))
         assertEquals("Bearer abc", request.header("Authorization"))
         assertEquals("xyz", request.header("X-Download-Token"))
         assertFalse(CustomHeadersParser.isValidHeaderName("Invalid Name"))

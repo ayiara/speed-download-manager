@@ -18,6 +18,7 @@ import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -111,6 +112,7 @@ class RemoteZipDownloadEngine(
             tempFilePath = tempFile.absolutePath,
             threadCount = 1
         )
+        repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
         val writtenUncompressed = AtomicLong(0L)
@@ -122,6 +124,7 @@ class RemoteZipDownloadEngine(
                     var lastSampleBytes = 0L
                     var lastSampleTimeMs = SystemClock.elapsedRealtime()
                     var smoothedSpeed = 0.0
+                    var sessionPeakSpeedBps = 0L
 
                     while (isActive) {
                         delay(PROGRESS_TICK_MS)
@@ -139,6 +142,7 @@ class RemoteZipDownloadEngine(
                         lastSampleTimeMs = now
 
                         val speedLong = smoothedSpeed.toLong().coerceAtLeast(0L)
+                        sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedLong)
                         val remaining = (uncompressedSize - currentBytes).coerceAtLeast(0L)
                         val eta = if (speedLong > 0L && uncompressedSize > 0L) remaining / speedLong else null
                         val fraction = when {
@@ -146,15 +150,23 @@ class RemoteZipDownloadEngine(
                             compressedSize > 0L -> (downloadedCompressed.get().toDouble() / compressedSize.toDouble()).toFloat().coerceIn(0f, 1f)
                             else -> 0f
                         }
+                        val block = ThreadBlockProgress(
+                            index = 0,
+                            progress = fraction,
+                            isActive = fraction < 0.999f,
+                            isCompleted = fraction >= 0.999f
+                        )
 
                         repository.updateTaskProgress(taskId, currentBytes)
                         repository.updateRuntimeMetrics(
                             taskId = taskId,
                             metrics = DownloadRuntimeMetrics(
                                 speedBytesPerSec = speedLong,
+                                peakSpeedBytesPerSec = sessionPeakSpeedBps,
                                 etaSeconds = eta,
                                 activeThreads = 1,
-                                chunkProgresses = listOf(fraction)
+                                chunkProgresses = listOf(fraction),
+                                threadBlocks = listOf(block)
                             )
                         )
                         onProgressSnapshot(

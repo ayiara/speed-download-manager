@@ -13,6 +13,7 @@ import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.engine.BandwidthLimiter
 import com.sdm.speeddownloadmanager.engine.ConnectionLimitException
 import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
+import com.sdm.speeddownloadmanager.engine.DirectMuxExportRequest
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
@@ -20,14 +21,15 @@ import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
+import com.sdm.speeddownloadmanager.engine.SegmentWorkStealingScheduler
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
+import com.sdm.speeddownloadmanager.engine.media.FastStreamRemuxer
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -45,12 +47,9 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
@@ -66,7 +65,7 @@ class HlsDownloadEngine(
     private val playlistParser: HlsPlaylistParser,
     private val settingsRepository: SettingsRepository,
     private val bandwidthLimiter: BandwidthLimiter,
-    private val segmentMuxer: HlsSegmentMuxer = HlsSegmentMuxer(context),
+    private val segmentMuxer: HlsMuxer = HlsSegmentMuxer(context),
     private val clientProvider: (() -> OkHttpClient)? = null
 ) {
 
@@ -97,6 +96,7 @@ class HlsDownloadEngine(
                 "threads=${initialTask.threadCount}, url=${initialTask.url}"
         )
 
+        repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
         val keyCache = ConcurrentHashMap<String, ByteArray>()
@@ -105,6 +105,7 @@ class HlsDownloadEngine(
         val completedSegmentsAtomic = AtomicInteger(0)
         val activeThreadsAtomic = AtomicInteger(0)
         var totalSegmentsCount = initialTask.totalSegments
+        var completedSuccessfully = false
 
         try {
             val prepared = prepareSegments(initialTask, taskDir)
@@ -206,7 +207,18 @@ class HlsDownloadEngine(
                 null
             }
 
-            // Download remaining segments with slow-start parallel worker pool + 500ms ticker
+            // Download remaining segments with continuous partitioned work-stealing pool + 500ms ticker
+            val targetThreads = initialTask.threadCount.coerceIn(
+                AppSettings.MIN_THREADS,
+                AppSettings.MAX_THREADS
+            )
+            val scheduler = SegmentWorkStealingScheduler(
+                allItems = allSegments,
+                threadCount = targetThreads,
+                isAlreadyCompleted = { segmentCompletionMap[it.id] == true }
+            )
+            var sessionPeakSpeedBps = 0L
+
             if (pendingSegments.isNotEmpty()) {
                 coroutineScope {
                     val tickerJob = launch {
@@ -232,7 +244,8 @@ class HlsDownloadEngine(
                                 (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
                             }
 
-                            val speedBytesPerSec = smoothedSpeed.toLong()
+                            val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
+                            sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
                             val remainingSegments = (totalSegmentsCount - currentCompleted).coerceAtLeast(0)
                             val etaSeconds = if (
                                 currentCompleted > 0 &&
@@ -246,7 +259,8 @@ class HlsDownloadEngine(
                             }
 
                             val activeThreads = activeThreadsAtomic.get()
-                            val segmentProgresses = computeSegmentMapProgresses(allSegments, segmentCompletionMap)
+                            val threadBlocks = scheduler.snapshotThreadBlocks()
+                            val segmentProgresses = threadBlocks.map { it.progress }
 
                             repository.updateTaskHlsProgress(
                                 taskId = taskId,
@@ -258,9 +272,11 @@ class HlsDownloadEngine(
                                 taskId,
                                 DownloadRuntimeMetrics(
                                     speedBytesPerSec = speedBytesPerSec,
+                                    peakSpeedBytesPerSec = sessionPeakSpeedBps,
                                     etaSeconds = etaSeconds,
                                     activeThreads = activeThreads,
-                                    chunkProgresses = segmentProgresses
+                                    chunkProgresses = segmentProgresses,
+                                    threadBlocks = threadBlocks
                                 )
                             )
                             onProgress(
@@ -285,22 +301,31 @@ class HlsDownloadEngine(
                     }
 
                     try {
-                        runSlowStartWorkerPool(
-                            sessionClient = sessionClient,
-                            taskId = taskId,
-                            task = initialTask,
-                            pendingSegments = pendingSegments,
-                            targetThreads = initialTask.threadCount.coerceIn(
-                                AppSettings.MIN_THREADS,
-                                AppSettings.MAX_THREADS
-                            ),
-                            keyCache = keyCache,
-                            keyFetchMutex = keyFetchMutex,
-                            totalDownloadedAtomic = totalDownloadedAtomic,
-                            completedSegmentsAtomic = completedSegmentsAtomic,
-                            activeThreadsAtomic = activeThreadsAtomic,
-                            onSegmentCompleted = { segId -> segmentCompletionMap[segId] = true }
-                        )
+                        SegmentWorkStealingScheduler.runContinuousPool(
+                            scheduler = scheduler,
+                            activeThreadsAtomic = activeThreadsAtomic
+                        ) { _, claimed ->
+                            val nextSegment = claimed.item
+                            val downloadedBytes = downloadSegmentWithRetry(
+                                sessionClient = sessionClient,
+                                taskId = taskId,
+                                segment = nextSegment,
+                                cookie = initialTask.cookie,
+                                referer = initialTask.referer,
+                                userAgent = initialTask.userAgent,
+                                customHeaders = customHeaders,
+                                keyCache = keyCache,
+                                keyFetchMutex = keyFetchMutex,
+                                totalDownloadedAtomic = totalDownloadedAtomic
+                            )
+                            repository.markHlsSegmentCompleted(
+                                segmentId = nextSegment.id,
+                                downloadedBytes = downloadedBytes,
+                                isCompleted = true
+                            )
+                            segmentCompletionMap[nextSegment.id] = true
+                            completedSegmentsAtomic.incrementAndGet()
+                        }
                     } finally {
                         tickerJob.cancel()
                     }
@@ -332,8 +357,28 @@ class HlsDownloadEngine(
             )
 
             // Transition to MERGING status
+            val fullThreadBlocks = List(scheduler.partitionCount.coerceAtLeast(1)) { idx ->
+                ThreadBlockProgress(
+                    index = idx,
+                    progress = 1f,
+                    isActive = false,
+                    isCompleted = true
+                )
+            }
+            val fullMapProgresses = fullThreadBlocks.map { it.progress }
             repository.updateTaskStatus(taskId, DownloadStatus.MERGING, errorMessage = null)
-            repository.clearRuntimeMetrics(taskId)
+            repository.updateRuntimeMetrics(
+                taskId,
+                DownloadRuntimeMetrics(
+                    speedBytesPerSec = 0L,
+                    peakSpeedBytesPerSec = sessionPeakSpeedBps,
+                    etaSeconds = null,
+                    activeThreads = 0,
+                    chunkProgresses = fullMapProgresses,
+                    threadBlocks = fullThreadBlocks,
+                    mergeProgressPercent = 0
+                )
+            )
             onProgress(
                 DownloadProgressSnapshot(
                     taskId = taskId,
@@ -346,7 +391,8 @@ class HlsDownloadEngine(
                     downloadType = DownloadType.HLS,
                     completedSegments = totalSegmentsCount,
                     totalSegments = totalSegmentsCount,
-                    isMerging = true
+                    isMerging = true,
+                    mergeProgressPercent = 0
                 )
             )
 
@@ -390,6 +436,13 @@ class HlsDownloadEngine(
                 }
             }
 
+            val directExportReq = DirectMuxExportRequest(
+                fileExporter = fileExporter,
+                rawFileName = initialTask.fileName,
+                targetSubdir = initialTask.targetSubdir,
+                resolveFileName = ::resolveExportFileName
+            )
+
             val muxResult = segmentMuxer.mergeAndRemux(
                 taskDir = taskDir,
                 initSegmentFile = videoInitSegmentFile,
@@ -397,11 +450,47 @@ class HlsDownloadEngine(
                 audioInitSegmentFile = audioInitSegmentFile,
                 audioSegments = localAudioSegments,
                 clipStartMs = clipStartMs,
-                clipEndMs = clipEndMs
+                clipEndMs = clipEndMs,
+                directExportRequest = directExportReq,
+                onProgress = { mergePct ->
+                    val clampedPct = mergePct.coerceIn(0, 100)
+                    repository.updateRuntimeMetrics(
+                        taskId,
+                        DownloadRuntimeMetrics(
+                            speedBytesPerSec = 0L,
+                            peakSpeedBytesPerSec = sessionPeakSpeedBps,
+                            etaSeconds = null,
+                            activeThreads = 0,
+                            chunkProgresses = fullMapProgresses,
+                            threadBlocks = fullThreadBlocks,
+                            mergeProgressPercent = clampedPct
+                        )
+                    )
+                    onProgress(
+                        DownloadProgressSnapshot(
+                            taskId = taskId,
+                            fileName = initialTask.fileName,
+                            downloadedBytes = totalSegmentBytes,
+                            totalBytes = totalSegmentBytes,
+                            speedBytesPerSec = 0L,
+                            etaSeconds = null,
+                            activeThreads = 0,
+                            downloadType = DownloadType.HLS,
+                            completedSegments = totalSegmentsCount,
+                            totalSegments = totalSegmentsCount,
+                            isMerging = true,
+                            mergeProgressPercent = clampedPct
+                        )
+                    )
+                }
             )
 
             val finalFileName = resolveExportFileName(initialTask.fileName, muxResult.fileExtension)
-            val finalFileSize = muxResult.outputFile.length()
+            val finalFileSize = if (muxResult.directExportedInfo != null) {
+                muxResult.directExportedSizeBytes
+            } else {
+                muxResult.outputFile.length()
+            }
 
             if (finalFileName != initialTask.fileName || muxResult.mimeType != initialTask.mimeType) {
                 repository.updateTaskFileNameAndMime(
@@ -411,7 +500,7 @@ class HlsDownloadEngine(
                 )
             }
 
-            val exportInfo = fileExporter.exportToPublicDownloads(
+            val exportInfo = muxResult.directExportedInfo ?: fileExporter.exportToPublicDownloads(
                 context = context,
                 tempFile = muxResult.outputFile,
                 fileName = finalFileName,
@@ -442,40 +531,73 @@ class HlsDownloadEngine(
                 category = exportInfo.category,
                 targetSubdir = exportInfo.targetSubdir
             )
+            completedSuccessfully = true
         } catch (e: CancellationException) {
             AppLog.d(
                 DEBUG_TAG,
                 "HLS downloadTask cancelled: taskId=$taskId, segments=${completedSegmentsAtomic.get()}/$totalSegmentsCount"
             )
             withContext(NonCancellable) {
-                repository.updateTaskHlsProgress(
-                    taskId = taskId,
-                    completedSegments = completedSegmentsAtomic.get(),
-                    totalSegments = totalSegmentsCount,
-                    downloadedBytes = totalDownloadedAtomic.get()
-                )
+                FastStreamRemuxer.cleanupMergeArtifacts(taskDir)
                 repository.clearRuntimeMetrics(taskId)
+                val latestTask = repository.getTask(taskId)
+                if (latestTask == null || latestTask.status == DownloadStatus.CANCELLED) {
+                    runCatching {
+                        if (taskDir.exists()) taskDir.deleteRecursively()
+                    }
+                } else {
+                    repository.updateTaskHlsProgress(
+                        taskId = taskId,
+                        completedSegments = completedSegmentsAtomic.get(),
+                        totalSegments = totalSegmentsCount,
+                        downloadedBytes = totalDownloadedAtomic.get()
+                    )
+                    if (latestTask.status == DownloadStatus.DOWNLOADING ||
+                        latestTask.status == DownloadStatus.MERGING
+                    ) {
+                        repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+                    }
+                }
             }
             throw e
         } catch (e: Throwable) {
-            AppLog.d(
+            AppLog.e(
                 DEBUG_TAG,
-                "HLS downloadTask failed: taskId=$taskId, error=${e.javaClass.simpleName}: ${e.message}"
+                "HLS downloadTask failed: taskId=$taskId, error=${e.javaClass.simpleName}: ${e.message}",
+                e
             )
             withContext(NonCancellable) {
+                FastStreamRemuxer.cleanupMergeArtifacts(taskDir)
+                repository.clearRuntimeMetrics(taskId)
                 repository.updateTaskHlsProgress(
                     taskId = taskId,
                     completedSegments = completedSegmentsAtomic.get(),
                     totalSegments = totalSegmentsCount,
                     downloadedBytes = totalDownloadedAtomic.get()
                 )
-                repository.updateTaskStatus(
-                    taskId = taskId,
-                    status = DownloadStatus.FAILED,
-                    errorMessage = e.message ?: localizedString(R.string.error_hls_download_generic)
-                )
+                val latestTask = repository.getTask(taskId)
+                if (latestTask != null && latestTask.status != DownloadStatus.PAUSED &&
+                    latestTask.status != DownloadStatus.CANCELLED
+                ) {
+                    repository.updateTaskStatus(
+                        taskId = taskId,
+                        status = DownloadStatus.FAILED,
+                        errorMessage = e.message ?: localizedString(R.string.error_hls_download_generic)
+                    )
+                }
             }
             throw e
+        } finally {
+            withContext(NonCancellable) {
+                repository.clearRuntimeMetrics(taskId)
+                if (completedSuccessfully) {
+                    runCatching {
+                        if (taskDir.exists()) taskDir.deleteRecursively()
+                    }
+                } else {
+                    FastStreamRemuxer.cleanupMergeArtifacts(taskDir)
+                }
+            }
         }
     }
 
@@ -549,6 +671,8 @@ class HlsDownloadEngine(
         val selectedVideoSegments = videoSelection.segments
 
         // Align separate audio segments to the selected video segment boundaries to avoid A/V desync
+        val expectedSeparateAudio = !resolved.audioPlaylistUrl.isNullOrBlank() &&
+            resolved.audioPlaylistUrl != mediaPlaylist.playlistUrl
         val selectedAudioSegments = if (audioPlaylist != null && audioPlaylist.segments.isNotEmpty()) {
             if (isTrimActive) {
                 alignAudioSegmentsToVideoWindow(
@@ -562,6 +686,11 @@ class HlsDownloadEngine(
         } else {
             emptyList()
         }
+        if (expectedSeparateAudio && selectedAudioSegments.isEmpty()) {
+            throw IOException(
+                "Separate HLS audio playlist (${resolved.audioPlaylistUrl}) yielded 0 audio segments"
+            )
+        }
 
         if (isTrimActive) {
             writeTrimWindowStart(taskDir, videoSelection.windowStartSec)
@@ -569,7 +698,19 @@ class HlsDownloadEngine(
             deleteTrimWindowStart(taskDir)
         }
 
-        val videoExt = if (mediaPlaylist.hasInitSegment) "m4s" else "ts"
+        val firstVideoPath = selectedVideoSegments.first().url
+            .substringBefore('?')
+            .substringBefore('#')
+            .lowercase(Locale.US)
+        val videoExt = when {
+            mediaPlaylist.hasInitSegment ||
+                firstVideoPath.endsWith(".m4s") ||
+                firstVideoPath.endsWith(".mp4") ||
+                firstVideoPath.endsWith(".m4v") ||
+                firstVideoPath.endsWith(".m4a") -> "m4s"
+            firstVideoPath.endsWith(".aac") -> "aac"
+            else -> "ts"
+        }
         val videoEntities = selectedVideoSegments.mapIndexed { trimmedIdx, seg ->
             val fileName = String.format(Locale.US, "seg_%06d.%s", trimmedIdx, videoExt)
             val segFile = File(taskDir, fileName)
@@ -604,7 +745,10 @@ class HlsDownloadEngine(
                 .substringBefore('#')
                 .lowercase(Locale.US)
             val audioExt = when {
-                audioPlaylist.hasInitSegment -> "m4s"
+                audioPlaylist.hasInitSegment ||
+                    firstAudioPath.endsWith(".m4s") ||
+                    firstAudioPath.endsWith(".m4a") ||
+                    firstAudioPath.endsWith(".mp4") -> "m4s"
                 firstAudioPath.endsWith(".aac") -> "aac"
                 else -> "ts"
             }
@@ -750,196 +894,13 @@ class HlsDownloadEngine(
         }
     }
 
-    private fun computeSegmentMapProgresses(
-        allSegments: List<HlsSegmentEntity>,
-        completionMap: ConcurrentHashMap<Long, Boolean>
-    ): List<Float> {
-        val total = allSegments.size
-        if (total == 0) return emptyList()
-        val maxBlocks = 32
-        if (total <= maxBlocks) {
-            return allSegments.map { seg -> if (completionMap[seg.id] == true) 1f else 0f }
-        }
-        return List(maxBlocks) { bucket ->
-            val startIdx = (bucket * total) / maxBlocks
-            val endIdx = (((bucket + 1) * total) / maxBlocks).coerceAtLeast(startIdx + 1).coerceAtMost(total)
-            var done = 0
-            for (i in startIdx until endIdx) {
-                if (completionMap[allSegments[i].id] == true) done++
-            }
-            done.toFloat() / (endIdx - startIdx).toFloat()
-        }
-    }
-
-    private suspend fun runSlowStartWorkerPool(
-        sessionClient: OkHttpClient,
-        taskId: Long,
-        task: DownloadTaskEntity,
-        pendingSegments: List<HlsSegmentEntity>,
-        targetThreads: Int,
-        keyCache: ConcurrentHashMap<String, ByteArray>,
-        keyFetchMutex: Mutex,
-        totalDownloadedAtomic: AtomicLong,
-        completedSegmentsAtomic: AtomicInteger,
-        activeThreadsAtomic: AtomicInteger,
-        onSegmentCompleted: (Long) -> Unit
-    ) = coroutineScope {
-        val maxWorkers = minOf(
-            targetThreads.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
-            pendingSegments.size
-        )
-        val stopRampUp = AtomicBoolean(false)
-        val aliveWorkers = AtomicInteger(1)
-        val firstByteSignal = CompletableDeferred<Unit>()
-        val queueMutex = Mutex()
-        val segmentQueue = ArrayDeque<HlsSegmentEntity>(pendingSegments)
-        var inFlight = 0
-        var queueChanged = CompletableDeferred<Unit>()
-        var rampUpJob: Job? = null
-
-        fun signalQueueChangedLocked() {
-            queueChanged.complete(Unit)
-            queueChanged = CompletableDeferred()
-        }
-
-        fun launchWorker(workerIndex: Int): Job = launch(Dispatchers.IO) {
-            while (true) {
-                currentCoroutineContext().ensureActive()
-
-                var waitDeferred: CompletableDeferred<Unit>? = null
-                val nextSegment = queueMutex.withLock {
-                    when {
-                        segmentQueue.isNotEmpty() -> {
-                            inFlight++
-                            segmentQueue.removeFirst()
-                        }
-                        inFlight == 0 -> null
-                        else -> {
-                            waitDeferred = queueChanged
-                            null
-                        }
-                    }
-                }
-
-                if (nextSegment == null) {
-                    val deferred = waitDeferred
-                    if (deferred != null) {
-                        deferred.await()
-                        continue
-                    } else {
-                        break
-                    }
-                }
-
-                var scaledDown = false
-                try {
-                    val downloadedBytes = downloadSegmentWithRetry(
-                        sessionClient = sessionClient,
-                        taskId = taskId,
-                        workerIndex = workerIndex,
-                        segment = nextSegment,
-                        cookie = task.cookie,
-                        referer = task.referer,
-                        userAgent = task.userAgent,
-                        customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson),
-                        keyCache = keyCache,
-                        keyFetchMutex = keyFetchMutex,
-                        totalDownloadedAtomic = totalDownloadedAtomic,
-                        activeThreadsAtomic = activeThreadsAtomic,
-                        onFirstByte = { firstByteSignal.complete(Unit) },
-                        isLastWorker = { aliveWorkers.get() <= 1 },
-                        onConnectionLimitHit = { error ->
-                            if (workerIndex > 0 && stopRampUp.compareAndSet(false, true)) {
-                                AppLog.d(
-                                    DEBUG_TAG,
-                                    "HLS task #$taskId Worker #$workerIndex mendeteksi batas koneksi (${error.message}); menghentikan ramp-up"
-                                )
-                            }
-                        },
-                        tryScaleDown = { error ->
-                            queueMutex.withLock {
-                                if (aliveWorkers.get() > 1) {
-                                    stopRampUp.set(true)
-                                    val remaining = aliveWorkers.decrementAndGet()
-                                    inFlight--
-                                    segmentQueue.addLast(nextSegment)
-                                    signalQueueChangedLocked()
-                                    AppLog.d(
-                                        DEBUG_TAG,
-                                        "HLS task #$taskId scale-down ke $remaining thread karena ${error.message}; " +
-                                            "segmen #${nextSegment.segmentIndex} dikembalikan ke antrean"
-                                    )
-                                    true
-                                } else {
-                                    false
-                                }
-                            }
-                        }
-                    )
-
-                    if (downloadedBytes < 0L) {
-                        // Worker scaled down cleanly
-                        scaledDown = true
-                    } else {
-                        firstByteSignal.complete(Unit)
-                        repository.markHlsSegmentCompleted(
-                            segmentId = nextSegment.id,
-                            downloadedBytes = downloadedBytes,
-                            isCompleted = true
-                        )
-                        onSegmentCompleted(nextSegment.id)
-                        completedSegmentsAtomic.incrementAndGet()
-
-                        queueMutex.withLock {
-                            inFlight--
-                            if (segmentQueue.isEmpty() && inFlight == 0) {
-                                signalQueueChangedLocked()
-                                rampUpJob?.cancel()
-                            }
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                }
-
-                if (scaledDown) {
-                    break
-                }
-            }
-        }
-
-        // Start Worker #0 first (Slow-Start)
-        launchWorker(0)
-
-        if (maxWorkers > 1) {
-            rampUpJob = launch(Dispatchers.IO) {
-                firstByteSignal.await()
-                for (workerIndex in 1 until maxWorkers) {
-                    delay(RAMP_UP_INTERVAL_MS)
-                    if (stopRampUp.get()) break
-
-                    val hasWork = queueMutex.withLock { segmentQueue.isNotEmpty() }
-                    if (!hasWork) break
-
-                    aliveWorkers.incrementAndGet()
-                    AppLog.d(
-                        DEBUG_TAG,
-                        "HLS task #$taskId slow-start: menambah Worker #$workerIndex (total worker=${aliveWorkers.get()})"
-                    )
-                    launchWorker(workerIndex)
-                }
-            }
-        }
-    }
-
     /**
-     * Downloads and optionally AES-128 decrypts a single HLS segment with up to 3 retries.
-     * Returns downloaded byte count, or -1L if the worker scaled down and re-queued the segment.
+     * Downloads and optionally AES-128 decrypts a single HLS segment with exponential-backoff retries.
+     * Returns downloaded byte count.
      */
     private suspend fun downloadSegmentWithRetry(
         sessionClient: OkHttpClient,
         taskId: Long,
-        workerIndex: Int,
         segment: HlsSegmentEntity,
         cookie: String?,
         referer: String?,
@@ -947,12 +908,7 @@ class HlsDownloadEngine(
         customHeaders: Map<String, String>,
         keyCache: ConcurrentHashMap<String, ByteArray>,
         keyFetchMutex: Mutex,
-        totalDownloadedAtomic: AtomicLong,
-        activeThreadsAtomic: AtomicInteger,
-        onFirstByte: () -> Unit,
-        isLastWorker: () -> Boolean,
-        onConnectionLimitHit: (Throwable) -> Unit,
-        tryScaleDown: suspend (Throwable) -> Boolean
+        totalDownloadedAtomic: AtomicLong
     ): Long {
         var attempt = 0
         var lastError: Throwable? = null
@@ -971,9 +927,7 @@ class HlsDownloadEngine(
                     customHeaders = customHeaders,
                     keyCache = keyCache,
                     keyFetchMutex = keyFetchMutex,
-                    totalDownloadedAtomic = totalDownloadedAtomic,
-                    activeThreadsAtomic = activeThreadsAtomic,
-                    onFirstByte = onFirstByte
+                    totalDownloadedAtomic = totalDownloadedAtomic
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -982,15 +936,6 @@ class HlsDownloadEngine(
             } catch (e: Throwable) {
                 StorageSpaceGuard.rethrowIfNoSpace(context, e)
                 lastError = e
-                val isConnLimit = isConnectionLimitError(e)
-                if (isConnLimit) {
-                    onConnectionLimitHit(e)
-                    if (workerIndex > 0 && attempt >= 1 && !isLastWorker()) {
-                        if (tryScaleDown(e)) {
-                            return -1L
-                        }
-                    }
-                }
                 attempt++
                 if (attempt > maxRetries) {
                     break
@@ -1018,9 +963,7 @@ class HlsDownloadEngine(
         customHeaders: Map<String, String>,
         keyCache: ConcurrentHashMap<String, ByteArray>,
         keyFetchMutex: Mutex,
-        totalDownloadedAtomic: AtomicLong,
-        activeThreadsAtomic: AtomicInteger,
-        onFirstByte: () -> Unit
+        totalDownloadedAtomic: AtomicLong
     ): Long {
         val cipher: Cipher? = segment.keyUri?.takeIf { it.isNotBlank() }?.let { keyUri ->
             val keyBytes = getOrFetchAesKey(
@@ -1060,7 +1003,6 @@ class HlsDownloadEngine(
 
         val finalFile = File(segment.localFilePath)
         val tempFile = File("${segment.localFilePath}.tmp")
-        var markedActive = false
         var attemptNetworkBytes = 0L
         var writtenBytes = 0L
         var succeeded = false
@@ -1088,9 +1030,6 @@ class HlsDownloadEngine(
                         localizedString(R.string.error_hls_segment_empty_response, segment.segmentIndex + 1)
                     )
 
-                activeThreadsAtomic.incrementAndGet()
-                markedActive = true
-
                 if (tempFile.exists()) {
                     tempFile.delete()
                 }
@@ -1098,7 +1037,6 @@ class HlsDownloadEngine(
                 body.byteStream().use { inputStream ->
                     BufferedOutputStream(FileOutputStream(tempFile), IO_BUFFER_SIZE).use { outputStream ->
                         val buffer = ByteArray(IO_BUFFER_SIZE)
-                        var notifiedFirstByte = false
 
                         while (true) {
                             currentCoroutineContext().ensureActive()
@@ -1107,11 +1045,6 @@ class HlsDownloadEngine(
 
                             bandwidthLimiter.acquire(bytesRead)
                             currentCoroutineContext().ensureActive()
-
-                            if (!notifiedFirstByte && bytesRead > 0) {
-                                notifiedFirstByte = true
-                                onFirstByte()
-                            }
 
                             attemptNetworkBytes += bytesRead
                             totalDownloadedAtomic.addAndGet(bytesRead.toLong())
@@ -1163,9 +1096,6 @@ class HlsDownloadEngine(
             throw e
         } finally {
             cancelHandle.dispose()
-            if (markedActive) {
-                activeThreadsAtomic.decrementAndGet()
-            }
             if (!succeeded) {
                 // Roll back in-flight byte count so retries don't double-count downloadedBytes
                 if (attemptNetworkBytes > 0L) {
@@ -1406,22 +1336,6 @@ class HlsDownloadEngine(
     private fun localizedString(@StringRes resId: Int, vararg args: Any): String =
         LocaleHelper.localizedContext(context).getString(resId, *args)
 
-    private fun isConnectionLimitError(error: Throwable): Boolean {
-        var current: Throwable? = error
-        var depth = 0
-        while (current != null && depth < 5) {
-            if (current is ConnectException ||
-                current is SocketTimeoutException ||
-                current is ConnectionLimitException
-            ) {
-                return true
-            }
-            current = current.cause
-            depth++
-        }
-        return false
-    }
-
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
@@ -1453,7 +1367,6 @@ class HlsDownloadEngine(
         private const val TRIM_WINDOW_META_FILE = "trim_window_start.txt"
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val IO_BUFFER_SIZE = 16 * 1024 // 16 KB
-        private const val RAMP_UP_INTERVAL_MS = 450L
         private const val RETRY_BASE_DELAY_MS = 1000L
         private const val AES_128_KEY_BYTES = 16
     }

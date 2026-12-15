@@ -23,12 +23,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.OutputStream
 import java.util.Locale
 
 enum class ExportRouteType {
@@ -56,6 +55,20 @@ data class ExportedFileInfo(
     val safFallbackReason: String? = null
 )
 
+/**
+ * Parameters allowing [com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer] and
+ * [com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer] to export a locally remuxed
+ * app-private `cacheDir` output file into `MediaStore.Downloads` (`IS_PENDING = 1 -> 0`) or a
+ * custom SAF folder using a 4 MB bulk buffer (`FAST_CACHE_COPY`), avoiding tiny `MediaMuxer`
+ * syscalls across Android's userspace FUSE daemon.
+ */
+data class DirectMuxExportRequest(
+    val fileExporter: FileExporter,
+    val rawFileName: String,
+    val targetSubdir: String? = null,
+    val resolveFileName: (rawName: String, extension: String) -> String
+)
+
 class FileExporter(
     private val settingsRepository: SettingsRepository? = null,
     @get:VisibleForTesting
@@ -63,7 +76,9 @@ class FileExporter(
     @get:VisibleForTesting
     internal val mediaStoreExporterOverride: (
         suspend (Context, File, String, String, String, String, String) -> ExportedFileInfo
-    )? = null
+    )? = null,
+    @get:VisibleForTesting
+    internal val onMediaStoreChunkCopied: ((Uri) -> Unit)? = null
 ) {
 
     private val _safFallbackWarnings = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -92,6 +107,14 @@ class FileExporter(
         return dir
     }
 
+    fun getDashTaskDir(context: Context, taskId: Long, createIfMissing: Boolean = true): File {
+        val dir = File(getTempDownloadsDir(context), "dash_task_$taskId")
+        if (createIfMissing && !dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir
+    }
+
     suspend fun exportToPublicDownloads(
         context: Context,
         tempFile: File,
@@ -107,7 +130,7 @@ class FileExporter(
         }
 
         val resolvedMimeType = resolveMimeType(fileName, mimeType)
-        val settings = settingsRepository?.currentSettings
+        val settings = settingsRepository?.readCurrentSettings()
         val autoCategorize = settings?.autoCategorizeEnabled ?: false
         val plan = resolveDestinationPlan(
             fileName = fileName,
@@ -230,18 +253,7 @@ class FileExporter(
             val outputStream = rawOutStream
                 ?: throw SafUnavailableException("ContentResolver returned null stream for SAF document")
 
-            BufferedOutputStream(outputStream, COPY_BUFFER_SIZE).use { bufferedOut ->
-                BufferedInputStream(FileInputStream(tempFile), COPY_BUFFER_SIZE).use { bufferedIn ->
-                    val buffer = ByteArray(COPY_BUFFER_SIZE)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val bytesRead = bufferedIn.read(buffer)
-                        if (bytesRead == -1) break
-                        bufferedOut.write(buffer, 0, bytesRead)
-                    }
-                    bufferedOut.flush()
-                }
-            }
+            copyTempFileToStreamHighSpeed(tempFile, outputStream)
 
             val actualName = createdDoc.name?.takeIf { it.isNotBlank() } ?: uniqueFileName
             val folderLabel = plan.safFolderLabel?.takeIf { it.isNotBlank() }
@@ -351,18 +363,13 @@ class FileExporter(
             ?: throw IOException(localizedCtx.getString(R.string.error_mediastore_create_failed))
 
         try {
-            resolver.openOutputStream(itemUri)?.use { outputStream ->
-                FileInputStream(tempFile).use { inputStream ->
-                    val buffer = ByteArray(COPY_BUFFER_SIZE)
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val bytesRead = inputStream.read(buffer)
-                        if (bytesRead == -1) break
-                        outputStream.write(buffer, 0, bytesRead)
-                    }
-                    outputStream.flush()
-                }
-            } ?: throw IOException(localizedCtx.getString(R.string.error_mediastore_open_stream_failed))
+            val outputStream = resolver.openOutputStream(itemUri)
+                ?: throw IOException(localizedCtx.getString(R.string.error_mediastore_open_stream_failed))
+            copyTempFileToStreamHighSpeed(
+                tempFile = tempFile,
+                outputStream = outputStream,
+                onChunkCopied = onMediaStoreChunkCopied?.let { cb -> { cb(itemUri) } }
+            )
 
             val completeValues = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
@@ -397,6 +404,41 @@ class FileExporter(
         }
     }
 
+    /**
+     * Bulk-copies [tempFile] into [outputStream] using a **4 MB (`4 * 1024 * 1024`) buffer**
+     * (bounded down to 64 KB for tiny files) so MediaStore/SAF exports over Android's FUSE
+     * filesystem execute in ~140 large sequential `write()` syscalls instead of thousands of
+     * tiny writes, while checking coroutine cancellation on every chunk.
+     */
+    private suspend fun copyTempFileToStreamHighSpeed(
+        tempFile: File,
+        outputStream: OutputStream,
+        onChunkCopied: (() -> Unit)? = null
+    ) {
+        outputStream.use { out ->
+            FileInputStream(tempFile).use { input ->
+                val fileSize = tempFile.length()
+                if (fileSize <= 0L) {
+                    out.flush()
+                    return
+                }
+
+                val bufferBytes = fileSize
+                    .coerceIn(MIN_COPY_BUFFER_SIZE.toLong(), HIGH_SPEED_COPY_BUFFER_SIZE.toLong())
+                    .toInt()
+                val buffer = ByteArray(bufferBytes)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val bytesRead = input.read(buffer)
+                    if (bytesRead == -1) break
+                    out.write(buffer, 0, bytesRead)
+                    onChunkCopied?.invoke()
+                }
+                out.flush()
+            }
+        }
+    }
+
     private fun resolveMimeType(fileName: String, providedMimeType: String?): String {
         val cleaned = providedMimeType
             ?.substringBefore(';')
@@ -406,6 +448,11 @@ class FileExporter(
 
         val extension = fileName.substringAfterLast('.', "").lowercase(Locale.US)
         if (extension.isNotEmpty()) {
+            when (extension) {
+                "vtt", "webvtt" -> return "text/vtt"
+                "srt" -> return "application/x-subrip"
+                "mpd" -> return "application/dash+xml"
+            }
             val guessed = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
             if (!guessed.isNullOrBlank()) return guessed
         }
@@ -420,7 +467,8 @@ class FileExporter(
     companion object {
         private const val TAG = "SDM_EXPORTER"
         private const val TEMP_DIR_NAME = "temp_downloads"
-        private const val COPY_BUFFER_SIZE = 64 * 1024
+        private const val MIN_COPY_BUFFER_SIZE = 64 * 1024
+        internal const val HIGH_SPEED_COPY_BUFFER_SIZE = 4 * 1024 * 1024
         const val APP_FOLDER_NAME = FileCategoryMapper.APP_SUBFOLDER
 
         const val CATEGORY_VIDEO = "Video"

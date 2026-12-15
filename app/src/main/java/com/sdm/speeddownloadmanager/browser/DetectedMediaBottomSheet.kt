@@ -37,10 +37,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -84,17 +86,25 @@ private enum class DetectedMediaFilter {
     ALL,
     VIDEO,
     AUDIO,
+    SUBTITLES,
     FILES,
     IMAGES;
 
     fun matches(item: DetectedMediaItem): Boolean = when (this) {
         ALL -> true
-        VIDEO -> item.category == MediaCategory.HLS || item.category == MediaCategory.VIDEO
-        AUDIO -> item.category == MediaCategory.AUDIO || item.category == MediaCategory.HLS_AUDIO
-        FILES -> item.category == MediaCategory.ARCHIVE ||
-            item.category == MediaCategory.APK ||
-            item.category == MediaCategory.DOCUMENT ||
-            item.category == MediaCategory.BINARY
+        VIDEO -> (!item.isAudioHls && (item.isHls || item.isDash)) ||
+            item.detectedType == DetectedMediaType.DIRECT_VIDEO ||
+            item.category == MediaCategory.VIDEO
+        AUDIO -> item.isAudioHls ||
+            item.detectedType == DetectedMediaType.DIRECT_AUDIO ||
+            item.category == MediaCategory.AUDIO
+        SUBTITLES -> item.isSubtitle
+        FILES -> !item.isHls && !item.isDash && !item.isSubtitle && (
+            item.category == MediaCategory.ARCHIVE ||
+                item.category == MediaCategory.APK ||
+                item.category == MediaCategory.DOCUMENT ||
+                item.category == MediaCategory.BINARY
+            )
         IMAGES -> item.category == MediaCategory.IMAGE
     }
 }
@@ -105,6 +115,7 @@ fun DetectedMediaBottomSheet(
     items: List<DetectedMediaItem>,
     onDismiss: () -> Unit,
     onDownloadItem: (DetectedMediaItem) -> Unit,
+    onDownloadSubtitleAsSrt: ((DetectedMediaItem) -> Unit)? = null,
     onDownloadBatch: (List<DetectedMediaItem>) -> Unit = {},
     onClearAll: () -> Unit,
     onSheetOpened: () -> Unit = {},
@@ -234,6 +245,7 @@ fun DetectedMediaBottomSheet(
                             DetectedMediaFilter.ALL -> stringResource(R.string.detected_filter_all)
                             DetectedMediaFilter.VIDEO -> stringResource(R.string.detected_filter_video)
                             DetectedMediaFilter.AUDIO -> stringResource(R.string.detected_filter_audio)
+                            DetectedMediaFilter.SUBTITLES -> stringResource(R.string.detected_filter_subtitles)
                             DetectedMediaFilter.FILES -> stringResource(R.string.detected_filter_files)
                             DetectedMediaFilter.IMAGES -> stringResource(R.string.detected_filter_images)
                         }
@@ -356,6 +368,11 @@ fun DetectedMediaBottomSheet(
                             (media.extension.equals("zip", ignoreCase = true) || FormatUtils.isZipUrl(media.url))
                         val isSelected = media.url in selectedUrls
 
+                        val canConvertToSrt = !isReAuthMode &&
+                            onDownloadSubtitleAsSrt != null &&
+                            media.isSubtitle &&
+                            !media.extension.equals("srt", ignoreCase = true)
+
                         DetectedMediaRow(
                             item = media,
                             isMultiSelectMode = isMultiSelectMode,
@@ -368,13 +385,18 @@ fun DetectedMediaBottomSheet(
                                 }
                             },
                             onDownloadClick = { onDownloadItem(media) },
+                            onDownloadSubtitleAsSrtClick = if (canConvertToSrt) {
+                                { onDownloadSubtitleAsSrt(media) }
+                            } else {
+                                null
+                            },
                             onPeekZipClick = if (isZipItem) {
                                 { onPeekZipItem(media) }
                             } else {
                                 null
                             },
                             onCopyUrlClick = { onCopyUrl(media.url) },
-                            onOpenInNewTabClick = if (!media.isHls) {
+                            onOpenInNewTabClick = if (!media.isHls && !media.isDash) {
                                 { onOpenInNewTab(media.url) }
                             } else {
                                 null
@@ -431,11 +453,14 @@ private fun DetectedMediaRow(
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onDownloadClick: () -> Unit,
+    onDownloadSubtitleAsSrtClick: (() -> Unit)? = null,
     onPeekZipClick: (() -> Unit)? = null,
     onCopyUrlClick: () -> Unit,
     onOpenInNewTabClick: (() -> Unit)? = null
 ) {
     val isHls = item.isHls
+    val isDash = item.isDash
+    val isSubtitle = item.isSubtitle
     val subtitleText = remember(item.suggestedTitle, item.fileName, item.domain) {
         if (!item.suggestedTitle.isNullOrBlank()) {
             "${item.fileName} • ${item.domain}"
@@ -481,7 +506,8 @@ private fun DetectedMediaRow(
                         shape = RoundedCornerShape(10.dp),
                         color = when {
                             item.isAudioHls -> MaterialTheme.colorScheme.tertiaryContainer
-                            isHls -> MaterialTheme.colorScheme.primaryContainer
+                            isSubtitle -> MaterialTheme.colorScheme.tertiaryContainer
+                            isHls || isDash -> MaterialTheme.colorScheme.primaryContainer
                             else -> MaterialTheme.colorScheme.secondaryContainer
                         }
                     ) {
@@ -489,8 +515,8 @@ private fun DetectedMediaRow(
                             imageVector = categoryIcon(item.category),
                             contentDescription = null,
                             tint = when {
-                                item.isAudioHls -> MaterialTheme.colorScheme.onTertiaryContainer
-                                isHls -> MaterialTheme.colorScheme.onPrimaryContainer
+                                item.isAudioHls || isSubtitle -> MaterialTheme.colorScheme.onTertiaryContainer
+                                isHls || isDash -> MaterialTheme.colorScheme.onPrimaryContainer
                                 else -> MaterialTheme.colorScheme.onSecondaryContainer
                             },
                             modifier = Modifier
@@ -580,6 +606,67 @@ private fun DetectedMediaRow(
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
+                            if (item.isMasterPlaylist) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.detected_master_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        isDash -> {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.media_category_dash),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        isSubtitle -> {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = item.extension.uppercase(Locale.US),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                            val langBadge = item.languageLabel?.takeIf { it.isNotBlank() }
+                            if (langBadge != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = langBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
 
                         else -> {
@@ -593,6 +680,33 @@ private fun DetectedMediaRow(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (item.isDrmProtected) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(12.dp),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = stringResource(R.string.detected_drm_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -742,6 +856,48 @@ private fun DetectedMediaRow(
                 }
             }
 
+            if (!isMultiSelectMode && onDownloadSubtitleAsSrtClick != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.detected_subtitle_download_original),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onDownloadSubtitleAsSrtClick,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.detected_subtitle_download_srt),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             if (!isMultiSelectMode && onPeekZipClick != null) {
                 OutlinedButton(
                     onClick = onPeekZipClick,
@@ -791,8 +947,10 @@ private fun resolutionChipIcon(resolutionLabel: String): ImageVector {
 private fun categoryIcon(category: MediaCategory): ImageVector = when (category) {
     MediaCategory.HLS -> Icons.Rounded.Movie
     MediaCategory.HLS_AUDIO -> Icons.Rounded.AudioFile
+    MediaCategory.DASH -> Icons.Rounded.Movie
     MediaCategory.VIDEO -> Icons.Rounded.Movie
     MediaCategory.AUDIO -> Icons.Rounded.AudioFile
+    MediaCategory.SUBTITLE -> Icons.Rounded.Subtitles
     MediaCategory.ARCHIVE -> Icons.Rounded.FolderZip
     MediaCategory.APK -> Icons.Rounded.Android
     MediaCategory.DOCUMENT -> Icons.Rounded.Description

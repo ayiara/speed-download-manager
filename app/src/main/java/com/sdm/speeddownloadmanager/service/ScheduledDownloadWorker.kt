@@ -317,8 +317,20 @@ class ScheduledDownloadWorker(
                     when (freshTask.downloadType) {
                         DownloadType.HLS -> {
                             app.hlsDownloadEngine.downloadTask(taskId) { snapshot ->
+                                val prev = latestSnapshots[taskId]
                                 latestSnapshots[taskId] = snapshot
-                                updateWorkerNotification(force = snapshot.isMerging)
+                                val forceUpdate = snapshot.isMerging &&
+                                    (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                                updateWorkerNotification(force = forceUpdate)
+                            }
+                        }
+                        DownloadType.DASH -> {
+                            app.dashDownloadEngine.downloadTask(taskId) { snapshot ->
+                                val prev = latestSnapshots[taskId]
+                                latestSnapshots[taskId] = snapshot
+                                val forceUpdate = snapshot.isMerging &&
+                                    (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                                updateWorkerNotification(force = forceUpdate)
                             }
                         }
                         DownloadType.REMOTE_ZIP_ENTRY -> {
@@ -449,15 +461,16 @@ class ScheduledDownloadWorker(
         snapshot: DownloadProgressSnapshot,
         activeCount: Int
     ): Notification {
-        val isHls = snapshot.downloadType == DownloadType.HLS
+        val isHls = snapshot.downloadType == DownloadType.HLS || snapshot.downloadType == DownloadType.DASH
         val isMerging = snapshot.isMerging
+        val mergePct = snapshot.mergeProgressPercent?.coerceIn(0, 100)
         val isIndeterminate = when {
-            isMerging -> true
+            isMerging -> mergePct == null
             isHls -> snapshot.totalSegments <= 0
             else -> snapshot.totalBytes <= 0L
         }
         val percent = when {
-            isMerging -> 0
+            isMerging -> mergePct ?: 0
             isHls && snapshot.totalSegments > 0 ->
                 ((snapshot.completedSegments * 100L) / snapshot.totalSegments.toLong())
                     .toInt()
@@ -473,6 +486,7 @@ class ScheduledDownloadWorker(
             snapshot.fileName
         }
         val contentText = when {
+            isMerging && mergePct != null -> localizedContext.getString(R.string.card_merging_video_progress, mergePct)
             isMerging -> localizedContext.getString(R.string.card_merging_video)
             isHls && snapshot.totalSegments > 0 ->
                 localizedContext.getString(

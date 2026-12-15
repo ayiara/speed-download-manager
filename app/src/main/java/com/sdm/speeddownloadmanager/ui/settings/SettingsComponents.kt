@@ -307,6 +307,7 @@ fun SettingSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     leadingIcon: ImageVector? = null,
     isHighlighted: Boolean = false
 ) {
@@ -319,12 +320,14 @@ fun SettingSwitchRow(
         animationSpec = tween(durationMillis = 320),
         label = "setting_switch_row_bg"
     )
+    val contentAlpha = if (enabled) 1f else 0.38f
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(bgColor)
             .clickable(
+                enabled = enabled,
                 role = Role.Switch,
                 onClick = { onCheckedChange(!checked) }
             )
@@ -337,13 +340,13 @@ fun SettingSwitchRow(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = contentAlpha)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -357,12 +360,12 @@ fun SettingSwitchRow(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
             )
         }
 
@@ -371,6 +374,7 @@ fun SettingSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SdmTheme.switchColors()
         )
     }

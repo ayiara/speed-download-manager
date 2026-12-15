@@ -229,6 +229,10 @@ class AppDatabaseMigrationTest {
             assertEquals("Archives", newTask.category)
             assertEquals("SpeedDownloadManager/Archives", newTask.targetSubdir)
             assertEquals(sampleHeadersJson, newTask.customHeadersJson)
+            assertEquals(
+                mapOf("Authorization" to "Bearer tok123", "X-Source" to "test"),
+                com.sdm.speeddownloadmanager.util.CustomHeadersParser.parseJson(newTask.customHeadersJson)
+            )
             assertEquals(DownloadStatus.QUEUED, newTask.status)
         } finally {
             migratedDb.close()

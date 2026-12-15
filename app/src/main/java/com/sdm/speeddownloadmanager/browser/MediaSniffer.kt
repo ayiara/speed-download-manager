@@ -4,16 +4,31 @@ import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.grabber.DisguisedMediaProber
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
+import com.sdm.speeddownloadmanager.util.CustomHeadersParser
+import com.sdm.speeddownloadmanager.util.SubtitleConverter
 import java.net.URLDecoder
 import java.util.Locale
+
+enum class DetectedMediaType {
+    HLS,
+    DASH,
+    DIRECT_VIDEO,
+    DIRECT_AUDIO,
+    SUBTITLE,
+    OTHER
+}
 
 enum class MediaCategory(@param:StringRes val labelRes: Int) {
     HLS(R.string.media_category_hls),
     HLS_AUDIO(R.string.media_category_hls_audio),
+    DASH(R.string.media_category_dash),
     VIDEO(R.string.media_category_video),
     AUDIO(R.string.media_category_audio),
+    SUBTITLE(R.string.media_category_subtitle),
     ARCHIVE(R.string.media_category_archive),
     APK(R.string.media_category_app),
     DOCUMENT(R.string.media_category_document),
@@ -40,29 +55,98 @@ data class DetectedMediaItem(
     val isMetadataLoading: Boolean = false,
     val metadataLoaded: Boolean = false,
     val isMasterPlaylist: Boolean = false,
-    val hasSeparateAudio: Boolean = false
+    val hasSeparateAudio: Boolean = false,
+    val languageLabel: String? = null,
+    val isDrmProtected: Boolean = false,
+    val detectedType: DetectedMediaType = inferDetectedType(category, extension),
+    val headers: Map<String, String> = DisguisedMediaProber.buildMediaHeadersMap(
+        referer = referer,
+        origin = null,
+        userAgent = userAgent,
+        cookie = cookie
+    )
 ) {
     val isHls: Boolean
-        get() = category == MediaCategory.HLS ||
+        get() = detectedType == DetectedMediaType.HLS ||
+            category == MediaCategory.HLS ||
             category == MediaCategory.HLS_AUDIO ||
             extension.equals("m3u8", ignoreCase = true)
+
+    val isDash: Boolean
+        get() = detectedType == DetectedMediaType.DASH ||
+            category == MediaCategory.DASH ||
+            extension.equals("mpd", ignoreCase = true)
+
+    val isSubtitle: Boolean
+        get() = detectedType == DetectedMediaType.SUBTITLE ||
+            category == MediaCategory.SUBTITLE ||
+            extension.equals("vtt", ignoreCase = true) ||
+            extension.equals("srt", ignoreCase = true)
 
     val isAudioHls: Boolean
         get() = category == MediaCategory.HLS_AUDIO ||
             (isHls && category == MediaCategory.AUDIO)
+
+    val origin: String?
+        get() = headers.entries
+            .firstOrNull { it.key.equals("Origin", ignoreCase = true) }
+            ?.value
+            ?.takeIf { it.isNotBlank() }
 
     val displayTitle: String
         get() = suggestedTitle?.takeIf { it.isNotBlank() } ?: fileName
 
     val downloadFileName: String
         get() = suggestedTitle?.takeIf { it.isNotBlank() } ?: fileName
+
+    /**
+     * Serializes captured request headers (`Referer`, `Origin`, `User-Agent`, `Cookie`, etc.)
+     * to Room v9 `customHeadersJson` format so download engines automatically forward them.
+     */
+    fun toCustomHeadersJson(): String {
+        val merged = LinkedHashMap<String, String>()
+        for ((k, v) in headers) {
+            if (v.isNotBlank()) merged[k] = v
+        }
+        if (merged.keys.none { it.equals("Referer", ignoreCase = true) } && !referer.isNullOrBlank()) {
+            merged["Referer"] = referer.trim()
+        }
+        if (merged.keys.none { it.equals("User-Agent", ignoreCase = true) } && userAgent.isNotBlank()) {
+            merged["User-Agent"] = userAgent.trim()
+        }
+        if (merged.keys.none { it.equals("Cookie", ignoreCase = true) } && !cookie.isNullOrBlank()) {
+            merged["Cookie"] = cookie.trim()
+        }
+        return CustomHeadersParser.serializeToJson(merged)
+    }
+
+    companion object {
+        fun inferDetectedType(category: MediaCategory, extension: String): DetectedMediaType = when {
+            category == MediaCategory.HLS ||
+                category == MediaCategory.HLS_AUDIO ||
+                extension.equals("m3u8", ignoreCase = true) -> DetectedMediaType.HLS
+
+            category == MediaCategory.DASH ||
+                extension.equals("mpd", ignoreCase = true) -> DetectedMediaType.DASH
+
+            category == MediaCategory.SUBTITLE ||
+                extension.equals("vtt", ignoreCase = true) ||
+                extension.equals("srt", ignoreCase = true) -> DetectedMediaType.SUBTITLE
+
+            category == MediaCategory.VIDEO -> DetectedMediaType.DIRECT_VIDEO
+            category == MediaCategory.AUDIO -> DetectedMediaType.DIRECT_AUDIO
+            else -> DetectedMediaType.OTHER
+        }
+    }
 }
 
 object MediaSniffer {
 
     private val HLS_EXTENSIONS = setOf("m3u8")
-    private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov")
-    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a")
+    private val DASH_EXTENSIONS = setOf("mpd")
+    private val SUBTITLE_EXTENSIONS = setOf("vtt", "srt")
+    private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "mov", "m4v")
+    private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac")
     private val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z")
     private val APK_EXTENSIONS = setOf("apk")
     private val DOCUMENT_EXTENSIONS = setOf("pdf")
@@ -70,8 +154,9 @@ object MediaSniffer {
     private val BINARY_EXTENSIONS = setOf("iso", "bin", "dat", "exe")
 
     val DOWNLOADABLE_EXTENSIONS: Set<String> =
-        HLS_EXTENSIONS + VIDEO_EXTENSIONS + AUDIO_EXTENSIONS + ARCHIVE_EXTENSIONS +
-            APK_EXTENSIONS + DOCUMENT_EXTENSIONS + BINARY_EXTENSIONS
+        HLS_EXTENSIONS + DASH_EXTENSIONS + SUBTITLE_EXTENSIONS + VIDEO_EXTENSIONS +
+            AUDIO_EXTENSIONS + ARCHIVE_EXTENSIONS + APK_EXTENSIONS +
+            DOCUMENT_EXTENSIONS + BINARY_EXTENSIONS
 
     private val QUERY_DOWNLOADABLE_EXTENSIONS: Set<String> =
         DOWNLOADABLE_EXTENSIONS + IMAGE_EXTENSIONS
@@ -81,15 +166,47 @@ object MediaSniffer {
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg", "ico",
         "woff", "woff2", "ttf", "otf", "eot",
         "map", "html", "htm", "xhtml", "php", "asp", "aspx", "jsp",
-        "json", "xml", "txt", "webmanifest", "vtt", "srt"
+        "json", "xml", "txt", "webmanifest"
     )
 
     private val STRICT_WEB_ASSET_EXTENSIONS: Set<String> = setOf(
         "js", "mjs", "cjs", "css", "scss", "less",
         "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "svg", "ico",
         "woff", "woff2", "ttf", "otf", "eot",
-        "map", "html", "htm", "xhtml", "webmanifest", "vtt", "srt"
+        "map", "html", "htm", "xhtml", "webmanifest"
     )
+
+    /**
+     * Lightweight JS snippet evaluated on web pages to discover `<track kind="subtitles|captions" src="...">`
+     * elements (including dynamically injected HTML5 video player tracks).
+     */
+    const val SUBTITLE_TRACK_EXTRACTION_JS: String = """
+        (function() {
+            try {
+                var tracks = document.querySelectorAll('track[src]');
+                var seen = {};
+                var out = [];
+                for (var i = 0; i < tracks.length; i++) {
+                    var t = tracks[i];
+                    var kind = (t.getAttribute('kind') || '').toLowerCase().trim();
+                    if (kind && kind !== 'subtitles' && kind !== 'captions') continue;
+                    var src = t.src || t.getAttribute('src') || '';
+                    if (!src || (!src.startsWith('http://') && !src.startsWith('https://'))) continue;
+                    if (seen[src]) continue;
+                    seen[src] = true;
+                    out.push({
+                        url: src,
+                        srclang: (t.srclang || t.getAttribute('srclang') || '').trim(),
+                        label: (t.label || t.getAttribute('label') || '').trim(),
+                        kind: kind || 'subtitles'
+                    });
+                }
+                return JSON.stringify(out);
+            } catch (e) {
+                return '[]';
+            }
+        })();
+    """
 
     private val FILENAME_QUERY_KEYS = listOf(
         "filename",
@@ -124,7 +241,10 @@ object MediaSniffer {
         url: String,
         cookie: String?,
         referer: String?,
-        userAgent: String
+        userAgent: String,
+        mimeType: String? = null,
+        languageLabel: String? = null,
+        origin: String? = null
     ): DetectedMediaItem? {
         val trimmedUrl = url.trim()
         if (!trimmedUrl.startsWith("http://", ignoreCase = true) &&
@@ -133,8 +253,23 @@ object MediaSniffer {
             return null
         }
 
+        // Skip individual stream segments (.ts, .m4s, /seg-, /chunk-, etc.) so the grabber isn't flooded.
+        if (mimeType == null && DisguisedMediaProber.isSegmentUrl(trimmedUrl)) {
+            return null
+        }
+
         val parsedUri = runCatching { trimmedUrl.toUri() }.getOrNull() ?: return null
         val host = parsedUri.host?.takeIf { it.isNotBlank() } ?: return null
+
+        val cleanCookie = cookie?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanReferer = referer?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanUserAgent = userAgent.trim()
+        val capturedHeaders = DisguisedMediaProber.buildMediaHeadersMap(
+            referer = cleanReferer,
+            origin = origin,
+            userAgent = cleanUserAgent,
+            cookie = cleanCookie
+        )
 
         val rawPath = parsedUri.encodedPath
             ?.substringBefore('?')
@@ -147,6 +282,62 @@ object MediaSniffer {
             .trim()
 
         val pathExtension = extractExtension(lastPathSegment)
+        val normalizedMime = mimeType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.US)
+
+        // Detect MPEG-DASH (.mpd) manifests by URL or MIME type
+        if (pathExtension == "mpd" ||
+            normalizedMime == "application/dash+xml" ||
+            (DashManifestParser.isDashUrl(trimmedUrl) && (pathExtension == null || pathExtension !in STRICT_WEB_ASSET_EXTENSIONS))
+        ) {
+            val dashDisplayName = inferDashDisplayName(lastPathSegment, rawPath)
+            return DetectedMediaItem(
+                url = trimmedUrl,
+                fileName = DownloadRepository.sanitizeFileName(dashDisplayName),
+                extension = "mpd",
+                category = MediaCategory.DASH,
+                domain = host.lowercase(Locale.US),
+                cookie = cleanCookie,
+                referer = cleanReferer,
+                userAgent = cleanUserAgent,
+                detectedType = DetectedMediaType.DASH,
+                headers = capturedHeaders
+            )
+        }
+
+        // Detect Subtitles (.vtt / .srt) by extension or MIME type
+        if (pathExtension in SUBTITLE_EXTENSIONS || SubtitleConverter.isSubtitleMimeType(normalizedMime)) {
+            val subExt = when {
+                pathExtension in SUBTITLE_EXTENSIONS -> pathExtension!!
+                normalizedMime == "application/x-subrip" ||
+                    normalizedMime == "text/x-subrip" ||
+                    normalizedMime == "text/srt" -> "srt"
+                else -> "vtt"
+            }
+            val rawName = when {
+                lastPathSegment.isNotBlank() && extractExtension(lastPathSegment) in SUBTITLE_EXTENSIONS -> lastPathSegment
+                lastPathSegment.isNotBlank() -> "$lastPathSegment.$subExt"
+                else -> "subtitle_${System.currentTimeMillis()}.$subExt"
+            }
+            val sanitizedName = DownloadRepository.sanitizeFileName(rawName)
+            val resolvedLang = languageLabel?.trim()?.takeIf { it.isNotEmpty() }
+                ?: SubtitleConverter.extractLanguageBadge(fileName = sanitizedName, url = trimmedUrl)
+            return DetectedMediaItem(
+                url = trimmedUrl,
+                fileName = sanitizedName,
+                extension = subExt,
+                category = MediaCategory.SUBTITLE,
+                domain = host.lowercase(Locale.US),
+                cookie = cleanCookie,
+                referer = cleanReferer,
+                userAgent = cleanUserAgent,
+                languageLabel = resolvedLang,
+                detectedType = DetectedMediaType.SUBTITLE,
+                headers = capturedHeaders
+            )
+        }
 
         // Detect HLS (.m3u8) accurately: exact extension (including query strings) or URL containing .m3u8
         val urlWithoutFragment = trimmedUrl.substringBefore('#')
@@ -165,10 +356,13 @@ object MediaSniffer {
                 extension = "m3u8",
                 category = if (isAudioOnly) MediaCategory.HLS_AUDIO else MediaCategory.HLS,
                 domain = host.lowercase(Locale.US),
-                cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
-                referer = referer?.trim()?.takeIf { it.isNotEmpty() },
-                userAgent = userAgent.trim(),
-                resolutionLabel = initialResolution
+                cookie = cleanCookie,
+                referer = cleanReferer,
+                userAgent = cleanUserAgent,
+                resolutionLabel = initialResolution,
+                isMasterPlaylist = isLikelyMasterHlsUrl(trimmedUrl, hlsDisplayName),
+                detectedType = DetectedMediaType.HLS,
+                headers = capturedHeaders
             )
         }
 
@@ -197,16 +391,19 @@ object MediaSniffer {
             candidateFileName?.takeIf { it.isNotBlank() }
                 ?: "media_${System.currentTimeMillis()}.$resolvedExtension"
         )
+        val resolvedCategory = categorize(resolvedExtension)
 
         return DetectedMediaItem(
             url = trimmedUrl,
             fileName = sanitizedFileName,
             extension = resolvedExtension,
-            category = categorize(resolvedExtension),
+            category = resolvedCategory,
             domain = host.lowercase(Locale.US),
-            cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
-            referer = referer?.trim()?.takeIf { it.isNotEmpty() },
-            userAgent = userAgent.trim()
+            cookie = cleanCookie,
+            referer = cleanReferer,
+            userAgent = cleanUserAgent,
+            detectedType = DetectedMediaItem.inferDetectedType(resolvedCategory, resolvedExtension),
+            headers = capturedHeaders
         )
     }
 
@@ -274,7 +471,7 @@ object MediaSniffer {
             .trim()
         if (sanitizedBase.length < 2) return null
 
-        val targetExt = if (item.isHls) "mp4" else item.extension.lowercase(Locale.US)
+        val targetExt = if (item.isHls || item.isDash) "mp4" else item.extension.lowercase(Locale.US)
         val alreadyHasExt = sanitizedBase.endsWith(".$targetExt", ignoreCase = true)
         return if (alreadyHasExt) sanitizedBase else "$sanitizedBase.$targetExt"
     }
@@ -359,12 +556,32 @@ object MediaSniffer {
         if (items.size <= 1) return items
         return items.sortedByDescending { item ->
             when {
-                item.isMasterPlaylist && item.hasSeparateAudio -> 4
-                item.isMasterPlaylist -> 3
-                item.category == MediaCategory.HLS && isLikelyMasterHlsUrl(item.url, item.fileName) -> 3
+                item.isMasterPlaylist && item.hasSeparateAudio -> 5
+                item.isMasterPlaylist -> 4
+                item.category == MediaCategory.DASH -> 4
+                item.category == MediaCategory.HLS && isLikelyMasterHlsUrl(item.url, item.fileName) -> 4
+                item.category == MediaCategory.SUBTITLE -> 1
                 item.isAudioHls -> 1
                 else -> 2
             }
+        }
+    }
+
+    private fun inferDashDisplayName(lastPathSegment: String, rawPath: String): String {
+        if (lastPathSegment.endsWith(".mpd", ignoreCase = true)) {
+            return lastPathSegment
+        }
+        val mpdSegment = rawPath
+            .split('/')
+            .map { safeUrlDecode(it).trim() }
+            .lastOrNull { it.contains(".mpd", ignoreCase = true) }
+        if (!mpdSegment.isNullOrBlank()) {
+            return mpdSegment
+        }
+        return if (lastPathSegment.isNotBlank()) {
+            "$lastPathSegment.mpd"
+        } else {
+            "dash_stream_${System.currentTimeMillis()}.mpd"
         }
     }
 
@@ -428,6 +645,8 @@ object MediaSniffer {
 
     private fun categorize(extension: String): MediaCategory = when (extension) {
         in HLS_EXTENSIONS -> MediaCategory.HLS
+        in DASH_EXTENSIONS -> MediaCategory.DASH
+        in SUBTITLE_EXTENSIONS -> MediaCategory.SUBTITLE
         in VIDEO_EXTENSIONS -> MediaCategory.VIDEO
         in AUDIO_EXTENSIONS -> MediaCategory.AUDIO
         in ARCHIVE_EXTENSIONS -> MediaCategory.ARCHIVE

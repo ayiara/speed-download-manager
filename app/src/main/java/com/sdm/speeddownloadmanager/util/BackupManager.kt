@@ -48,6 +48,7 @@ data class BackupSettings(
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val amoledBlack: Boolean = false,
     val useDynamicColor: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val notifyUpdates: Boolean = true,
@@ -57,7 +58,7 @@ data class BackupSettings(
     val proxyUsername: String = ""
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 24
+        const val EXPORTED_SETTINGS_COUNT = 25
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -90,6 +91,7 @@ data class BackupSettings(
             webDarkModeEnabled = settings.webDarkModeEnabled,
             soundOnComplete = settings.soundOnComplete,
             themeMode = settings.themeMode,
+            amoledBlack = settings.amoledBlack,
             useDynamicColor = settings.useDynamicColor,
             appLanguage = settings.appLanguage,
             notifyUpdates = settings.notifyUpdates,
@@ -162,6 +164,7 @@ object BackupManager {
     private const val KEY_WEB_DARK_MODE = "webDarkModeEnabled"
     private const val KEY_SOUND_ON_COMPLETE = "soundOnComplete"
     private const val KEY_THEME_MODE = "themeMode"
+    private const val KEY_AMOLED_BLACK = "amoledBlack"
     private const val KEY_USE_DYNAMIC_COLOR = "useDynamicColor"
     private const val KEY_APP_LANGUAGE = "appLanguage"
     private const val KEY_NOTIFY_UPDATES = "notifyUpdates"
@@ -245,6 +248,7 @@ object BackupManager {
             put(KEY_WEB_DARK_MODE, backupSettings.webDarkModeEnabled)
             put(KEY_SOUND_ON_COMPLETE, backupSettings.soundOnComplete)
             put(KEY_THEME_MODE, backupSettings.themeMode.name)
+            put(KEY_AMOLED_BLACK, backupSettings.amoledBlack)
             put(KEY_USE_DYNAMIC_COLOR, backupSettings.useDynamicColor)
             put(KEY_APP_LANGUAGE, backupSettings.appLanguage.name)
             put(KEY_NOTIFY_UPDATES, backupSettings.notifyUpdates)
@@ -453,6 +457,7 @@ object BackupManager {
         val adBlockDefault = optBooleanSafe(KEY_ADBLOCK_DEFAULT, defaults.adBlockerDefaultEnabled)
         val webDarkMode = optBooleanSafe(KEY_WEB_DARK_MODE, defaults.webDarkModeEnabled)
         val soundOnComplete = optBooleanSafe(KEY_SOUND_ON_COMPLETE, defaults.soundOnComplete)
+        val amoledBlack = optBooleanSafe(KEY_AMOLED_BLACK, defaults.amoledBlack)
         val useDynamicColor = optBooleanSafe(KEY_USE_DYNAMIC_COLOR, defaults.useDynamicColor)
         val notifyUpdates = optBooleanSafe(KEY_NOTIFY_UPDATES, defaults.notifyUpdates)
 
@@ -570,6 +575,7 @@ object BackupManager {
             webDarkModeEnabled = webDarkMode,
             soundOnComplete = soundOnComplete,
             themeMode = themeMode,
+            amoledBlack = amoledBlack,
             useDynamicColor = useDynamicColor,
             appLanguage = appLanguage,
             notifyUpdates = notifyUpdates,

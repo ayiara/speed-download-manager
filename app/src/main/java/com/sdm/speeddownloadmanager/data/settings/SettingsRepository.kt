@@ -23,6 +23,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
@@ -61,6 +62,7 @@ data class AppSettings(
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val amoledBlack: Boolean = false,
     val useDynamicColor: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val notifyUpdates: Boolean = true,
@@ -141,6 +143,13 @@ class SettingsRepository(context: Context) {
 
     val currentSettings: AppSettings
         get() = settingsFlow.value
+
+    /**
+     * Reads the latest persisted [AppSettings] directly from DataStore, guaranteeing visibility of
+     * all preceding `dataStore.edit` mutations without waiting for [settingsFlow] propagation.
+     */
+    suspend fun readCurrentSettings(): AppSettings =
+        safePreferencesFlow.first().toAppSettings()
 
     suspend fun setDefaultThreadCount(value: Int) {
         val clamped = value.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -261,6 +270,10 @@ class SettingsRepository(context: Context) {
 
     suspend fun setThemeMode(mode: AppThemeMode) {
         dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        dataStore.edit { it[KEY_AMOLED_BLACK] = enabled }
     }
 
     suspend fun setUseDynamicColor(enabled: Boolean) {
@@ -408,6 +421,7 @@ class SettingsRepository(context: Context) {
             prefs[KEY_WEB_DARK_MODE] = backup.webDarkModeEnabled
             prefs[KEY_SOUND_ON_COMPLETE] = backup.soundOnComplete
             prefs[KEY_THEME_MODE] = backup.themeMode.name
+            prefs[KEY_AMOLED_BLACK] = backup.amoledBlack
             prefs[KEY_USE_DYNAMIC_COLOR] = backup.useDynamicColor
             prefs[KEY_APP_LANGUAGE] = backup.appLanguage.name
             prefs[KEY_NOTIFY_UPDATES] = backup.notifyUpdates
@@ -491,6 +505,7 @@ class SettingsRepository(context: Context) {
             webDarkModeEnabled = this[KEY_WEB_DARK_MODE] ?: false,
             soundOnComplete = this[KEY_SOUND_ON_COMPLETE] ?: true,
             themeMode = parsedTheme,
+            amoledBlack = this[KEY_AMOLED_BLACK] ?: false,
             useDynamicColor = this[KEY_USE_DYNAMIC_COLOR] ?: false,
             appLanguage = parsedLanguage,
             notifyUpdates = this[KEY_NOTIFY_UPDATES] ?: true,
@@ -526,6 +541,7 @@ class SettingsRepository(context: Context) {
         private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
         private val KEY_SOUND_ON_COMPLETE = booleanPreferencesKey("sound_on_complete")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         private val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         private val KEY_NOTIFY_UPDATES = booleanPreferencesKey("notify_updates")

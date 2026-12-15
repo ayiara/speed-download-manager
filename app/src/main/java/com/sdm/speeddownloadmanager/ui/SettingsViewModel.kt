@@ -481,6 +481,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     }
 
+    fun setAmoledBlack(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAmoledBlack(enabled) }
+    }
+
     fun setUseDynamicColor(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setUseDynamicColor(enabled) }
     }

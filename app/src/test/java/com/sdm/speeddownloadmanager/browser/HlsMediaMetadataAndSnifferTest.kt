@@ -308,4 +308,65 @@ class HlsMediaMetadataAndSnifferTest {
         assertFalse(portrait720.isAudioOnly)
         assertEquals("720p", portrait720.resolutionLabel)
     }
+
+    @Test
+    fun mediaSniffer_detectsDashMpdAndSubtitleExtensionsAndMimeTypes() {
+        val dash = MediaSniffer.inspect(
+            url = "https://cdn.example.com/vod/stream.mpd?token=xyz",
+            cookie = null,
+            referer = null,
+            userAgent = "UA"
+        )
+        assertNotNull(dash)
+        assertEquals(MediaCategory.DASH, dash!!.category)
+        assertEquals("mpd", dash.extension)
+        assertTrue(dash.isDash)
+
+        val vtt = MediaSniffer.inspect(
+            url = "https://cdn.example.com/subs/movie.en.vtt",
+            cookie = null,
+            referer = null,
+            userAgent = "UA"
+        )
+        assertNotNull(vtt)
+        assertEquals(MediaCategory.SUBTITLE, vtt!!.category)
+        assertEquals("vtt", vtt.extension)
+        assertEquals("EN", vtt.languageLabel)
+        assertTrue(vtt.isSubtitle)
+
+        val srt = MediaSniffer.inspect(
+            url = "https://cdn.example.com/subs/caption_id.srt",
+            cookie = null,
+            referer = null,
+            userAgent = "UA"
+        )
+        assertNotNull(srt)
+        assertEquals(MediaCategory.SUBTITLE, srt!!.category)
+        assertEquals("srt", srt.extension)
+        assertEquals("ID", srt.languageLabel)
+
+        val mimeVtt = MediaSniffer.inspect(
+            url = "https://cdn.example.com/track/12345",
+            cookie = null,
+            referer = null,
+            userAgent = "UA",
+            mimeType = "text/vtt; charset=utf-8",
+            languageLabel = "JA"
+        )
+        assertNotNull(mimeVtt)
+        assertEquals(MediaCategory.SUBTITLE, mimeVtt!!.category)
+        assertEquals("vtt", mimeVtt.extension)
+        assertEquals("JA", mimeVtt.languageLabel)
+
+        val mimeSrt = MediaSniffer.inspect(
+            url = "https://cdn.example.com/track/999",
+            cookie = null,
+            referer = null,
+            userAgent = "UA",
+            mimeType = "application/x-subrip"
+        )
+        assertNotNull(mimeSrt)
+        assertEquals(MediaCategory.SUBTITLE, mimeSrt!!.category)
+        assertEquals("srt", mimeSrt.extension)
+    }
 }

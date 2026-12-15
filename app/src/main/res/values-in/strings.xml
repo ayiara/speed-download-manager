@@ -63,6 +63,7 @@
     <string name="status_cancelled">Dibatalkan</string>
 
     <string name="card_merging_video">Menggabungkan video…</string>
+    <string name="card_merging_video_progress">Menggabungkan video… %1$d%%</string>
     <string name="card_connecting">Menghubungkan…</string>
     <string name="card_loading_segments">Memuat segmen • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segmen • %3$s</string>
@@ -226,8 +227,12 @@
 
     <!-- Visual Segment Map -->
     <string name="segment_map_title">Peta segmen</string>
-    <string name="segment_map_legend_active">%1$d blok • %2$d aktif</string>
-    <string name="segment_map_legend_blocks">%1$d blok</string>
+    <string name="segment_map_hls_active">%1$d/%2$d segmen • %3$d aktif</string>
+    <string name="segment_map_hls_merging">%1$d/%2$d segmen • Menggabungkan</string>
+    <string name="segment_map_hls_idle">%1$d/%2$d segmen</string>
+    <string name="segment_map_parts_active">%1$d bagian • %2$d aktif</string>
+    <string name="segment_map_parts_idle">%1$d bagian</string>
+    <string name="segment_map_single_part">1 bagian</string>
 
     <!-- Checksum Verifier -->
     <string name="checksum_title">Verifikasi checksum (SHA-256 / MD5)</string>
@@ -471,6 +476,8 @@
     <string name="language_english">English</string>
     <string name="language_indonesian">Indonesia</string>
 
+    <string name="settings_amoled_black">Hitam AMOLED</string>
+    <string name="settings_amoled_black_desc">Mode gelap dengan hitam pekat, untuk layar OLED</string>
     <string name="settings_dynamic_color">Warna dinamis Material You</string>
     <string name="settings_dynamic_color_desc">Sesuaikan warna aksen dengan wallpaper (Android 12+).</string>
 
@@ -752,8 +759,13 @@
     <string name="error_hls_http_rate_limited">Server membatasi koneksi sementara (HTTP %1$d) pada %2$s</string>
     <string name="error_hls_http_generic">Kesalahan HTTP %1$d saat mengunduh %2$s</string>
     <string name="error_hls_mux_no_segments">Tidak ada segmen video HLS untuk digabungkan</string>
-    <string name="error_hls_mux_empty_output">Output MP4 dari Media3 Transformer kosong</string>
+    <string name="error_hls_mux_empty_output">Remuxer media menghasilkan file MP4 kosong</string>
     <string name="error_hls_mux_segment_missing">File segmen HLS hilang atau kosong: %1$s</string>
+    <string name="error_merge_stalled">Penggabungan video terhenti tanpa progres. Silakan coba lagi.</string>
+    <string name="hls_audio_only_title">Audio saja</string>
+    <string name="hls_audio_only_subtitle">Unduh trek audio saja (.m4a)</string>
+    <string name="hls_audio_only_subtitle_with_label">%1$s • Audio saja (.m4a)</string>
+    <string name="hls_download_m4a">Unduh M4A</string>
     <string name="error_zip_task_not_found">Tugas unduhan tidak ditemukan.</string>
     <string name="error_zip_missing_local_header_offset">Offset local header ZIP tidak ditemukan.</string>
     <string name="error_zip_missing_compressed_size">Ukuran terkompresi ZIP tidak ditemukan.</string>
@@ -932,4 +944,61 @@
     <string name="cd_refresh_filter_list">Segarkan daftar filter</string>
     <string name="cd_delete_filter_list">Hapus daftar filter</string>
     <string name="cd_remove_manual_rule">Hapus aturan manual</string>
+
+    <!-- v1.1.0 Batch 3: Subtitles & MPEG-DASH Support -->
+    <string name="media_category_dash">DASH</string>
+    <string name="media_category_subtitle">Subtitel</string>
+    <string name="detected_filter_subtitles">Subtitel</string>
+    <string name="detected_subtitle_download_original">Unduh Asli</string>
+    <string name="detected_subtitle_download_srt">Unduh sebagai .srt</string>
+    <string name="detected_subtitle_download_short">Asli</string>
+    <string name="detected_subtitle_srt_short">Ke .srt</string>
+    <string name="detected_drm_badge">DRM</string>
+    <string name="detected_master_badge">Master</string>
+    <string name="msg_subtitle_srt_saved">Subtitel terkonversi disimpan: %1$s</string>
+    <string name="msg_subtitle_srt_failed">Gagal mengonversi subtitel: %1$s</string>
+    <string name="msg_subtitle_empty_cues">Tidak ditemukan teks subtitel valid di file.</string>
+
+    <string name="dialog_add_dash_detected">Stream MPEG-DASH (.mpd) terdeteksi — pemilih kualitas &amp; trek akan dibuka</string>
+    <string name="detail_type_dash">Stream MPEG-DASH</string>
+    <string name="detail_resume_dash">Didukung (lanjut per segmen)</string>
+    <string name="msg_dash_added_to_queue">Stream DASH ditambahkan ke antrean unduhan</string>
+
+    <string name="dash_loading_title">Memeriksa Stream DASH</string>
+    <string name="dash_loading_body">Membaca manifes MPD, kualitas video, trek audio, dan status DRM…</string>
+    <string name="dash_error_title">Gagal Membaca Stream DASH</string>
+    <string name="dash_drm_unsupported_title">Stream Dilindungi DRM</string>
+    <string name="dash_live_unsupported_title">Stream DASH langsung tidak didukung</string>
+    <string name="dash_choose_quality_title">Pilih Kualitas DASH</string>
+    <string name="dash_video_section">Kualitas Video (%1$d)</string>
+    <string name="dash_audio_section">Trek Audio (%1$d)</string>
+    <string name="dash_audio_only_title">Audio Saja</string>
+    <string name="dash_audio_only_subtitle">Unduh trek audio terpilih tanpa video (.m4a)</string>
+    <string name="dash_subtitles_available">%1$d trek subtitel terdeteksi di manifes</string>
+    <string name="dash_download_button">Unduh DASH</string>
+    <string name="dash_preparing_button">Menyiapkan…</string>
+    <string name="dash_no_video_tracks">Stream DASH khusus audio</string>
+
+    <string name="error_dash_task_not_found">Tugas unduhan DASH #%1$d tidak ditemukan.</string>
+    <string name="error_dash_no_segments">Tidak ada segmen yang dapat diunduh pada stream DASH ini.</string>
+    <string name="error_dash_drm_unsupported">Stream DASH yang dilindungi DRM tidak dapat diunduh.</string>
+    <string name="error_dash_drm_unsupported_schemes">Stream DASH yang dilindungi DRM (%1$s) tidak dapat diunduh.</string>
+    <string name="error_dash_dual_track_mux_failed">Gagal menggabungkan video dan audio DASH ke MP4 (%1$s).</string>
+    <string name="error_dash_mux_empty_output">File hasil penggabungan DASH kosong.</string>
+    <string name="error_dash_mux_segment_missing">File segmen DASH tidak ditemukan: %1$s</string>
+    <string name="error_dash_segment_http">Gagal mengunduh segmen #%1$d (HTTP %2$d).</string>
+    <string name="error_dash_segment_incomplete">Unduhan segmen #%1$d tidak lengkap.</string>
+
+    <!-- Speed Browser Page Load & ISP Block Error Overlay -->
+    <string name="browser_error_network_title">Tidak dapat menjangkau situs ini</string>
+    <string name="browser_error_network_desc">Koneksi terputus atau diblokir oleh jaringan atau ISP Anda. Periksa koneksi Anda lalu coba lagi.</string>
+    <string name="browser_error_ssl_title">Koneksi tidak aman</string>
+    <string name="browser_error_ssl_desc">Sertifikat keamanan situs ini tidak dipercaya. Hal ini bisa terjadi saat jaringan, ISP, atau portal jaringan mencegat koneksi HTTPS.</string>
+    <string name="browser_error_timeout_title">Halaman terlalu lama merespons</string>
+    <string name="browser_error_timeout_desc">Server tidak merespons tepat waktu, atau koneksi mungkin diblokir oleh jaringan atau ISP Anda.</string>
+    <string name="browser_error_blocked_title">Halaman diblokir oleh AdBlocker</string>
+    <string name="browser_error_blocked_desc">Alamat ini cocok dengan aturan filter iklan atau pengalihan. Anda dapat kembali atau mencoba lagi setelah menyesuaikan aturan AdBlocker.</string>
+    <string name="browser_error_retry">Coba lagi</string>
+    <string name="browser_error_go_back">Kembali</string>
+    <string name="browser_error_code_label">Kode: %1$s</string>
 </resources>

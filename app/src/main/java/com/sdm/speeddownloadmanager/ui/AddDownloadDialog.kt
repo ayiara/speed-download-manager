@@ -66,6 +66,8 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
@@ -81,7 +83,8 @@ data class PrefilledDownloadRequest(
     val userAgent: String? = null,
     val customHeadersJson: String = "",
     val sourceLabel: String? = null,
-    val sourcePageUrl: String? = null
+    val sourcePageUrl: String? = null,
+    val detectedType: DetectedMediaType? = null
 ) {
     val hasSessionHeaders: Boolean
         get() = !cookie.isNullOrBlank() || !referer.isNullOrBlank() || customHeadersJson.isNotBlank()
@@ -172,9 +175,10 @@ fun AddDownloadDialog(
     }
 
     val isHlsLink = remember(url) { HlsPlaylistParser.isHlsUrl(url) }
+    val isDashLink = remember(url) { DashManifestParser.isDashUrl(url) }
     val isZipLink = remember(url) { FormatUtils.isValidHttpUrl(url) && FormatUtils.isZipUrl(url) }
-    val autoDetectedCategory = remember(url, customFileName, isHlsLink) {
-        if (isHlsLink) {
+    val autoDetectedCategory = remember(url, customFileName, isHlsLink, isDashLink) {
+        if (isHlsLink || isDashLink) {
             FileCategory.VIDEO
         } else {
             FileCategoryMapper.resolveCategoryFromUrl(
@@ -199,12 +203,12 @@ fun AddDownloadDialog(
     }
     val autoNamePlaceholder = stringResource(R.string.dialog_add_filename_auto)
     val invalidUrlError = stringResource(R.string.error_invalid_url)
-    val inferredName = remember(url, isHlsLink, autoNamePlaceholder) {
+    val inferredName = remember(url, isHlsLink, isDashLink, autoNamePlaceholder) {
         if (FormatUtils.isValidHttpUrl(url)) {
-            if (isHlsLink) {
-                DownloadRepository.inferHlsFileNameFromUrl(url)
-            } else {
-                DownloadRepository.inferFileNameFromUrl(url)
+            when {
+                isHlsLink -> DownloadRepository.inferHlsFileNameFromUrl(url)
+                isDashLink -> DownloadRepository.inferDashFileNameFromUrl(url)
+                else -> DownloadRepository.inferFileNameFromUrl(url)
             }
         } else {
             autoNamePlaceholder
@@ -275,6 +279,7 @@ fun AddDownloadDialog(
                         when {
                             urlError != null -> Text(urlError!!)
                             isHlsLink -> Text(stringResource(R.string.dialog_add_hls_detected))
+                            isDashLink -> Text(stringResource(R.string.dialog_add_dash_detected))
                             detectedFromClipboard -> Text(stringResource(R.string.dialog_add_clipboard_detected))
                             preserveSessionHeaders && !prefilledRequest.sourceLabel.isNullOrBlank() ->
                                 Text(prefilledRequest.sourceLabel)

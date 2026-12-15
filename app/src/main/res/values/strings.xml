@@ -63,6 +63,7 @@
     <string name="status_cancelled">Cancelled</string>
 
     <string name="card_merging_video">Merging video…</string>
+    <string name="card_merging_video_progress">Merging video… %1$d%%</string>
     <string name="card_connecting">Connecting…</string>
     <string name="card_loading_segments">Loading segments • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segments • %3$s</string>
@@ -226,8 +227,12 @@
 
     <!-- Visual Segment Map -->
     <string name="segment_map_title">Segment map</string>
-    <string name="segment_map_legend_active">%1$d blocks • %2$d active</string>
-    <string name="segment_map_legend_blocks">%1$d blocks</string>
+    <string name="segment_map_hls_active">%1$d/%2$d segments • %3$d active</string>
+    <string name="segment_map_hls_merging">%1$d/%2$d segments • Merging</string>
+    <string name="segment_map_hls_idle">%1$d/%2$d segments</string>
+    <string name="segment_map_parts_active">%1$d parts • %2$d active</string>
+    <string name="segment_map_parts_idle">%1$d parts</string>
+    <string name="segment_map_single_part">1 part</string>
 
     <!-- Checksum Verifier -->
     <string name="checksum_title">Checksum verifier (SHA-256 / MD5)</string>
@@ -471,6 +476,8 @@
     <string name="language_english">English</string>
     <string name="language_indonesian">Indonesia</string>
 
+    <string name="settings_amoled_black">AMOLED black</string>
+    <string name="settings_amoled_black_desc">Dark mode on pure black, for OLED screens</string>
     <string name="settings_dynamic_color">Material You dynamic color</string>
     <string name="settings_dynamic_color_desc">Match accent colors to your wallpaper (Android 12+).</string>
 
@@ -752,8 +759,13 @@
     <string name="error_hls_http_rate_limited">Server temporarily limited connections (HTTP %1$d) for %2$s</string>
     <string name="error_hls_http_generic">HTTP error %1$d while downloading %2$s</string>
     <string name="error_hls_mux_no_segments">No HLS video segments available to merge</string>
-    <string name="error_hls_mux_empty_output">Media3 Transformer produced an empty MP4 output</string>
+    <string name="error_hls_mux_empty_output">Media remuxer produced an empty MP4 output</string>
     <string name="error_hls_mux_segment_missing">HLS segment file is missing or empty: %1$s</string>
+    <string name="error_merge_stalled">Video merging timed out with no progress. Please retry.</string>
+    <string name="hls_audio_only_title">Audio only</string>
+    <string name="hls_audio_only_subtitle">Download audio track only (.m4a)</string>
+    <string name="hls_audio_only_subtitle_with_label">%1$s • Audio only (.m4a)</string>
+    <string name="hls_download_m4a">Download M4A</string>
     <string name="error_zip_task_not_found">Download task not found.</string>
     <string name="error_zip_missing_local_header_offset">Missing ZIP local header offset.</string>
     <string name="error_zip_missing_compressed_size">Missing ZIP compressed size.</string>
@@ -932,4 +944,61 @@
     <string name="cd_refresh_filter_list">Refresh filter list</string>
     <string name="cd_delete_filter_list">Delete filter list</string>
     <string name="cd_remove_manual_rule">Remove manual rule</string>
+
+    <!-- v1.1.0 Batch 3: Subtitles & MPEG-DASH Support -->
+    <string name="media_category_dash">DASH</string>
+    <string name="media_category_subtitle">Subtitle</string>
+    <string name="detected_filter_subtitles">Subtitles</string>
+    <string name="detected_subtitle_download_original">Download Original</string>
+    <string name="detected_subtitle_download_srt">Download as .srt</string>
+    <string name="detected_subtitle_download_short">Original</string>
+    <string name="detected_subtitle_srt_short">As .srt</string>
+    <string name="detected_drm_badge">DRM</string>
+    <string name="detected_master_badge">Master</string>
+    <string name="msg_subtitle_srt_saved">Saved converted subtitle: %1$s</string>
+    <string name="msg_subtitle_srt_failed">Failed to convert subtitle: %1$s</string>
+    <string name="msg_subtitle_empty_cues">No valid subtitle cues found in file.</string>
+
+    <string name="dialog_add_dash_detected">MPEG-DASH stream (.mpd) detected — quality &amp; track picker will open</string>
+    <string name="detail_type_dash">MPEG-DASH Stream</string>
+    <string name="detail_resume_dash">Supported (segment-based resume)</string>
+    <string name="msg_dash_added_to_queue">DASH stream added to download queue</string>
+
+    <string name="dash_loading_title">Inspecting DASH Stream</string>
+    <string name="dash_loading_body">Reading MPD manifest, video qualities, audio tracks, and DRM status…</string>
+    <string name="dash_error_title">Unable to Read DASH Stream</string>
+    <string name="dash_drm_unsupported_title">DRM-Protected Stream</string>
+    <string name="dash_live_unsupported_title">Live DASH streams are not supported</string>
+    <string name="dash_choose_quality_title">Choose DASH Quality</string>
+    <string name="dash_video_section">Video Quality (%1$d)</string>
+    <string name="dash_audio_section">Audio Track (%1$d)</string>
+    <string name="dash_audio_only_title">Audio Only</string>
+    <string name="dash_audio_only_subtitle">Download selected audio track without video (.m4a)</string>
+    <string name="dash_subtitles_available">%1$d subtitle track(s) detected in manifest</string>
+    <string name="dash_download_button">Download DASH</string>
+    <string name="dash_preparing_button">Preparing…</string>
+    <string name="dash_no_video_tracks">Audio-only DASH stream</string>
+
+    <string name="error_dash_task_not_found">DASH download task #%1$d not found.</string>
+    <string name="error_dash_no_segments">No downloadable segments found in this DASH stream.</string>
+    <string name="error_dash_drm_unsupported">DRM-protected DASH streams cannot be downloaded.</string>
+    <string name="error_dash_drm_unsupported_schemes">DRM-protected DASH streams (%1$s) cannot be downloaded.</string>
+    <string name="error_dash_dual_track_mux_failed">Failed to mux DASH video and audio into MP4 (%1$s).</string>
+    <string name="error_dash_mux_empty_output">Muxed DASH output file is empty.</string>
+    <string name="error_dash_mux_segment_missing">Missing DASH segment file: %1$s</string>
+    <string name="error_dash_segment_http">Failed to download segment #%1$d (HTTP %2$d).</string>
+    <string name="error_dash_segment_incomplete">Segment #%1$d download was incomplete.</string>
+
+    <!-- Speed Browser Page Load & ISP Block Error Overlay -->
+    <string name="browser_error_network_title">Unable to reach this site</string>
+    <string name="browser_error_network_desc">The connection was interrupted or blocked by your network or ISP. Check your connection and try again.</string>
+    <string name="browser_error_ssl_title">Connection not secure</string>
+    <string name="browser_error_ssl_desc">This site’s security certificate isn’t trusted. This can happen when a network, ISP, or captive portal intercepts HTTPS connections.</string>
+    <string name="browser_error_timeout_title">Page took too long to respond</string>
+    <string name="browser_error_timeout_desc">The server didn’t respond in time, or the connection may be blocked by your network or ISP.</string>
+    <string name="browser_error_blocked_title">Page blocked by AdBlocker</string>
+    <string name="browser_error_blocked_desc">This address matched an ad or redirect filter rule. You can go back or retry after adjusting your AdBlocker rules.</string>
+    <string name="browser_error_retry">Retry</string>
+    <string name="browser_error_go_back">Go back</string>
+    <string name="browser_error_code_label">Code: %1$s</string>
 </resources>

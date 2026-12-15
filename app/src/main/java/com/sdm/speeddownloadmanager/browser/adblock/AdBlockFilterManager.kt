@@ -46,7 +46,7 @@ class AdBlockFilterManager(
 
     suspend fun reloadFromStorage(): ParsedFilterRules = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val settings = settingsRepository.currentSettings
+            val settings = settingsRepository.readCurrentSettings()
             AdBlocker.updateWhitelistedDomains(settings.adBlockerWhitelistedDomains)
             compileAndApplyLocked(
                 subscriptions = settings.adBlockerSubscriptions,
@@ -68,7 +68,7 @@ class AdBlockFilterManager(
             AdBlocker.extractHost(cleanUrl) ?: cleanUrl
         }
 
-        val existing = settingsRepository.currentSettings.adBlockerSubscriptions
+        val existing = settingsRepository.readCurrentSettings().adBlockerSubscriptions
         if (existing.any { it.url.equals(cleanUrl, ignoreCase = true) }) {
             return@withContext SubscriptionOperationResult.Failure("Filter list URL already added")
         }
@@ -94,7 +94,7 @@ class AdBlockFilterManager(
 
         mutex.withLock {
             writeCachedList(id, rawContent)
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updatedList = current.adBlockerSubscriptions + newSub
             settingsRepository.setAdBlockerSubscriptions(updatedList)
             compileAndApplyLocked(updatedList, current.adBlockerManualRules)
@@ -105,7 +105,7 @@ class AdBlockFilterManager(
 
     suspend fun setSubscriptionEnabled(id: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updated = current.adBlockerSubscriptions.map { sub ->
                 if (sub.id == id) sub.copy(enabled = enabled) else sub
             }
@@ -116,7 +116,7 @@ class AdBlockFilterManager(
 
     suspend fun deleteSubscription(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updated = current.adBlockerSubscriptions.filterNot { it.id == id }
             settingsRepository.setAdBlockerSubscriptions(updated)
             runCatching { cacheFileFor(id).delete() }
@@ -125,7 +125,7 @@ class AdBlockFilterManager(
     }
 
     suspend fun refreshSubscription(id: String): SubscriptionOperationResult = withContext(Dispatchers.IO) {
-        val target = settingsRepository.currentSettings.adBlockerSubscriptions.firstOrNull { it.id == id }
+        val target = settingsRepository.readCurrentSettings().adBlockerSubscriptions.firstOrNull { it.id == id }
             ?: return@withContext SubscriptionOperationResult.Failure("Filter list not found")
 
         val downloadResult = runCatching { downloadFilterText(target.url) }
@@ -144,7 +144,7 @@ class AdBlockFilterManager(
 
         mutex.withLock {
             writeCachedList(target.id, rawContent)
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updatedList = current.adBlockerSubscriptions.map { sub ->
                 if (sub.id == target.id) updatedSub else sub
             }
@@ -156,7 +156,7 @@ class AdBlockFilterManager(
     }
 
     suspend fun refreshAllSubscriptions(): RefreshAllResult = withContext(Dispatchers.IO) {
-        val subs = settingsRepository.currentSettings.adBlockerSubscriptions
+        val subs = settingsRepository.readCurrentSettings().adBlockerSubscriptions
         if (subs.isEmpty()) {
             return@withContext RefreshAllResult(updatedCount = 0, failedCount = 0, totalRuleCount = 0)
         }
@@ -188,7 +188,7 @@ class AdBlockFilterManager(
             for ((id, pair) in refreshedById) {
                 writeCachedList(id, pair.second)
             }
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updatedList = current.adBlockerSubscriptions.map { sub ->
                 refreshedById[sub.id]?.first ?: sub
             }
@@ -206,7 +206,7 @@ class AdBlockFilterManager(
     suspend fun addManualRule(rawInput: String): String? = withContext(Dispatchers.IO) {
         val normalized = AdBlockRuleParser.normalizeManualRule(rawInput) ?: return@withContext null
         mutex.withLock {
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updated = (current.adBlockerManualRules + normalized).distinct()
             settingsRepository.setAdBlockerManualRules(updated)
             compileAndApplyLocked(current.adBlockerSubscriptions, updated)
@@ -216,7 +216,7 @@ class AdBlockFilterManager(
 
     suspend fun removeManualRule(rule: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val current = settingsRepository.currentSettings
+            val current = settingsRepository.readCurrentSettings()
             val updated = current.adBlockerManualRules.filterNot { it == rule }
             settingsRepository.setAdBlockerManualRules(updated)
             compileAndApplyLocked(current.adBlockerSubscriptions, updated)

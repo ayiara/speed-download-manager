@@ -10,8 +10,10 @@ import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -322,5 +325,120 @@ class SafFolderRoutingTest {
         assertEquals("Downloads", result.actualRelativePath)
 
         settingsRepo.clearCustomDownloadFolder()
+    }
+
+    @Test
+    fun exportToPublicDownloads_handlesMultiLevelCollisionSuffixingAndFlatSafRoot() = runBlocking {
+        val settingsRepo = SettingsRepository(app)
+        try {
+            settingsRepo.setAutoCategorizeFolders(false)
+            val fakeTreeUri = "content://com.android.externalstorage.documents/tree/primary%3AFlatRoot"
+            settingsRepo.setCustomDownloadFolder(fakeTreeUri, "FlatRoot")
+            withTimeout(5.seconds) {
+                settingsRepo.settingsFlow.first {
+                    !it.autoCategorizeFolders && it.customDownloadTreeUri == fakeTreeUri
+                }
+            }
+
+            // Seed file.zip directly in SAF root
+            File(safRootDir, "file.zip").writeText("v0-original")
+
+            val exporter = FileExporter(
+                settingsRepository = settingsRepo,
+                safTreeResolver = { _, _ -> DocumentFile.fromFile(safRootDir) }
+            )
+
+            val temp1 = File(tempWorkspaceDir, "dl1.part").apply { writeText("v1-second") }
+            val export1 = exporter.exportToPublicDownloads(
+                context = app,
+                tempFile = temp1,
+                fileName = "file.zip",
+                mimeType = "application/zip",
+                targetSubdir = null
+            )
+            assertFalse(export1.usedSafFallback)
+            assertEquals("file (1).zip", export1.actualFileName)
+            assertEquals("FlatRoot", export1.actualRelativePath)
+            assertEquals("v1-second", File(safRootDir, "file (1).zip").readText())
+
+            val temp2 = File(tempWorkspaceDir, "dl2.part").apply { writeText("v2-third") }
+            val export2 = exporter.exportToPublicDownloads(
+                context = app,
+                tempFile = temp2,
+                fileName = "file.zip",
+                mimeType = "application/zip",
+                targetSubdir = null
+            )
+            assertFalse(export2.usedSafFallback)
+            assertEquals("file (2).zip", export2.actualFileName)
+            assertEquals("FlatRoot", export2.actualRelativePath)
+            assertEquals("v2-third", File(safRootDir, "file (2).zip").readText())
+            assertEquals("v0-original", File(safRootDir, "file.zip").readText())
+        } finally {
+            settingsRepo.clearCustomDownloadFolder()
+        }
+    }
+
+    @Test
+    fun exportToPublicDownloads_manualOverrideWinsOverAutoCategorizeInsideSafAndNullUriUsesMediaStore() = runBlocking {
+        val settingsRepo = SettingsRepository(app)
+        try {
+            settingsRepo.setAutoCategorizeFolders(true)
+            val fakeTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ASafOverride"
+            settingsRepo.setCustomDownloadFolder(fakeTreeUri, "SafOverride")
+            withTimeout(5.seconds) {
+                settingsRepo.settingsFlow.first {
+                    it.autoCategorizeFolders && it.customDownloadTreeUri == fakeTreeUri
+                }
+            }
+
+            val exporter = FileExporter(
+                settingsRepository = settingsRepo,
+                safTreeResolver = { _, _ -> DocumentFile.fromFile(safRootDir) },
+                mediaStoreExporterOverride = { _, tempFile, fileName, _, relPath, category, targetSubdir ->
+                    tempFile.delete()
+                    ExportedFileInfo(
+                        uriString = "content://media/external/downloads/2001",
+                        actualFileName = fileName,
+                        actualRelativePath = FileExporter.formatDisplayRelativePath(relPath),
+                        category = category,
+                        targetSubdir = targetSubdir
+                    )
+                }
+            )
+
+            // Manual override to Archives wins over .mp4 auto-categorize Video inside SAF
+            val tempOverride = File(tempWorkspaceDir, "override.part").apply { writeText("override-video") }
+            val overrideResult = exporter.exportToPublicDownloads(
+                context = app,
+                tempFile = tempOverride,
+                fileName = "clip.mp4",
+                mimeType = "video/mp4",
+                targetSubdir = FileCategoryMapper.buildTargetSubdir(FileCategory.ARCHIVES)
+            )
+            assertFalse(overrideResult.usedSafFallback)
+            assertEquals("SafOverride/Archives", overrideResult.actualRelativePath)
+            assertTrue(File(File(safRootDir, "Archives"), "clip.mp4").exists())
+            assertFalse(File(File(safRootDir, "Video"), "clip.mp4").exists())
+
+            // Null customDownloadTreeUri routes straight to MediaStore without fallback flag
+            settingsRepo.clearCustomDownloadFolder()
+            withTimeout(5.seconds) {
+                settingsRepo.settingsFlow.first { it.customDownloadTreeUri == null }
+            }
+            val tempNull = File(tempWorkspaceDir, "null_saf.part").apply { writeText("mediastore-direct") }
+            val nullResult = exporter.exportToPublicDownloads(
+                context = app,
+                tempFile = tempNull,
+                fileName = "song.mp3",
+                mimeType = "audio/mpeg",
+                targetSubdir = null
+            )
+            assertFalse(nullResult.usedSafFallback)
+            assertNull(nullResult.safFallbackReason)
+            assertEquals("Downloads/SpeedDownloadManager/Audio", nullResult.actualRelativePath)
+        } finally {
+            settingsRepo.clearCustomDownloadFolder()
+        }
     }
 }

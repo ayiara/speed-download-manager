@@ -144,25 +144,50 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
+        @Volatile
+        private var instanceDbPath: String? = null
+
         fun getInstance(context: Context): AppDatabase {
-            return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    DATABASE_NAME
-                )
-                    .addMigrations(
-                        MIGRATION_1_2,
-                        MIGRATION_2_3,
-                        MIGRATION_3_4,
-                        MIGRATION_4_5,
-                        MIGRATION_5_6,
-                        MIGRATION_6_7,
-                        MIGRATION_7_8,
-                        MIGRATION_8_9
+            val appContext = context.applicationContext
+            val targetPath = appContext.getDatabasePath(DATABASE_NAME).absolutePath
+            val existing = instance
+            if (existing != null && instanceDbPath == targetPath) {
+                return existing
+            }
+            return synchronized(this) {
+                val current = instance
+                if (current != null && instanceDbPath == targetPath) {
+                    current
+                } else {
+                    Room.databaseBuilder(
+                        appContext,
+                        AppDatabase::class.java,
+                        DATABASE_NAME
                     )
-                    .build()
-                    .also { instance = it }
+                        .addMigrations(
+                            MIGRATION_1_2,
+                            MIGRATION_2_3,
+                            MIGRATION_3_4,
+                            MIGRATION_4_5,
+                            MIGRATION_5_6,
+                            MIGRATION_6_7,
+                            MIGRATION_7_8,
+                            MIGRATION_8_9
+                        )
+                        .build()
+                        .also {
+                            instance = it
+                            instanceDbPath = targetPath
+                        }
+                }
+            }
+        }
+
+        internal fun resetForTesting() {
+            synchronized(this) {
+                instance?.close()
+                instance = null
+                instanceDbPath = null
             }
         }
     }

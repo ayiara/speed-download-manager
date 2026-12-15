@@ -33,6 +33,7 @@ object SettingsHighlightKeys {
     const val LOW_BATTERY = "low_battery"
     const val BATTERY_OPTIMIZATION = "battery_optimization"
     const val THEME = "theme"
+    const val AMOLED_BLACK = "amoled_black"
     const val DYNAMIC_COLOR = "dynamic_color"
     const val LANGUAGE = "language"
     const val ADBLOCK_DEFAULT = "adblock_default"
@@ -127,6 +128,13 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         categoryTitleRes = R.string.settings_hub_appearance_title,
         destination = SettingsDestination.APPEARANCE_LANGUAGE,
         keywords = listOf("theme", "tema", "dark", "gelap", "light", "terang", "mode", "appearance", "tampilan", "system", "sistem")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.AMOLED_BLACK,
+        titleRes = R.string.settings_amoled_black,
+        categoryTitleRes = R.string.settings_hub_appearance_title,
+        destination = SettingsDestination.APPEARANCE_LANGUAGE,
+        keywords = listOf("amoled", "oled", "black", "hitam", "pekat", "pure black", "dark", "gelap", "theme", "tema", "battery", "baterai")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.DYNAMIC_COLOR,

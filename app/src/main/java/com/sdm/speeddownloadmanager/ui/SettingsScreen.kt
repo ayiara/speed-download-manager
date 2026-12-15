@@ -405,6 +405,7 @@ fun SettingsRoute(
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onThemeModeChange = viewModel::setThemeMode,
+                                    onAmoledBlackChange = viewModel::setAmoledBlack,
                                     onUseDynamicColorChange = viewModel::setUseDynamicColor,
                                     onAppLanguageChange = { lang ->
                                         viewModel.setAppLanguage(lang, activity)

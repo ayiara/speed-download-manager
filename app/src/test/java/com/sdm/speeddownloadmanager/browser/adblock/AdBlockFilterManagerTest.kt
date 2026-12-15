@@ -216,4 +216,92 @@ class AdBlockFilterManagerTest {
         assertFalse(File(tempListsDir, "${sub.id}.txt").exists())
         assertFalse(AdBlocker.shouldBlockResource("https://sub.custom-ad.test/a.js"))
     }
+
+    @Test
+    fun filterManager_httpErrorAndStreamingOverflow_doNotCorruptExistingCachedRules() = kotlinx.coroutines.runBlocking {
+        val settingsRepo = SettingsRepository(app)
+        val mode = java.util.concurrent.atomic.AtomicReference("valid")
+
+        val validBody = """
+            ! Initial valid filter list
+            ||cached-ad.example.com^
+            0.0.0.0 cached-tracker.example.com
+        """.trimIndent()
+
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                when (mode.get()) {
+                    "valid" -> Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(validBody.toResponseBody("text/plain".toMediaType()))
+                        .build()
+                    "http_500" -> Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(500)
+                        .message("Internal Server Error")
+                        .body("server error".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                    else -> {
+                        // Oversized streaming payload without Content-Length header
+                        val oversizedBytes = ByteArray((AdBlockFilterManager.MAX_FILTER_LIST_BYTES + 4096L).toInt()) { 'a'.code.toByte() }
+                        Response.Builder()
+                            .request(chain.request())
+                            .protocol(Protocol.HTTP_1_1)
+                            .code(200)
+                            .message("OK")
+                            .body(oversizedBytes.toResponseBody("text/plain".toMediaType()))
+                            .build()
+                    }
+                }
+            }
+            .build()
+
+        val manager = AdBlockFilterManager(
+            context = app,
+            settingsRepository = settingsRepo,
+            clientProvider = { fakeClient },
+            listsDir = tempListsDir
+        )
+
+        try {
+            val added = manager.addSubscription("Stable List", "https://filters.example.com/stable.txt")
+            assertTrue(added is SubscriptionOperationResult.Success)
+            val sub = (added as SubscriptionOperationResult.Success).subscription
+            val cacheFile = File(tempListsDir, "${sub.id}.txt")
+            assertTrue(cacheFile.exists())
+            assertTrue(AdBlocker.shouldBlockResource("https://sub.cached-ad.example.com/banner.js"))
+
+            // 1. Remote server returns HTTP 500 during refresh -> failure returned, cached rules untouched
+            mode.set("http_500")
+            val httpErrResult = manager.refreshSubscription(sub.id)
+            assertTrue("Expected Failure on HTTP 500, got $httpErrResult", httpErrResult is SubscriptionOperationResult.Failure)
+            assertEquals(validBody, cacheFile.readText())
+            assertTrue(AdBlocker.shouldBlockResource("https://sub.cached-ad.example.com/banner.js"))
+
+            // 2. Remote server streams > 5 MB body without Content-Length -> failure returned, cached rules untouched
+            mode.set("stream_overflow")
+            val overflowResult = manager.refreshSubscription(sub.id)
+            assertTrue("Expected Failure on >5MB stream, got $overflowResult", overflowResult is SubscriptionOperationResult.Failure)
+            assertEquals(validBody, cacheFile.readText())
+            assertTrue(AdBlocker.shouldBlockResource("https://sub.cached-ad.example.com/banner.js"))
+
+            // 3. Rapid back-to-back manual rule additions must not clobber earlier writes
+            val addedBlockRule = manager.addManualRule("||manual-only.example.test^")
+            val addedAllowRule = manager.addManualRule("@@||safe.manual-only.example.test^")
+            assertEquals("||manual-only.example.test^", addedBlockRule)
+            assertEquals("@@||safe.manual-only.example.test^", addedAllowRule)
+            assertTrue(AdBlocker.shouldBlockResource("https://ads.manual-only.example.test/x.js"))
+            assertFalse(AdBlocker.shouldBlockResource("https://safe.manual-only.example.test/ok.js"))
+            manager.removeManualRule("||manual-only.example.test^")
+            manager.removeManualRule("@@||safe.manual-only.example.test^")
+            assertFalse(AdBlocker.shouldBlockResource("https://ads.manual-only.example.test/x.js"))
+        } finally {
+            settingsRepo.setAdBlockerSubscriptions(emptyList())
+            settingsRepo.setAdBlockerManualRules(emptyList())
+        }
+    }
 }

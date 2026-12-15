@@ -8,12 +8,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
+import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
+import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
+import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
 import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
@@ -27,9 +33,12 @@ import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import com.sdm.speeddownloadmanager.util.ShareIntentParser
+import com.sdm.speeddownloadmanager.util.SubtitleConverter
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +48,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 enum class MainNavigationTab(@param:StringRes val labelRes: Int) {
     DOWNLOADS(R.string.nav_downloads),
@@ -82,6 +93,9 @@ enum class DownloadCategoryFilter(@param:StringRes val labelRes: Int) {
         ): DownloadCategoryFilter {
             FileCategory.fromFolderName(storedCategory)?.let { return fromFileCategory(it) }
             if (downloadType == DownloadType.HLS) return VIDEO
+            if (downloadType == DownloadType.DASH) {
+                return if (fileName.endsWith(".m4a", ignoreCase = true)) AUDIO else VIDEO
+            }
             return fromFileCategory(FileCategoryMapper.resolveCategory(fileName, mimeType))
         }
     }
@@ -114,6 +128,7 @@ data class DownloadItemUiModel(
     val totalSegments: Int,
     val completedSegments: Int,
     val speedBytesPerSec: Long,
+    val peakSpeedBytesPerSec: Long = 0L,
     val etaSeconds: Long?,
     val errorMessage: String?,
     val exportedUri: String?,
@@ -126,7 +141,9 @@ data class DownloadItemUiModel(
     val trimEndSec: Double? = null,
     val remoteZipEntryName: String? = null,
     val chunkProgresses: List<Float> = emptyList(),
+    val threadBlocks: List<ThreadBlockProgress> = emptyList(),
     val speedHistoryBps: List<Long> = emptyList(),
+    val mergeProgressPercent: Int? = null,
     val category: DownloadCategoryFilter = DownloadCategoryFilter.classify(
         fileName = fileName,
         mimeType = mimeType,
@@ -136,8 +153,8 @@ data class DownloadItemUiModel(
     val percent: Int
         get() = when {
             status == DownloadStatus.COMPLETED -> 100
-            status == DownloadStatus.MERGING -> 100
-            downloadType == DownloadType.HLS -> {
+            status == DownloadStatus.MERGING -> (mergeProgressPercent ?: 0).coerceIn(0, 100)
+            downloadType == DownloadType.HLS || downloadType == DownloadType.DASH -> {
                 if (totalSegments > 0) {
                     ((completedSegments * 100L) / totalSegments.toLong()).toInt().coerceIn(0, 100)
                 } else {
@@ -151,8 +168,8 @@ data class DownloadItemUiModel(
     val progressFraction: Float?
         get() = when {
             status == DownloadStatus.COMPLETED -> 1f
-            status == DownloadStatus.MERGING -> null
-            downloadType == DownloadType.HLS -> {
+            status == DownloadStatus.MERGING -> mergeProgressPercent?.let { (it / 100f).coerceIn(0f, 1f) }
+            downloadType == DownloadType.HLS || downloadType == DownloadType.DASH -> {
                 if (totalSegments > 0) {
                     (completedSegments.toFloat() / totalSegments.toFloat()).coerceIn(0f, 1f)
                 } else {
@@ -202,6 +219,7 @@ data class DownloadListUiState(
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
+    val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
@@ -237,6 +255,7 @@ private data class LocalUiFlags(
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
+    val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
@@ -250,6 +269,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private val repository = app.repository
     private val settingsRepository = app.settingsRepository
     private val hlsPlaylistParser = app.hlsPlaylistParser
+    private val dashManifestParser = app.dashManifestParser
     private val remoteZipInspector = app.remoteZipInspector
 
     private val _activeMainTab = MutableStateFlow(MainNavigationTab.DOWNLOADS)
@@ -265,6 +285,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     private val dismissedClipboardUrls = mutableSetOf<String>()
     private val sessionAddedUrls = mutableSetOf<String>()
     private var hlsInspectJob: Job? = null
+    private var dashInspectJob: Job? = null
     private var zipPeekJob: Job? = null
     private var lastGlobalSpeedSampleMs = 0L
     private var lastNonZeroSpeedLimitKBps: Int = DEFAULT_QUICK_SPEED_LIMIT_KBPS
@@ -446,6 +467,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             isBatchDialogVisible = flags.isBatchDialogVisible,
             isScheduleDialogVisible = flags.isScheduleDialogVisible,
             hlsDialogState = flags.hlsDialogState,
+            dashDialogState = flags.dashDialogState,
             zipPeekState = flags.zipPeekState,
             reAuthTarget = flags.reAuthTarget,
             clipboardBannerUrl = effectiveClipboardUrl,
@@ -566,6 +588,10 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                         val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
                         if (hlsDir.exists()) hlsDir.deleteRecursively()
                     }
+                    runCatching {
+                        val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
+                        if (dashDir.exists()) dashDir.deleteRecursively()
+                    }
                     repository.deleteTask(taskId)
                 }
                 deletedCount++
@@ -616,18 +642,36 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun requestDownload(prefilledRequest: PrefilledDownloadRequest) {
         val cleanUrl = prefilledRequest.url.trim()
         val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
-        if (HlsPlaylistParser.isHlsUrl(cleanUrl)) {
-            inspectHlsPlaylist(
-                url = cleanUrl,
-                suggestedFileName = prefilledRequest.suggestedFileName,
-                initialThreadCount = defaultThreads,
-                cookie = prefilledRequest.cookie,
-                referer = prefilledRequest.referer,
-                userAgent = prefilledRequest.userAgent,
-                sourcePageUrl = prefilledRequest.sourcePageUrl
-            )
-        } else {
-            openAddDialog(prefilledRequest)
+        when {
+            prefilledRequest.detectedType == DetectedMediaType.HLS ||
+                HlsPlaylistParser.isHlsUrl(cleanUrl) -> {
+                inspectHlsPlaylist(
+                    url = cleanUrl,
+                    suggestedFileName = prefilledRequest.suggestedFileName,
+                    initialThreadCount = defaultThreads,
+                    cookie = prefilledRequest.cookie,
+                    referer = prefilledRequest.referer,
+                    userAgent = prefilledRequest.userAgent,
+                    customHeadersJson = prefilledRequest.customHeadersJson,
+                    sourcePageUrl = prefilledRequest.sourcePageUrl
+                )
+            }
+            prefilledRequest.detectedType == DetectedMediaType.DASH ||
+                DashManifestParser.isDashUrl(cleanUrl) -> {
+                inspectDashManifest(
+                    url = cleanUrl,
+                    suggestedFileName = prefilledRequest.suggestedFileName,
+                    initialThreadCount = defaultThreads,
+                    cookie = prefilledRequest.cookie,
+                    referer = prefilledRequest.referer,
+                    userAgent = prefilledRequest.userAgent,
+                    customHeadersJson = prefilledRequest.customHeadersJson,
+                    sourcePageUrl = prefilledRequest.sourcePageUrl
+                )
+            }
+            else -> {
+                openAddDialog(prefilledRequest)
+            }
         }
     }
 
@@ -1005,6 +1049,31 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        if (DashManifestParser.isDashUrl(cleanUrl)) {
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null,
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    }
+                )
+            }
+            inspectDashManifest(
+                url = cleanUrl,
+                suggestedFileName = customFileName,
+                initialThreadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                customHeadersJson = normalizedHeadersJson,
+                sourcePageUrl = sourcePageUrl
+            )
+            return
+        }
+
         sessionAddedUrls.add(cleanUrl)
         dismissedClipboardUrls.add(cleanUrl)
 
@@ -1063,7 +1132,11 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             validUrls.forEach { url ->
                 sessionAddedUrls.add(url)
                 dismissedClipboardUrls.add(url)
-                val type = if (HlsPlaylistParser.isHlsUrl(url)) DownloadType.HLS else DownloadType.DIRECT
+                val type = when {
+                    HlsPlaylistParser.isHlsUrl(url) -> DownloadType.HLS
+                    DashManifestParser.isDashUrl(url) -> DownloadType.DASH
+                    else -> DownloadType.DIRECT
+                }
                 val id = repository.createTask(
                     url = url,
                     customFileName = null,
@@ -1119,11 +1192,14 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             valid.forEach { req ->
                 sessionAddedUrls.add(req.url)
                 dismissedClipboardUrls.add(req.url)
-                val isHls = HlsPlaylistParser.isHlsUrl(req.url)
-                val resolvedName = if (isHls) {
-                    resolveInitialMp4Name(req.suggestedFileName, req.url)
-                } else {
-                    req.suggestedFileName
+                val isHls = req.detectedType == DetectedMediaType.HLS ||
+                    HlsPlaylistParser.isHlsUrl(req.url)
+                val isDash = req.detectedType == DetectedMediaType.DASH ||
+                    DashManifestParser.isDashUrl(req.url)
+                val resolvedName = when {
+                    isHls -> resolveInitialMp4Name(req.suggestedFileName, req.url)
+                    isDash -> resolveInitialDashName(req.suggestedFileName, req.url)
+                    else -> req.suggestedFileName
                 }
                 repository.createTask(
                     url = req.url,
@@ -1132,7 +1208,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     cookie = req.cookie,
                     referer = req.referer,
                     userAgent = req.userAgent,
-                    downloadType = if (isHls) DownloadType.HLS else DownloadType.DIRECT,
+                    customHeadersJson = req.customHeadersJson,
+                    downloadType = when {
+                        isHls -> DownloadType.HLS
+                        isDash -> DownloadType.DASH
+                        else -> DownloadType.DIRECT
+                    },
                     sourcePageUrl = req.sourcePageUrl
                 )
             }
@@ -1569,10 +1650,351 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
                     if (hlsDir.exists()) hlsDir.deleteRecursively()
                 }
+                runCatching {
+                    val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
+                    if (dashDir.exists()) dashDir.deleteRecursively()
+                }
                 repository.deleteTask(taskId)
             }
             showSnackbar(app.getString(R.string.msg_task_deleted))
         }
+    }
+
+    // =========================================================================
+    // MPEG-DASH (.mpd) Inspection & Subtitle VTT -> SRT Conversion Download
+    // =========================================================================
+
+    fun dismissDashDialog() {
+        dashInspectJob?.cancel()
+        dashInspectJob = null
+        localFlags.update { it.copy(dashDialogState = null) }
+    }
+
+    fun inspectDashManifest(
+        url: String,
+        suggestedFileName: String? = null,
+        initialThreadCount: Int = settingsRepository.currentSettings.defaultThreadCount,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        customHeadersJson: String = "",
+        sourcePageUrl: String? = null
+    ) {
+        val cleanUrl = url.trim()
+        val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
+        val parsedCustomHeaders = CustomHeadersParser.parseJson(normalizedHeadersJson)
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        dashInspectJob?.cancel()
+        localFlags.update {
+            it.copy(
+                isAddDialogVisible = false,
+                prefilledAddRequest = null,
+                dashDialogState = DashDialogState.Loading(url = cleanUrl)
+            )
+        }
+
+        val defaultMp4Name = resolveInitialDashName(suggestedFileName, cleanUrl)
+        val clampedThreads = initialThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+
+        dashInspectJob = viewModelScope.launch {
+            try {
+                val manifest = dashManifestParser.fetchAndParse(
+                    url = cleanUrl,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    customHeaders = parsedCustomHeaders
+                )
+
+                when {
+                    manifest.isLiveStream -> {
+                        localFlags.update {
+                            it.copy(
+                                dashDialogState = DashDialogState.Error(
+                                    url = cleanUrl,
+                                    message = app.getString(R.string.dash_live_unsupported_title),
+                                    isLiveStream = true
+                                )
+                            )
+                        }
+                    }
+
+                    manifest.isDrmProtected || !manifest.hasPlayableTracks -> {
+                        val schemes = manifest.drmSchemes.joinToString(", ")
+                        val message = when {
+                            manifest.isDrmProtected && schemes.isNotEmpty() ->
+                                app.getString(R.string.error_dash_drm_unsupported_schemes, schemes)
+                            manifest.isDrmProtected ->
+                                app.getString(R.string.error_dash_drm_unsupported)
+                            else ->
+                                app.getString(R.string.error_dash_no_segments)
+                        }
+                        localFlags.update {
+                            it.copy(
+                                dashDialogState = DashDialogState.Error(
+                                    url = cleanUrl,
+                                    message = message,
+                                    isDrmProtected = manifest.isDrmProtected
+                                )
+                            )
+                        }
+                    }
+
+                    else -> {
+                        localFlags.update {
+                            it.copy(
+                                dashDialogState = DashDialogState.Ready(
+                                    originalUrl = cleanUrl,
+                                    manifest = manifest,
+                                    initialFileName = defaultMp4Name,
+                                    initialThreadCount = clampedThreads,
+                                    cookie = cookie,
+                                    referer = referer,
+                                    userAgent = userAgent,
+                                    customHeadersJson = normalizedHeadersJson,
+                                    sourcePageUrl = sourcePageUrl
+                                )
+                            )
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                localFlags.update {
+                    it.copy(
+                        dashDialogState = DashDialogState.Error(
+                            url = cleanUrl,
+                            message = e.message ?: app.getString(R.string.dash_error_title)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmDashDownload(
+        manifestUrl: String,
+        selectedVideoTrackId: String?,
+        selectedAudioTrackId: String?,
+        fileName: String,
+        threadCount: Int,
+        knownTotalSegments: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String? = null
+    ) {
+        val cleanUrl = manifestUrl.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        val readyState = localFlags.value.dashDialogState as? DashDialogState.Ready
+        val customHeadersJson = readyState?.customHeadersJson.orEmpty()
+        val encodedTrackSelection = DashTrackSelection(
+            videoTrackId = selectedVideoTrackId?.takeIf { it.isNotBlank() },
+            audioTrackId = selectedAudioTrackId?.takeIf { it.isNotBlank() }
+        ).encode()
+
+        dashInspectJob?.cancel()
+        dashInspectJob = viewModelScope.launch {
+            localFlags.update { current ->
+                val ready = current.dashDialogState as? DashDialogState.Ready
+                if (ready != null) {
+                    current.copy(dashDialogState = ready.copy(isConfirming = true))
+                } else {
+                    current
+                }
+            }
+            try {
+                sessionAddedUrls.add(cleanUrl)
+                dismissedClipboardUrls.add(cleanUrl)
+                readyState?.originalUrl?.let { orig ->
+                    sessionAddedUrls.add(orig)
+                    dismissedClipboardUrls.add(orig)
+                }
+
+                val isAudioOnly = selectedVideoTrackId.isNullOrBlank() && !selectedAudioTrackId.isNullOrBlank()
+                val taskId = repository.createTask(
+                    url = cleanUrl,
+                    customFileName = fileName,
+                    threadCount = threadCount,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    customHeadersJson = customHeadersJson,
+                    downloadType = DownloadType.DASH,
+                    totalSegments = knownTotalSegments.coerceAtLeast(0),
+                    audioPlaylistUrl = encodedTrackSelection,
+                    sourcePageUrl = sourcePageUrl,
+                    category = if (isAudioOnly) FileCategory.AUDIO.folderName else FileCategory.VIDEO.folderName
+                )
+
+                localFlags.update { current ->
+                    current.copy(
+                        dashDialogState = null,
+                        snackbarEvent = if (_activeMainTab.value == MainNavigationTab.BROWSER) {
+                            createSnackbarEvent(app.getString(R.string.msg_dash_added_to_queue))
+                        } else {
+                            current.snackbarEvent
+                        }
+                    )
+                }
+                DownloadForegroundService.startOrResume(app, taskId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                localFlags.update {
+                    it.copy(
+                        dashDialogState = DashDialogState.Error(
+                            url = cleanUrl,
+                            message = e.message ?: app.getString(R.string.dash_error_title)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches a WebVTT (`.vtt`) subtitle using the app's configured OkHttp client (inheriting
+     * proxy & session headers), converts it to strict `.srt` via [SubtitleConverter.convertVttToSrt],
+     * exports via [FileExporter] (Documents / SAF folder), and logs it as a completed download task.
+     */
+    fun downloadSubtitleAsSrt(item: DetectedMediaItem) {
+        val cleanUrl = item.url.trim()
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        viewModelScope.launch {
+            var tempFile: File? = null
+            try {
+                val (srtBytes, srtFileName) = withContext(Dispatchers.IO) {
+                    val client = app.okHttpClientProvider.resolveClient()
+                    val effectiveUa = item.userAgent.trim().ifEmpty {
+                        BrowserUserAgentProvider.getMobileUserAgent()
+                    }
+                    val reqBuilder = Request.Builder()
+                        .url(cleanUrl)
+                        .get()
+                        .header("User-Agent", effectiveUa)
+                    item.cookie?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        reqBuilder.header("Cookie", it)
+                    }
+                    item.referer?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                        reqBuilder.header("Referer", it)
+                    }
+                    CustomHeadersParser.applyToRequestBuilder(
+                        reqBuilder,
+                        item.headers,
+                        skipProtectedHeaders = true
+                    )
+
+                    val vttBody = client.newCall(reqBuilder.build()).execute().use { res ->
+                        if (!res.isSuccessful) {
+                            throw IOException("HTTP ${res.code}")
+                        }
+                        res.body?.string() ?: throw IOException("Empty subtitle response")
+                    }
+
+                    val srtText = SubtitleConverter.convertVttToSrt(vttBody)
+                    if (srtText.isBlank()) {
+                        throw IOException(app.getString(R.string.msg_subtitle_empty_cues))
+                    }
+
+                    val targetName = DownloadRepository.sanitizeFileName(
+                        SubtitleConverter.toSrtFileName(item.downloadFileName)
+                    )
+                    val encoded = srtText.toByteArray(Charsets.UTF_8)
+                    encoded to targetName
+                }
+
+                val taskId = repository.createTask(
+                    url = cleanUrl,
+                    customFileName = srtFileName,
+                    threadCount = 1,
+                    cookie = item.cookie,
+                    referer = item.referer,
+                    userAgent = item.userAgent,
+                    customHeadersJson = item.toCustomHeadersJson(),
+                    downloadType = DownloadType.DIRECT,
+                    category = FileCategory.DOCUMENTS.folderName
+                )
+
+                val exportInfo = withContext(Dispatchers.IO) {
+                    val tmp = app.fileExporter.createTempFile(app, taskId, srtFileName)
+                    tempFile = tmp
+                    tmp.writeBytes(srtBytes)
+                    app.fileExporter.exportToPublicDownloads(
+                        context = app,
+                        tempFile = tmp,
+                        fileName = srtFileName,
+                        mimeType = "application/x-subrip"
+                    )
+                }
+
+                repository.updateTaskFileNameAndMime(
+                    taskId = taskId,
+                    fileName = exportInfo.actualFileName,
+                    mimeType = "application/x-subrip"
+                )
+                repository.markTaskCompleted(
+                    taskId = taskId,
+                    downloadedBytes = srtBytes.size.toLong(),
+                    totalBytes = srtBytes.size.toLong(),
+                    exportedUri = exportInfo.uriString,
+                    fileName = exportInfo.actualFileName,
+                    exportedRelativePath = exportInfo.actualRelativePath,
+                    category = exportInfo.category,
+                    targetSubdir = exportInfo.targetSubdir
+                )
+                showSnackbar(app.getString(R.string.msg_subtitle_srt_saved, exportInfo.actualFileName))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                showSnackbar(
+                    app.getString(
+                        R.string.msg_subtitle_srt_failed,
+                        e.message ?: "Unknown error"
+                    )
+                )
+            } finally {
+                runCatching {
+                    tempFile?.takeIf { it.exists() }?.delete()
+                }
+            }
+        }
+    }
+
+    private fun resolveInitialDashName(suggestedFileName: String?, url: String): String {
+        val cleaned = suggestedFileName
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.replace(
+                Regex("\\.(?:mpd|txt|jpg|jpeg|png|gif|webp|html|htm|json|bin|php)$", RegexOption.IGNORE_CASE),
+                ""
+            )
+            ?.trim()
+        val genericNames = setOf("index", "master", "playlist", "manifest", "stream", "video", "dash", "mpd", "dash_stream")
+        if (!cleaned.isNullOrBlank() && cleaned.lowercase() !in genericNames) {
+            val sanitized = DownloadRepository.sanitizeFileName(cleaned)
+            return if (sanitized.endsWith(".mp4", ignoreCase = true) ||
+                sanitized.endsWith(".m4a", ignoreCase = true)
+            ) {
+                sanitized
+            } else {
+                "$sanitized.mp4"
+            }
+        }
+        return DownloadRepository.inferDashFileNameFromUrl(url)
     }
 
     fun showMessage(message: String) {
@@ -1590,9 +2012,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         val cleaned = suggestedFileName
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-            ?.replace(Regex("\\.m3u8?$", RegexOption.IGNORE_CASE), "")
+            ?.replace(
+                Regex("\\.(?:m3u8?|txt|jpg|jpeg|png|gif|webp|html|htm|json|bin|php)$", RegexOption.IGNORE_CASE),
+                ""
+            )
             ?.trim()
-        val genericNames = setOf("index", "master", "playlist", "manifest", "chunklist", "stream", "video", "hls")
+        val genericNames = setOf("index", "master", "playlist", "manifest", "chunklist", "stream", "video", "hls", "hls_stream")
         if (!cleaned.isNullOrBlank() && cleaned.lowercase() !in genericNames) {
             val sanitized = DownloadRepository.sanitizeFileName(cleaned)
             return if (sanitized.endsWith(".mp4", ignoreCase = true)) sanitized else "$sanitized.mp4"
@@ -1616,6 +2041,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             totalSegments = totalSegments,
             completedSegments = completedSegments,
             speedBytesPerSec = metrics?.speedBytesPerSec ?: 0L,
+            peakSpeedBytesPerSec = metrics?.peakSpeedBytesPerSec ?: 0L,
             etaSeconds = metrics?.etaSeconds,
             errorMessage = errorMessage,
             exportedUri = exportedUri,
@@ -1628,7 +2054,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             trimEndSec = trimEndSec,
             remoteZipEntryName = remoteZipEntryName,
             chunkProgresses = metrics?.chunkProgresses.orEmpty(),
+            threadBlocks = metrics?.threadBlocks.orEmpty(),
             speedHistoryBps = metrics?.speedHistoryBps.orEmpty(),
+            mergeProgressPercent = metrics?.mergeProgressPercent,
             category = DownloadCategoryFilter.classify(
                 fileName = fileName,
                 mimeType = mimeType,

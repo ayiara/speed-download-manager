@@ -9,9 +9,13 @@ import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.seconds
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -71,6 +76,7 @@ class BackupManagerTest {
             webDarkModeEnabled = true,
             soundOnComplete = false,
             themeMode = AppThemeMode.DARK,
+            amoledBlack = true,
             useDynamicColor = true,
             appLanguage = AppLanguage.INDONESIAN,
             notifyUpdates = false,
@@ -136,6 +142,7 @@ class BackupManagerTest {
         assertEquals(true, restored.webDarkModeEnabled)
         assertEquals(false, restored.soundOnComplete)
         assertEquals(AppThemeMode.DARK, restored.themeMode)
+        assertEquals(true, restored.amoledBlack)
         assertEquals(true, restored.useDynamicColor)
         assertEquals(AppLanguage.INDONESIAN, restored.appLanguage)
         assertEquals(false, restored.notifyUpdates)
@@ -307,5 +314,218 @@ class BackupManagerTest {
             "Expected sdm-backup-YYYYMMDD.json pattern, got $fileName",
             Regex("^sdm-backup-\\d{8}\\.json$").matches(fileName)
         )
+    }
+
+    @Test
+    fun fullStorageRoundTrip_exportsRestoresDataStoreBookmarksWhitelistAndFilterListsWithoutProxyPassword() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+
+        try {
+            // 1. Seed live DataStore settings (including AdBlock whitelist, manual rules, subscriptions, and proxyPassword)
+            settingsRepository.setDefaultThreadCount(12)
+            settingsRepository.setMaxConcurrentDownloads(4)
+            settingsRepository.setWifiOnly(true)
+            settingsRepository.addAdBlockerWhitelistDomain("trusted.example.com")
+            settingsRepository.addAdBlockerWhitelistDomain("news.example.org")
+            settingsRepository.setAdBlockerManualRules(listOf("||ads.local.test^", "@@||ok.local.test^"))
+            settingsRepository.setAdBlockerSubscriptions(
+                listOf(
+                    AdBlockSubscription(
+                        id = "sub_custom_1",
+                        name = "Custom Hosts",
+                        url = "https://filters.example.net/hosts.txt",
+                        enabled = true,
+                        ruleCount = 10,
+                        lastUpdatedEpochMs = 1_735_000_000_000L
+                    )
+                )
+            )
+            settingsRepository.setProxyConfig(
+                ProxyConfig(
+                    type = ProxyType.HTTP,
+                    host = "proxy.internal.test",
+                    port = 8888,
+                    username = "tester",
+                    password = "DoNotExportThisSecretPassword!"
+                )
+            )
+
+            // Wait for DataStore StateFlow to reflect seeded values
+            val seeded = withTimeout(5.seconds) {
+                settingsRepository.settingsFlow.first {
+                    it.defaultThreadCount == 12 &&
+                        it.proxyPassword == "DoNotExportThisSecretPassword!" &&
+                        it.adBlockerSubscriptions.size == 1
+                }
+            }
+
+            browserDao.upsertBookmark(
+                BookmarkEntity(title = "Docs", url = "https://docs.example.com", createdAt = 1_700_000_100_000L)
+            )
+            browserDao.upsertBookmark(
+                BookmarkEntity(title = "Repo", url = "https://code.example.com", createdAt = 1_700_000_200_000L)
+            )
+
+            // 2. Export JSON from live storage and assert proxyPassword is NEVER written
+            val exportedJson = BackupManager.serialize(
+                settings = seeded,
+                bookmarks = browserDao.getAllBookmarks(),
+                appVersion = "1.1.0"
+            )
+            assertFalse("proxyPassword key must never appear in backup JSON", exportedJson.contains("proxyPassword"))
+            assertFalse(
+                "Plaintext proxy password value must never appear in backup JSON",
+                exportedJson.contains("DoNotExportThisSecretPassword!")
+            )
+
+            // 3. Wipe/mutate live DataStore & Room bookmarks
+            settingsRepository.resetToDefaults()
+            withTimeout(5.seconds) {
+                settingsRepository.settingsFlow.first {
+                    it.defaultThreadCount == AppSettings.DEFAULT_THREAD_COUNT &&
+                        it.adBlockerWhitelistedDomains.isEmpty() &&
+                        it.adBlockerSubscriptions.isEmpty()
+                }
+            }
+            browserDao.deleteBookmarkByUrl("https://docs.example.com")
+            browserDao.deleteBookmarkByUrl("https://code.example.com")
+            assertTrue(browserDao.getAllBookmarks().isEmpty())
+
+            // 4. Parse and restore into live storage
+            val parsed = BackupManager.parse(exportedJson)
+            assertTrue(parsed is BackupParseResult.Success)
+            val payload = (parsed as BackupParseResult.Success).payload
+
+            val summary1 = BackupManager.restoreToStorage(
+                payload = payload,
+                settingsRepository = settingsRepository,
+                browserDao = browserDao
+            )
+            assertEquals(2, summary1.insertedBookmarksCount)
+            assertEquals(0, summary1.skippedBookmarksCount)
+
+            val restored = withTimeout(5.seconds) {
+                settingsRepository.settingsFlow.first {
+                    it.defaultThreadCount == 12 &&
+                        it.adBlockerWhitelistedDomains.contains("trusted.example.com") &&
+                        it.adBlockerSubscriptions.size == 1
+                }
+            }
+
+            assertEquals(12, restored.defaultThreadCount)
+            assertEquals(4, restored.maxConcurrentDownloads)
+            assertTrue(restored.wifiOnly)
+            assertEquals(setOf("trusted.example.com", "news.example.org"), restored.adBlockerWhitelistedDomains)
+            assertEquals(listOf("||ads.local.test^", "@@||ok.local.test^"), restored.adBlockerManualRules)
+            assertEquals(1, restored.adBlockerSubscriptions.size)
+            assertEquals("https://filters.example.net/hosts.txt", restored.adBlockerSubscriptions[0].url)
+            assertEquals(ProxyType.HTTP, restored.proxyType)
+            assertEquals("proxy.internal.test", restored.proxyHost)
+            assertEquals(8888, restored.proxyPort)
+            assertEquals("tester", restored.proxyUsername)
+            assertEquals("", restored.proxyPassword)
+
+            // 5. Re-importing the exact same backup must deduplicate bookmarks with zero duplicate rows
+            val summary2 = BackupManager.restoreToStorage(
+                payload = payload,
+                settingsRepository = settingsRepository,
+                browserDao = browserDao
+            )
+            assertEquals(0, summary2.insertedBookmarksCount)
+            assertEquals(2, summary2.skippedBookmarksCount)
+            assertEquals(2, browserDao.getAllBookmarks().size)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
+    }
+
+    @Test
+    fun corruptAndFutureSchemaPayloads_rejectWithoutPartialOverwriteOfExistingStorage() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+
+        try {
+            settingsRepository.setDefaultThreadCount(10)
+            settingsRepository.addAdBlockerWhitelistDomain("keepme.example.com")
+            withTimeout(5.seconds) {
+                settingsRepository.settingsFlow.first {
+                    it.defaultThreadCount == 10 &&
+                        it.adBlockerWhitelistedDomains.contains("keepme.example.com")
+                }
+            }
+            browserDao.upsertBookmark(
+                BookmarkEntity(title = "Keep Me", url = "https://keepme.example.com", createdAt = 1_700_000_000_000L)
+            )
+
+            // Attempt parsing corrupt JSON and unsupported future schemaVersion
+            val corruptResult = BackupManager.parse("""{"schemaVersion":1,"settings":{"defaultThreadCount":1},"bookmarks":[""")
+            assertTrue(corruptResult is BackupParseResult.InvalidFormat)
+
+            val futureResult = BackupManager.parse(
+                """{"schemaVersion":42,"settings":{"defaultThreadCount":1},"bookmarks":[{"title":"X","url":"https://x.test","createdAt":1}]}"""
+            )
+            assertTrue(futureResult is BackupParseResult.UnsupportedVersion)
+
+            // Verify existing DataStore & Room state is completely untouched
+            val current = settingsRepository.currentSettings
+            assertEquals(10, current.defaultThreadCount)
+            assertTrue(current.adBlockerWhitelistedDomains.contains("keepme.example.com"))
+            val storedBookmarks = browserDao.getAllBookmarks()
+            assertEquals(1, storedBookmarks.size)
+            assertEquals("https://keepme.example.com", storedBookmarks.single().url)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
+    }
+
+    @Test
+    fun legacyBackupWithoutAmoledBlackKey_defaultsToFalseAndPersistsCleanly() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+
+        try {
+            // Enable AMOLED black in live storage first
+            settingsRepository.setThemeMode(AppThemeMode.DARK)
+            settingsRepository.setAmoledBlack(true)
+            val beforeRestore = settingsRepository.readCurrentSettings()
+            assertEquals(AppThemeMode.DARK, beforeRestore.themeMode)
+            assertTrue(beforeRestore.amoledBlack)
+
+            // Parse an older schema v1 backup JSON that omits "amoledBlack"
+            val legacyBackupJson = """
+                {
+                  "schemaVersion": 1,
+                  "appVersion": "1.0.9",
+                  "exportedAtUtc": "2025-12-01T00:00:00Z",
+                  "settings": {
+                    "themeMode": "DARK",
+                    "useDynamicColor": true
+                  },
+                  "bookmarks": []
+                }
+            """.trimIndent()
+
+            val parseResult = BackupManager.parse(legacyBackupJson)
+            assertTrue(parseResult is BackupParseResult.Success)
+            val payload = (parseResult as BackupParseResult.Success).payload
+            assertEquals(AppThemeMode.DARK, payload.settings.themeMode)
+            assertTrue(payload.settings.useDynamicColor)
+            assertFalse(payload.settings.amoledBlack)
+            assertEquals(2, payload.presentSettingsCount)
+
+            // Restoring the legacy backup resets amoledBlack to its safe default (false)
+            BackupManager.restoreToStorage(
+                payload = payload,
+                settingsRepository = settingsRepository,
+                browserDao = browserDao
+            )
+            val afterRestore = settingsRepository.readCurrentSettings()
+            assertEquals(AppThemeMode.DARK, afterRestore.themeMode)
+            assertTrue(afterRestore.useDynamicColor)
+            assertFalse(afterRestore.amoledBlack)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
     }
 }

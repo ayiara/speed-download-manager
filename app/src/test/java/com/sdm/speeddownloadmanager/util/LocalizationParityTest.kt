@@ -41,6 +41,8 @@ class LocalizationParityTest {
             }
         }
 
+        val extraInIndonesian = idEntries.keys.filter { it !in enEntries }
+
         assertTrue(
             "Missing Indonesian translations in values-in/strings.xml: $missingKeys",
             missingKeys.isEmpty()
@@ -48,6 +50,10 @@ class LocalizationParityTest {
         assertTrue(
             "Empty Indonesian translations in values-in/strings.xml: $emptyKeys",
             emptyKeys.isEmpty()
+        )
+        assertTrue(
+            "Unexpected orphan keys in values-in/strings.xml not present in values/strings.xml: $extraInIndonesian",
+            extraInIndonesian.isEmpty()
         )
     }
 

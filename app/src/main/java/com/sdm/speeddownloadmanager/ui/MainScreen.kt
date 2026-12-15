@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
+import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
@@ -109,6 +110,7 @@ private data class MainDialogsState(
     val scheduledStartTimeMs: Long? = null,
     val wifiOnly: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
+    val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val refreshUrlTarget: DownloadItemUiModel? = null
 )
@@ -188,6 +190,11 @@ fun MainScreen(
     val onRequestBatchDownload = remember(downloadViewModel) {
         { prefilledList: List<PrefilledDownloadRequest> ->
             downloadViewModel.addBatchPrefilledDownloads(prefilledList)
+        }
+    }
+    val onDownloadSubtitleAsSrt = remember(downloadViewModel) {
+        { subtitleItem: DetectedMediaItem ->
+            downloadViewModel.downloadSubtitleAsSrt(subtitleItem)
         }
     }
     val onPeekZip = remember(downloadViewModel) {
@@ -329,6 +336,7 @@ fun MainScreen(
                 onReAuthCaptured = onReAuthCaptured,
                 onRequestDownload = onRequestDownload,
                 onRequestBatchDownload = onRequestBatchDownload,
+                onDownloadSubtitleAsSrt = onDownloadSubtitleAsSrt,
                 onPeekZip = onPeekZip,
                 modifier = Modifier.tabLayer(
                     isActive = isBrowserTab,
@@ -672,6 +680,7 @@ private fun MainDialogsHost(
                     scheduledStartTimeMs = state.scheduledStartTimeMs,
                     wifiOnly = state.wifiOnly,
                     hlsDialogState = state.hlsDialogState,
+                    dashDialogState = state.dashDialogState,
                     zipPeekState = state.zipPeekState,
                     refreshUrlTarget = state.refreshUrlTarget
                 )
@@ -720,6 +729,14 @@ private fun MainDialogsHost(
             state = hlsState,
             onDismiss = downloadViewModel::dismissHlsDialog,
             onConfirmDownload = downloadViewModel::confirmHlsDownload
+        )
+    }
+
+    dialogsState.dashDialogState?.let { dashState ->
+        DashQualityDialog(
+            state = dashState,
+            onDismiss = downloadViewModel::dismissDashDialog,
+            onConfirmDownload = downloadViewModel::confirmDashDownload
         )
     }
 

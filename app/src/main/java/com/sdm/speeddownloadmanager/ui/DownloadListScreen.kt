@@ -125,9 +125,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -220,6 +222,8 @@ fun DownloadListRoute(
         onDeleteClick = viewModel::deleteDownload,
         onDismissHlsDialog = viewModel::dismissHlsDialog,
         onConfirmHlsDownload = viewModel::confirmHlsDownload,
+        onDismissDashDialog = viewModel::dismissDashDialog,
+        onConfirmDashDownload = viewModel::confirmDashDownload,
         onSnackbarShown = viewModel::consumeSnackbar,
         listState = listState,
         showDialogsAndSnackbar = showDialogsAndSnackbar,
@@ -305,6 +309,19 @@ fun DownloadListScreen(
         trimStartSec: Double?,
         trimEndSec: Double?
     ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onDismissDashDialog: () -> Unit = {},
+    onConfirmDashDownload: (
+        manifestUrl: String,
+        selectedVideoTrackId: String?,
+        selectedAudioTrackId: String?,
+        fileName: String,
+        threadCount: Int,
+        knownTotalSegments: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
     listState: LazyListState = rememberLazyListState(),
     showDialogsAndSnackbar: Boolean = true,
     isTabActive: Boolean = true,
@@ -319,10 +336,7 @@ fun DownloadListScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearCompletedDialog by remember { mutableStateOf(false) }
-
-    val selectedDetailItem = remember(selectedDetailItemId, uiState.items) {
-        uiState.items.firstOrNull { it.id == selectedDetailItemId }
-    }
+    val latestItemsState = rememberUpdatedState(uiState.items)
 
     // Intercept system back button to cleanly exit multi-select mode only when Downloads tab is active
     BackHandler(enabled = isTabActive && uiState.isMultiSelectMode) {
@@ -818,12 +832,18 @@ fun DownloadListScreen(
         }
     }
 
-    selectedDetailItem?.let { detailItem ->
-        DownloadDetailSheet(
-            item = detailItem,
-            onDismiss = { selectedDetailItemId = null },
-            onOpenCompletedClick = onOpenCompletedClick
-        )
+    selectedDetailItemId?.let { activeDetailId ->
+        key(activeDetailId) {
+            val itemProvider = remember(activeDetailId, latestItemsState) {
+                { latestItemsState.value.firstOrNull { it.id == activeDetailId } }
+            }
+            DownloadDetailSheet(
+                downloadId = activeDetailId,
+                itemProvider = itemProvider,
+                onDismiss = { selectedDetailItemId = null },
+                onOpenCompletedClick = onOpenCompletedClick
+            )
+        }
     }
 
     pendingDeleteItem?.let { targetItem ->
@@ -968,6 +988,14 @@ fun DownloadListScreen(
                 state = hlsState,
                 onDismiss = onDismissHlsDialog,
                 onConfirmDownload = onConfirmHlsDownload
+            )
+        }
+
+        uiState.dashDialogState?.let { dashState ->
+            DashQualityDialog(
+                state = dashState,
+                onDismiss = onDismissDashDialog,
+                onConfirmDownload = onConfirmDashDownload
             )
         }
 
@@ -1368,6 +1396,12 @@ private fun DownloadTaskCard(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                             )
+                        } else if (item.downloadType == DownloadType.DASH) {
+                            MicroMetaChip(
+                                text = "DASH",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
                         } else if (item.downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
                             MicroMetaChip(
                                 text = stringResource(R.string.card_zip_entry_badge),
@@ -1545,13 +1579,25 @@ private fun DownloadTaskCard(
             when (item.status) {
                 DownloadStatus.DOWNLOADING -> {
                     val progressFraction = item.progressFraction
-                    if (item.chunkProgresses.size > 1) {
+                    val displayBlocks = remember(
+                        item.threadBlocks,
+                        item.chunkProgresses,
+                        item.status,
+                        item.downloadType,
+                        item.configuredThreads,
+                        item.activeThreads,
+                        item.supportsRange,
+                        item.totalSegments,
+                        progressFraction
+                    ) {
+                        resolveDisplayThreadBlocks(item)
+                    }
+                    if (displayBlocks.isNotEmpty()) {
                         SegmentMapBar(
-                            segmentProgresses = item.chunkProgresses,
+                            threadBlocks = displayBlocks,
                             barHeight = 7.dp,
-                            cornerRadius = 3.dp,
-                            gapWidth = 2.dp,
-                            maxVisibleBlocks = 20,
+                            cornerRadius = 3.5.dp,
+                            gapWidth = 3.dp,
                             isActive = true
                         )
                     } else if (progressFraction == null) {
@@ -1622,13 +1668,25 @@ private fun DownloadTaskCard(
                 }
 
                 DownloadStatus.MERGING -> {
-                    LinearProgressIndicator(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
+                    val mergeFraction = item.progressFraction
+                    if (mergeFraction != null) {
+                        LinearProgressIndicator(
+                            progress = { mergeFraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1639,9 +1697,12 @@ private fun DownloadTaskCard(
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        val mergingLabel = item.mergeProgressPercent?.let { pct ->
+                            stringResource(R.string.card_merging_video_progress, pct)
+                        } ?: stringResource(R.string.card_merging_video)
                         Text(
-                            text = stringResource(R.string.card_merging_video),
-                            style = MaterialTheme.typography.labelSmall,
+                            text = mergingLabel,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -2020,7 +2081,7 @@ private fun MicroMetaChip(
 
 @Composable
 private fun buildProgressSummaryText(item: DownloadItemUiModel): String {
-    return if (item.downloadType == DownloadType.HLS) {
+    return if (item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH) {
         when {
             item.totalSegments > 0 ->
                 stringResource(

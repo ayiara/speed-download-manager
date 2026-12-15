@@ -596,8 +596,20 @@ class DownloadForegroundService : Service() {
                 when (freshTask.downloadType) {
                     DownloadType.HLS -> {
                         app.hlsDownloadEngine.downloadTask(taskId) { snapshot ->
+                            val prev = latestSnapshots[taskId]
                             latestSnapshots[taskId] = snapshot
-                            updateForegroundNotification(force = snapshot.isMerging)
+                            val forceUpdate = snapshot.isMerging &&
+                                (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                            updateForegroundNotification(force = forceUpdate)
+                        }
+                    }
+                    DownloadType.DASH -> {
+                        app.dashDownloadEngine.downloadTask(taskId) { snapshot ->
+                            val prev = latestSnapshots[taskId]
+                            latestSnapshots[taskId] = snapshot
+                            val forceUpdate = snapshot.isMerging &&
+                                (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                            updateForegroundNotification(force = forceUpdate)
                         }
                     }
                     DownloadType.REMOTE_ZIP_ENTRY -> {
@@ -749,7 +761,7 @@ class DownloadForegroundService : Service() {
                         val task = app.repository.getTask(taskId)
                         if (task != null && task.status != DownloadStatus.COMPLETED) {
                             cleanupTempArtifacts(app, taskId, task.tempFilePath)
-                            if (task.downloadType == DownloadType.HLS) {
+                            if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
                                 app.repository.replaceHlsSegments(taskId, emptyList())
                                 app.repository.updateTaskHlsProgress(taskId, 0, 0, 0L)
                             } else {
@@ -1278,15 +1290,16 @@ class DownloadForegroundService : Service() {
         snapshot: DownloadProgressSnapshot,
         activeCount: Int
     ): Notification {
-        val isHls = snapshot.downloadType == DownloadType.HLS
+        val isHls = snapshot.downloadType == DownloadType.HLS || snapshot.downloadType == DownloadType.DASH
         val isMerging = snapshot.isMerging
+        val mergePct = snapshot.mergeProgressPercent?.coerceIn(0, 100)
         val isIndeterminate = when {
-            isMerging -> true
+            isMerging -> mergePct == null
             isHls -> snapshot.totalSegments <= 0
             else -> snapshot.totalBytes <= 0L
         }
         val percent = when {
-            isMerging -> 0
+            isMerging -> mergePct ?: 0
             isHls && snapshot.totalSegments > 0 ->
                 ((snapshot.completedSegments * 100L) / snapshot.totalSegments.toLong())
                     .toInt()
@@ -1304,6 +1317,7 @@ class DownloadForegroundService : Service() {
         }
 
         val contentText = when {
+            isMerging && mergePct != null -> getString(R.string.card_merging_video_progress, mergePct)
             isMerging -> getString(R.string.card_merging_video)
             isHls && snapshot.totalSegments > 0 ->
                 getString(R.string.card_segments_progress, snapshot.completedSegments, snapshot.totalSegments, speedText)
@@ -1314,7 +1328,8 @@ class DownloadForegroundService : Service() {
         }
 
         val subText = if (isMerging) {
-            "HLS • ${getString(R.string.card_remux_mp4)}"
+            val streamTag = if (snapshot.downloadType == DownloadType.DASH) "DASH" else "HLS"
+            "$streamTag • ${getString(R.string.card_remux_mp4)}"
         } else {
             getString(R.string.card_threads_count, snapshot.activeThreads.coerceAtLeast(1))
         }
@@ -1599,7 +1614,7 @@ class DownloadForegroundService : Service() {
             completedSegments: Int,
             totalSegments: Int
         ): Int {
-            return if (downloadType == DownloadType.HLS && totalSegments > 0) {
+            return if ((downloadType == DownloadType.HLS || downloadType == DownloadType.DASH) && totalSegments > 0) {
                 ((completedSegments * 100L) / totalSegments.toLong()).toInt().coerceIn(0, 100)
             } else {
                 FormatUtils.calculatePercent(downloadedBytes, totalBytes)
@@ -1619,6 +1634,12 @@ class DownloadForegroundService : Service() {
                 val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
                 if (hlsDir.exists()) {
                     hlsDir.deleteRecursively()
+                }
+            }
+            runCatching {
+                val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
+                if (dashDir.exists()) {
+                    dashDir.deleteRecursively()
                 }
             }
         }
@@ -1650,7 +1671,7 @@ class DownloadForegroundService : Service() {
                     val task = app.repository.getTask(taskId)
                     if (task != null && task.status != DownloadStatus.COMPLETED) {
                         cleanupTempArtifacts(app, taskId, task.tempFilePath)
-                        if (task.downloadType == DownloadType.HLS) {
+                        if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
                             app.repository.replaceHlsSegments(taskId, emptyList())
                             app.repository.updateTaskHlsProgress(taskId, 0, 0, 0L)
                         } else {

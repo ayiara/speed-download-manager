@@ -85,8 +85,10 @@ fun RefreshUrlDialog(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                val isSegmentStream = target.downloadType == DownloadType.HLS ||
+                    target.downloadType == DownloadType.DASH
                 val progressSummary = when {
-                    target.downloadType == DownloadType.HLS && target.totalSegments > 0 ->
+                    isSegmentStream && target.totalSegments > 0 ->
                         stringResource(
                             R.string.card_segments_progress,
                             target.completedSegments,
@@ -100,7 +102,7 @@ fun RefreshUrlDialog(
                 }
 
                 Text(
-                    text = if (target.downloadType == DownloadType.HLS) {
+                    text = if (isSegmentStream) {
                         stringResource(R.string.dialog_refresh_hls_hint, progressSummary)
                     } else {
                         stringResource(R.string.dialog_refresh_chunk_hint, progressSummary)

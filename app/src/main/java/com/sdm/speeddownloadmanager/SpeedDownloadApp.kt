@@ -11,6 +11,9 @@ import com.sdm.speeddownloadmanager.engine.CrossDomainCookieStripInterceptor
 import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
+import com.sdm.speeddownloadmanager.engine.dash.DashDownloadEngine
+import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer
@@ -59,6 +62,12 @@ class SpeedDownloadApp : Application() {
         private set
 
     lateinit var hlsDownloadEngine: HlsDownloadEngine
+        private set
+
+    lateinit var dashManifestParser: DashManifestParser
+        private set
+
+    lateinit var dashDownloadEngine: DashDownloadEngine
         private set
 
     lateinit var remoteZipInspector: RemoteZipInspector
@@ -135,6 +144,21 @@ class SpeedDownloadApp : Application() {
             segmentMuxer = HlsSegmentMuxer(applicationContext),
             clientProvider = okHttpClientProvider::resolveClient
         )
+        dashManifestParser = DashManifestParser(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+        dashDownloadEngine = DashDownloadEngine(
+            context = applicationContext,
+            okHttpClient = okHttpClient,
+            repository = repository,
+            fileExporter = fileExporter,
+            manifestParser = dashManifestParser,
+            settingsRepository = settingsRepository,
+            bandwidthLimiter = bandwidthLimiter,
+            segmentMuxer = DashSegmentMuxer(applicationContext),
+            clientProvider = okHttpClientProvider::resolveClient
+        )
         remoteZipInspector = RemoteZipInspector(
             okHttpClient = okHttpClient,
             clientProvider = okHttpClientProvider::resolveClient
@@ -160,7 +184,9 @@ class SpeedDownloadApp : Application() {
 
         // Ensure tasks interrupted by previous process death are marked PAUSED so they can be resumed cleanly.
         startupRecoveryJob = appScope.launch {
-            repository.recoverInterruptedTasks()
+            runCatching {
+                repository.recoverInterruptedTasks()
+            }
         }
         // Async lightweight sweep of orphaned .part files and hls_task_* directories after recovery finishes.
         appScope.launch(Dispatchers.IO) {

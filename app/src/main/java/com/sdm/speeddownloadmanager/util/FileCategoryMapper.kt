@@ -33,14 +33,14 @@ object FileCategoryMapper {
     const val EXPLICIT_ROOT_MARKER = "."
 
     private val VIDEO_EXTENSIONS = setOf(
-        "mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "flv", "3gp", "wmv", "m3u8"
+        "mp4", "mkv", "webm", "mov", "avi", "ts", "m4v", "flv", "3gp", "wmv", "m3u8", "mpd"
     )
     private val AUDIO_EXTENSIONS = setOf(
         "mp3", "m4a", "flac", "wav", "ogg", "aac", "opus", "wma", "amr", "mid", "midi"
     )
     private val DOCUMENT_EXTENSIONS = setOf(
         "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv",
-        "epub", "md", "rtf", "odt", "ods", "odp", "json", "xml"
+        "epub", "md", "rtf", "odt", "ods", "odp", "json", "xml", "vtt", "srt"
     )
     private val ARCHIVE_EXTENSIONS = setOf(
         "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso", "cab"

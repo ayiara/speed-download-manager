@@ -204,8 +204,7 @@ fun BrowserTopAddressBar(
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp
+        color = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier

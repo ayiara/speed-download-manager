@@ -53,7 +53,8 @@ data class DownloadProgressSnapshot(
     val downloadType: DownloadType = DownloadType.DIRECT,
     val completedSegments: Int = 0,
     val totalSegments: Int = 0,
-    val isMerging: Boolean = false
+    val isMerging: Boolean = false,
+    val mergeProgressPercent: Int? = null
 )
 
 class NonRetryableDownloadException(message: String) : IOException(message)
@@ -76,6 +77,7 @@ private class TrackedChunkState(
     val dynamicEndByte = AtomicLong(initialEndByte)
     val downloadedBytes = AtomicLong(initialDownloadedBytes)
     val isCompleted = AtomicBoolean(initialCompleted)
+    val isActive = AtomicBoolean(false)
 
     fun currentTotalBytes(): Long {
         val end = dynamicEndByte.get()
@@ -85,13 +87,6 @@ private class TrackedChunkState(
     fun remainingBytes(): Long {
         val total = currentTotalBytes()
         return if (total > 0L) (total - downloadedBytes.get()).coerceAtLeast(0L) else 0L
-    }
-
-    fun progressFraction(): Float {
-        if (isCompleted.get()) return 1f
-        val total = currentTotalBytes()
-        if (total <= 0L) return 0f
-        return (downloadedBytes.get().toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
     }
 }
 
@@ -133,6 +128,7 @@ class MultiThreadDownloadEngine(
                 "chunks=${existingChunks.size}, tempFile=${existingTempFile?.absolutePath}, url=${initialTask.url}"
         )
 
+        repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
         val prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
@@ -167,6 +163,7 @@ class MultiThreadDownloadEngine(
                     var lastSampleTime = SystemClock.elapsedRealtime()
                     var lastSampleBytes = totalDownloadedAtomic.get()
                     var smoothedSpeed = 0.0
+                    var sessionPeakSpeedBps = 0L
 
                     while (isActive) {
                         delay(PROGRESS_FLUSH_INTERVAL_MS)
@@ -185,23 +182,32 @@ class MultiThreadDownloadEngine(
                             (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
                         }
 
-                        val speedBytesPerSec = smoothedSpeed.toLong()
+                        val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
+                        sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
                         val etaSeconds = if (totalBytes > 0L && speedBytesPerSec > 0L) {
                             ((totalBytes - currentBytes).coerceAtLeast(0L)) / speedBytesPerSec
                         } else {
                             null
                         }
                         val activeThreads = activeThreadsAtomic.get()
-                        val segmentMapProgresses = computeSegmentMapProgresses(trackedChunks)
+                        val threadBlocks = computeThreadBlocks(
+                            chunks = trackedChunks,
+                            totalBytes = totalBytes,
+                            targetThreads = targetThreads,
+                            supportsRange = supportsRange
+                        )
+                        val segmentMapProgresses = threadBlocks.map { it.progress }
 
                         repository.updateTaskProgress(taskId, currentBytes)
                         repository.updateRuntimeMetrics(
                             taskId,
                             DownloadRuntimeMetrics(
                                 speedBytesPerSec = speedBytesPerSec,
+                                peakSpeedBytesPerSec = sessionPeakSpeedBps,
                                 etaSeconds = etaSeconds,
                                 activeThreads = activeThreads,
-                                chunkProgresses = segmentMapProgresses
+                                chunkProgresses = segmentMapProgresses,
+                                threadBlocks = threadBlocks
                             )
                         )
                         onProgress(
@@ -588,36 +594,27 @@ class MultiThreadDownloadEngine(
         }
     }
 
-    private fun computeSegmentMapProgresses(chunks: List<TrackedChunkState>): List<Float> {
-        if (chunks.isEmpty()) return emptyList()
-        val sorted = chunks.sortedBy { it.startByte }
-        if (sorted.size <= MAX_SEGMENT_MAP_BLOCKS) {
-            return sorted.map { it.progressFraction() }
+    private fun computeThreadBlocks(
+        chunks: List<TrackedChunkState>,
+        totalBytes: Long,
+        targetThreads: Int,
+        supportsRange: Boolean
+    ): List<ThreadBlockProgress> {
+        val inputs = chunks.map { state ->
+            HttpChunkProgressInput(
+                startByte = state.startByte,
+                endByte = state.dynamicEndByte.get(),
+                downloadedBytes = state.downloadedBytes.get(),
+                isCompleted = state.isCompleted.get(),
+                isActive = state.isActive.get()
+            )
         }
-        val bucketCount = MAX_SEGMENT_MAP_BLOCKS
-        return List(bucketCount) { bucket ->
-            val fromIdx = (bucket * sorted.size) / bucketCount
-            val toIdx = (((bucket + 1) * sorted.size) / bucketCount).coerceAtMost(sorted.size)
-            if (fromIdx >= toIdx) {
-                0f
-            } else {
-                var sumDownloaded = 0L
-                var sumTotal = 0L
-                for (i in fromIdx until toIdx) {
-                    val state = sorted[i]
-                    val total = state.currentTotalBytes().coerceAtLeast(1L)
-                    sumTotal += total
-                    sumDownloaded += if (state.isCompleted.get()) {
-                        total
-                    } else {
-                        state.downloadedBytes.get().coerceAtMost(total)
-                    }
-                }
-                (sumDownloaded.toDouble() / sumTotal.coerceAtLeast(1L).toDouble())
-                    .toFloat()
-                    .coerceIn(0f, 1f)
-            }
-        }
+        return SegmentWorkStealingScheduler.computeHttpThreadBlocks(
+            chunks = inputs,
+            totalBytes = totalBytes,
+            targetThreads = targetThreads,
+            supportsRange = supportsRange
+        )
     }
 
     private suspend fun prepareDownload(
@@ -1202,6 +1199,7 @@ class MultiThreadDownloadEngine(
                     )
 
                 activeThreadsAtomic.incrementAndGet()
+                chunkState.isActive.set(true)
                 markedActive = true
 
                 var shortenedAndReachedTarget = false
@@ -1320,6 +1318,7 @@ class MultiThreadDownloadEngine(
         } finally {
             cancelHandle.dispose()
             if (markedActive) {
+                chunkState.isActive.set(false)
                 activeThreadsAtomic.decrementAndGet()
             }
             withContext(NonCancellable) {
@@ -1481,7 +1480,6 @@ class MultiThreadDownloadEngine(
         private const val RETRY_BASE_DELAY_MS = 1000L
         private const val WORK_STEAL_MIN_REMAINING_BYTES = 2L * 1024L * 1024L // 2 MB
         private const val MAX_TOTAL_CHUNKS = 64
-        private const val MAX_SEGMENT_MAP_BLOCKS = 32
         private val LAST_WORKER_RETRY_DELAYS_MS = longArrayOf(3_000L, 6_000L, 12_000L)
     }
 }

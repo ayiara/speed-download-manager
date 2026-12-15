@@ -917,6 +917,7 @@ fun AppearanceLanguageSettingsScreen(
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
+    onAmoledBlackChange: (Boolean) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     modifier: Modifier = Modifier
@@ -929,6 +930,7 @@ fun AppearanceLanguageSettingsScreen(
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.THEME,
+                SettingsHighlightKeys.AMOLED_BLACK,
                 SettingsHighlightKeys.DYNAMIC_COLOR -> 0
                 SettingsHighlightKeys.LANGUAGE -> 1
                 else -> -1
@@ -997,6 +999,16 @@ fun AppearanceLanguageSettingsScreen(
                             }
                         }
                     }
+
+                    SettingsGroupDivider()
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_amoled_black),
+                        subtitle = stringResource(R.string.settings_amoled_black_desc),
+                        checked = settings.amoledBlack,
+                        onCheckedChange = onAmoledBlackChange,
+                        enabled = settings.themeMode != AppThemeMode.LIGHT,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.AMOLED_BLACK
+                    )
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         SettingsGroupDivider()

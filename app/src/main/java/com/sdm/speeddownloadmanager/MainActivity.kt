@@ -83,7 +83,8 @@ class MainActivity : ComponentActivity() {
 
             SpeedDownloadManagerTheme(
                 darkTheme = darkTheme,
-                dynamicColor = appSettings.useDynamicColor
+                dynamicColor = appSettings.useDynamicColor,
+                amoledBlack = appSettings.amoledBlack
             ) {
                 val context = LocalContext.current
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(

@@ -11,6 +11,8 @@ import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
+import com.sdm.speeddownloadmanager.engine.media.FastStreamRemuxer
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
@@ -74,15 +76,30 @@ class DownloadRepository(
         val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
             ?: when (downloadType) {
                 DownloadType.HLS -> inferHlsFileNameFromUrl(cleanUrl)
+                DownloadType.DASH -> inferDashFileNameFromUrl(cleanUrl)
                 DownloadType.REMOTE_ZIP_ENTRY -> remoteZipEntryName?.substringAfterLast('/')
                     ?.takeIf { it.isNotBlank() } ?: inferFileNameFromUrl(cleanUrl)
                 DownloadType.DIRECT -> inferFileNameFromUrl(cleanUrl)
             }
         val initialFileName = sanitizeFileName(rawFileName).let { sanitized ->
-            if (downloadType == DownloadType.HLS && !sanitized.endsWith(".mp4", ignoreCase = true)) {
-                "$sanitized.mp4"
-            } else {
-                sanitized
+            when (downloadType) {
+                DownloadType.HLS ->
+                    if (!sanitized.endsWith(".mp4", ignoreCase = true) &&
+                        !sanitized.endsWith(".m4a", ignoreCase = true)
+                    ) {
+                        "$sanitized.mp4"
+                    } else {
+                        sanitized
+                    }
+                DownloadType.DASH ->
+                    if (!sanitized.endsWith(".mp4", ignoreCase = true) &&
+                        !sanitized.endsWith(".m4a", ignoreCase = true)
+                    ) {
+                        "$sanitized.mp4"
+                    } else {
+                        sanitized
+                    }
+                else -> sanitized
             }
         }
         val clampedThreads = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
@@ -95,18 +112,30 @@ class DownloadRepository(
         } else {
             -1L
         }
-        val initialMimeType = if (downloadType == DownloadType.HLS) {
-            "video/mp4"
-        } else {
-            "application/octet-stream"
+        val initialMimeType = when (downloadType) {
+            DownloadType.HLS ->
+                if (initialFileName.endsWith(".m4a", ignoreCase = true)) "audio/mp4" else "video/mp4"
+            DownloadType.DASH ->
+                if (initialFileName.endsWith(".m4a", ignoreCase = true)) "audio/mp4" else "video/mp4"
+            else -> "application/octet-stream"
         }
         val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
         val resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
             ?: FileCategoryMapper.extractCategoryFromSubdir(sanitizedSubdir)?.folderName
-            ?: if (downloadType == DownloadType.HLS) {
-                FileCategory.VIDEO.folderName
-            } else {
-                FileCategoryMapper.resolveCategoryFromUrl(
+            ?: when (downloadType) {
+                DownloadType.HLS ->
+                    if (initialFileName.endsWith(".m4a", ignoreCase = true)) {
+                        FileCategory.AUDIO.folderName
+                    } else {
+                        FileCategory.VIDEO.folderName
+                    }
+                DownloadType.DASH ->
+                    if (initialFileName.endsWith(".m4a", ignoreCase = true)) {
+                        FileCategory.AUDIO.folderName
+                    } else {
+                        FileCategory.VIDEO.folderName
+                    }
+                else -> FileCategoryMapper.resolveCategoryFromUrl(
                     url = cleanUrl,
                     customFileName = initialFileName,
                     mimeType = initialMimeType
@@ -120,7 +149,9 @@ class DownloadRepository(
             targetSubdir = sanitizedSubdir,
             totalBytes = initialTotalBytes,
             threadCount = clampedThreads,
-            supportsRange = downloadType == DownloadType.HLS || downloadType == DownloadType.REMOTE_ZIP_ENTRY,
+            supportsRange = downloadType == DownloadType.HLS ||
+                downloadType == DownloadType.DASH ||
+                downloadType == DownloadType.REMOTE_ZIP_ENTRY,
             status = DownloadStatus.QUEUED,
             cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
             referer = referer?.trim()?.takeIf { it.isNotEmpty() },
@@ -301,8 +332,10 @@ class DownloadRepository(
             DownloadStatus.PAUSED
         }
         val trimmedUrl = newUrl.trim()
-        if (task.downloadType == DownloadType.HLS && trimmedUrl != task.url) {
-            // Flush both Room segment rows and on-disk hls_task_<id> contents so old segments never mix with the new link/resolution
+        if ((task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) &&
+            trimmedUrl != task.url
+        ) {
+            // Flush both Room segment rows and on-disk task contents so old segments never mix with the new link/resolution
             downloadDao.deleteHlsSegmentsForTask(taskId)
             deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
             downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
@@ -328,7 +361,9 @@ class DownloadRepository(
             DownloadStatus.PAUSED
         }
         val trimmedUrl = newUrl.trim()
-        if (task.downloadType == DownloadType.HLS && trimmedUrl != task.url) {
+        if ((task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) &&
+            trimmedUrl != task.url
+        ) {
             downloadDao.deleteHlsSegmentsForTask(taskId)
             deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
             downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
@@ -421,6 +456,14 @@ class DownloadRepository(
                         }
                     }
                 }
+                entry.isDirectory && name.startsWith("dash_task_") -> {
+                    val taskId = name.removePrefix("dash_task_").toLongOrNull()
+                    if (taskId == null || taskId !in validTaskIds) {
+                        if (runCatching { entry.deleteRecursively() }.getOrDefault(false)) {
+                            removedCount++
+                        }
+                    }
+                }
                 entry.isFile && (name.endsWith(".part") || name.endsWith(".tmp")) -> {
                     val taskId = PART_TASK_ID_REGEX.matchEntire(name)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     if (taskId == null || taskId !in validTaskIds) {
@@ -452,6 +495,10 @@ class DownloadRepository(
             if (hlsDir.exists() && hlsDir.isDirectory) {
                 candidates.add(hlsDir)
             }
+            val dashDir = exporter.getDashTaskDir(ctx, taskId, createIfMissing = false)
+            if (dashDir.exists() && dashDir.isDirectory) {
+                candidates.add(dashDir)
+            }
         }
         for (dir in candidates) {
             runCatching {
@@ -480,6 +527,12 @@ class DownloadRepository(
                     hlsDir.deleteRecursively()
                 }
             }
+            runCatching {
+                val dashDir = exporter.getDashTaskDir(ctx, taskId, createIfMissing = false)
+                if (dashDir.exists()) {
+                    dashDir.deleteRecursively()
+                }
+            }
         }
     }
 
@@ -488,16 +541,36 @@ class DownloadRepository(
     }
 
     suspend fun recoverInterruptedTasks() {
+        val staleMerging = downloadDao.getTasksByStatuses(listOf(DownloadStatus.MERGING))
+        if (staleMerging.isNotEmpty()) {
+            FastStreamRemuxer.cleanupRemuxCacheDir(appContext)
+        }
+        for (task in staleMerging) {
+            if (task.tempFilePath.isNotBlank()) {
+                FastStreamRemuxer.cleanupMergeArtifacts(File(task.tempFilePath))
+            }
+            val ctx = appContext
+            val exporter = fileExporter
+            if (ctx != null && exporter != null) {
+                FastStreamRemuxer.cleanupMergeArtifacts(
+                    exporter.getHlsTaskDir(ctx, task.id, createIfMissing = false)
+                )
+                FastStreamRemuxer.cleanupMergeArtifacts(
+                    exporter.getDashTaskDir(ctx, task.id, createIfMissing = false)
+                )
+            }
+        }
         downloadDao.markInterruptedTasksPaused()
     }
 
     fun updateRuntimeMetrics(taskId: Long, metrics: DownloadRuntimeMetrics) {
         _runtimeMetrics.update { current ->
+            val previous = current[taskId]
+            val clampedSpeed = metrics.speedBytesPerSec.coerceAtLeast(0L)
             val nextHistory = if (metrics.speedHistoryBps.isNotEmpty()) {
                 metrics.speedHistoryBps.takeLast(MAX_SPEED_HISTORY_SAMPLES)
             } else {
-                val previousHistory = current[taskId]?.speedHistoryBps.orEmpty()
-                val clampedSpeed = metrics.speedBytesPerSec.coerceAtLeast(0L)
+                val previousHistory = previous?.speedHistoryBps.orEmpty()
                 val prevSize = previousHistory.size
                 val targetSize = (prevSize + 1).coerceAtMost(MAX_SPEED_HISTORY_SAMPLES)
                 val startOffset = (prevSize + 1 - targetSize).coerceAtLeast(0)
@@ -508,7 +581,40 @@ class DownloadRepository(
                     add(clampedSpeed)
                 }
             }
-            current + (taskId to metrics.copy(speedHistoryBps = nextHistory))
+            val historyMax = nextHistory.maxOrNull()?.coerceAtLeast(0L) ?: 0L
+            val nextPeak = maxOf(
+                previous?.peakSpeedBytesPerSec ?: 0L,
+                metrics.peakSpeedBytesPerSec.coerceAtLeast(0L),
+                clampedSpeed,
+                historyMax
+            )
+            val resolvedBlocks = when {
+                metrics.threadBlocks.isNotEmpty() -> metrics.threadBlocks
+                metrics.chunkProgresses.isNotEmpty() -> metrics.chunkProgresses.mapIndexed { idx, p ->
+                    val clamped = p.coerceIn(0f, 1f)
+                    ThreadBlockProgress(
+                        index = idx,
+                        progress = clamped,
+                        isActive = metrics.activeThreads > 0 && clamped < 0.999f,
+                        isCompleted = clamped >= 0.999f
+                    )
+                }
+                else -> emptyList()
+            }
+            val resolvedProgresses = if (metrics.chunkProgresses.isNotEmpty()) {
+                metrics.chunkProgresses
+            } else {
+                resolvedBlocks.map { it.progress }
+            }
+            current + (
+                taskId to metrics.copy(
+                    speedBytesPerSec = clampedSpeed,
+                    peakSpeedBytesPerSec = nextPeak,
+                    chunkProgresses = resolvedProgresses,
+                    threadBlocks = resolvedBlocks,
+                    speedHistoryBps = nextHistory
+                )
+                )
         }
     }
 
@@ -557,6 +663,33 @@ class DownloadRepository(
                     ?: "hls_video_${System.currentTimeMillis()}"
             }
             return "${sanitizeFileName(candidate)}.mp4"
+        }
+
+        fun inferDashFileNameFromUrl(url: String, audioOnly: Boolean = false): String {
+            val parsed = runCatching { url.toUri() }.getOrNull()
+            val segments = parsed?.pathSegments
+                ?.mapNotNull { seg ->
+                    runCatching { URLDecoder.decode(seg, "UTF-8") }.getOrDefault(seg)
+                        .trim()
+                        .takeIf { it.isNotEmpty() }
+                }
+                .orEmpty()
+
+            val last = segments.lastOrNull().orEmpty()
+            val strippedLast = last
+                .replace(Regex("\\.mpd$", RegexOption.IGNORE_CASE), "")
+                .trim()
+
+            val genericNames = setOf("index", "master", "playlist", "manifest", "stream", "video", "dash", "mpd")
+            val candidate = if (strippedLast.isNotBlank() && strippedLast.lowercase() !in genericNames) {
+                strippedLast
+            } else {
+                segments.dropLast(1).lastOrNull { it.lowercase() !in genericNames }
+                    ?: strippedLast.takeIf { it.isNotBlank() }
+                    ?: "dash_video_${System.currentTimeMillis()}"
+            }
+            val ext = if (audioOnly) "m4a" else "mp4"
+            return "${sanitizeFileName(candidate)}.$ext"
         }
 
         fun sanitizeFileName(rawName: String): String {
