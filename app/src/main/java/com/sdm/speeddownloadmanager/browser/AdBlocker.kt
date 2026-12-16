@@ -377,11 +377,30 @@ object AdBlocker {
     private val COSMETIC_EXCLUDED_DOMAINS: Set<String> = setOf(
         "bing.com",
         "duckduckgo.com",
+        "search.brave.com",
+        "startpage.com",
+        "ecosia.org",
+        "search.yahoo.com",
         "github.com",
         "gstatic.com",
         "recaptcha.net",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
         "wikipedia.org",
         "youtube.com"
+    )
+
+    private val PROTECTED_CAPTCHA_AND_CHALLENGE_HOSTS: Set<String> = setOf(
+        "recaptcha.net",
+        "gstatic.com",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "js.hcaptcha.com",
+        "newassets.hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com"
     )
 
     const val POPUP_BURST_GUARD_MS = 1_500L
@@ -773,17 +792,28 @@ object AdBlocker {
     }
 
     /**
-     * Melindungi resource penting Google Search, BotGuard, reCAPTCHA, dan CDN statis Google
-     * (`www.google.<tld>/gen_204`, `www.google.<tld>/client_204`, `www.gstatic.com`,
-     * `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`) agar tidak memicu
-     * CAPTCHA/BotGuard, sementara host iklan murni (`adservice.google.com`,
-     * `pagead2.googlesyndication.com`, `googleadservices.com`, `doubleclick.net`) tetap
-     * diblokir lebih awal melalui [isCoreAdHost].
+     * Melindungi host infrastruktur CAPTCHA & verifikasi manusia (`recaptcha.net`, `gstatic.com`,
+     * `challenges.cloudflare.com`, `hcaptcha.com`, `js.hcaptcha.com`, `newassets.hcaptcha.com`,
+     * `arkoselabs.com`, `funcaptcha.com`) agar tidak pernah diblokir bahkan saat daftar filter
+     * berlangganan (AdGuard DNS / OISD Small) aktif.
+     */
+    fun isProtectedCaptchaOrChallengeHost(rawHost: String): Boolean {
+        val host = rawHost.lowercase(Locale.US).trim('.')
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        return matchesHostOrParent(host, PROTECTED_CAPTCHA_AND_CHALLENGE_HOSTS)
+    }
+
+    /**
+     * Melindungi resource penting Google Search, BotGuard, reCAPTCHA, challenge Cloudflare/hCaptcha,
+     * dan CDN statis Google (`www.google.<tld>/gen_204`, `www.google.<tld>/client_204`,
+     * `www.gstatic.com`, `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`,
+     * `challenges.cloudflare.com`, `hcaptcha.com`) agar tidak memicu atau merusak CAPTCHA/BotGuard,
+     * sementara host iklan murni (`adservice.google.com`, `pagead2.googlesyndication.com`,
+     * `googleadservices.com`, `doubleclick.net`) tetap diblokir lebih awal melalui [isCoreAdHost].
      */
     private fun isProtectedGoogleEssentialResource(host: String, encodedPath: String): Boolean {
         if (isCoreAdHost(host)) return false
-        if (host == "gstatic.com" || host.endsWith(".gstatic.com")) return true
-        if (host == "recaptcha.net" || host.endsWith(".recaptcha.net")) return true
+        if (isProtectedCaptchaOrChallengeHost(host)) return true
         if (host in GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS) return true
 
         if (GOOGLE_HOST_REGEX.matches(host)) {
@@ -1132,6 +1162,7 @@ object AdBlocker {
         if (host.isEmpty()) return false
         if (isExceptionHost(host)) return false
         if (isCoreAdHost(host)) return true
+        if (isProtectedCaptchaOrChallengeHost(host)) return false
         if (includeSubscribedLists && isSubscribedBlockedHost(host)) return true
         return false
     }
@@ -1523,6 +1554,7 @@ object AdBlocker {
      */
     fun isCosmeticCleanerExcludedUrl(url: String?): Boolean {
         val host = extractHost(url) ?: return false
+        if (isCoreAdHost(host)) return false
         if (GOOGLE_HOST_REGEX.matches(host)) return true
         return COSMETIC_EXCLUDED_DOMAINS.any { excluded ->
             host == excluded || host.endsWith(".$excluded")
@@ -1543,14 +1575,26 @@ object AdBlocker {
                 try {
                     if (!document || !document.documentElement) return;
                     var host = (window.location && window.location.hostname ? window.location.hostname : '').toLowerCase().replace(/\.$/, '');
-                    if (/^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host) ||
-                        host === 'bing.com' || host.slice(-9) === '.bing.com' ||
-                        host === 'duckduckgo.com' || host.slice(-15) === '.duckduckgo.com' ||
-                        host === 'github.com' || host.slice(-11) === '.github.com' ||
-                        host === 'gstatic.com' || host.slice(-12) === '.gstatic.com' ||
-                        host === 'recaptcha.net' || host.slice(-14) === '.recaptcha.net' ||
-                        host === 'wikipedia.org' || host.slice(-14) === '.wikipedia.org' ||
-                        host === 'youtube.com' || host.slice(-12) === '.youtube.com') {
+                    function matchesDomain(h, domain) {
+                        return h === domain || (h.length > domain.length && h.slice(-(domain.length + 1)) === '.' + domain);
+                    }
+                    var isGoogleAdSubdomain = /(?:^|\.)(?:pagead2|googleads|tpc|adservice)\./i.test(host);
+                    if ((!isGoogleAdSubdomain && /^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host)) ||
+                        matchesDomain(host, 'bing.com') ||
+                        matchesDomain(host, 'duckduckgo.com') ||
+                        matchesDomain(host, 'search.brave.com') ||
+                        matchesDomain(host, 'startpage.com') ||
+                        matchesDomain(host, 'ecosia.org') ||
+                        matchesDomain(host, 'search.yahoo.com') ||
+                        matchesDomain(host, 'github.com') ||
+                        matchesDomain(host, 'gstatic.com') ||
+                        matchesDomain(host, 'recaptcha.net') ||
+                        matchesDomain(host, 'challenges.cloudflare.com') ||
+                        matchesDomain(host, 'hcaptcha.com') ||
+                        matchesDomain(host, 'arkoselabs.com') ||
+                        matchesDomain(host, 'funcaptcha.com') ||
+                        matchesDomain(host, 'wikipedia.org') ||
+                        matchesDomain(host, 'youtube.com')) {
                         return;
                     }
                     var existing = document.getElementById('sdm-adblock-css');
@@ -1577,13 +1621,22 @@ object AdBlocker {
                     return h === domain || (h.length > domain.length && h.slice(-(domain.length + 1)) === '.' + domain);
                 }
 
-                // Pengecualian ketat mesin pencari & situs besar aman
-                if (/^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host) ||
+                // Pengecualian ketat mesin pencari, infrastruktur CAPTCHA, & situs besar aman
+                var isGoogleAdSubdomain = /(?:^|\.)(?:pagead2|googleads|tpc|adservice)\./i.test(host);
+                if ((!isGoogleAdSubdomain && /^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host)) ||
                     matchesDomain(host, 'bing.com') ||
                     matchesDomain(host, 'duckduckgo.com') ||
+                    matchesDomain(host, 'search.brave.com') ||
+                    matchesDomain(host, 'startpage.com') ||
+                    matchesDomain(host, 'ecosia.org') ||
+                    matchesDomain(host, 'search.yahoo.com') ||
                     matchesDomain(host, 'github.com') ||
                     matchesDomain(host, 'gstatic.com') ||
                     matchesDomain(host, 'recaptcha.net') ||
+                    matchesDomain(host, 'challenges.cloudflare.com') ||
+                    matchesDomain(host, 'hcaptcha.com') ||
+                    matchesDomain(host, 'arkoselabs.com') ||
+                    matchesDomain(host, 'funcaptcha.com') ||
                     matchesDomain(host, 'wikipedia.org') ||
                     matchesDomain(host, 'youtube.com')) {
                     return;

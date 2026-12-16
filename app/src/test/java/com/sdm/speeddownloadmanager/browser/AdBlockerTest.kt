@@ -1188,4 +1188,84 @@ class AdBlockerTest {
             )
         )
     }
+
+    @Test
+    fun captchaVerificationResources_areProtectedEvenWithSubscribedFilterLists_whileGoogleAdsStayBlocked() {
+        // Simulate overly aggressive subscribed filter lists (AdGuard DNS / OISD Small)
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf(
+                    "recaptcha.net",
+                    "www.gstatic.com",
+                    "gstatic.com",
+                    "challenges.cloudflare.com",
+                    "hcaptcha.com",
+                    "js.hcaptcha.com",
+                    "newassets.hcaptcha.com",
+                    "arkoselabs.com",
+                    "funcaptcha.com",
+                    "www.google.com",
+                    "ad-tracker-subscribed.example"
+                )
+            )
+        )
+
+        val browsingPage = "https://www.google.com/sorry/index"
+        val captchaUrls = listOf(
+            "https://www.recaptcha.net/recaptcha/api.js",
+            "https://recaptcha.net/recaptcha/api2/anchor?k=abc",
+            "https://www.gstatic.com/recaptcha/releases/v1/recaptcha__en.js",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            "https://hcaptcha.com/1/api.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html",
+            "https://www.google.com/recaptcha/api.js",
+            "https://www.google.com/recaptcha/api2/bframe?hl=en&v=123",
+            "https://client-api.arkoselabs.com/v2/api.js",
+            "https://cdn.funcaptcha.com/fc/api/"
+        )
+        captchaUrls.forEach { url ->
+            assertFalse("Expected CAPTCHA resource allowed by isAdUrl: $url", AdBlocker.isAdUrl(url))
+            assertFalse(
+                "Expected CAPTCHA resource allowed by shouldBlockResource: $url",
+                AdBlocker.shouldBlockResource(url, browsingPage)
+            )
+            assertFalse(
+                "Expected CAPTCHA resource allowed by isSpamRedirectUrl: $url",
+                AdBlocker.isSpamRedirectUrl(url)
+            )
+        }
+
+        // Direct isAdHost check also protects CAPTCHA infrastructure against subscribed lists
+        assertFalse(AdBlocker.isAdHost("www.recaptcha.net"))
+        assertFalse(AdBlocker.isAdHost("www.gstatic.com"))
+        assertFalse(AdBlocker.isAdHost("challenges.cloudflare.com"))
+        assertFalse(AdBlocker.isAdHost("js.hcaptcha.com"))
+        assertFalse(AdBlocker.isAdHost("newassets.hcaptcha.com"))
+
+        // Cosmetic cleaner must not touch CAPTCHA challenge frames
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://challenges.cloudflare.com/turnstile/v0/api.js"))
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://newassets.hcaptcha.com/captcha/v1/test"))
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://www.recaptcha.net/recaptcha/api2/anchor"))
+
+        // Google ad networks and subscribed ad domains remain strictly blocked
+        val blockedAdUrls = listOf(
+            "https://doubleclick.net/pixel.gif",
+            "https://googleads.g.doubleclick.net/pagead/ads",
+            "https://googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://www.googleadservices.com/pagead/conversion.js",
+            "https://adservice.google.com/adsid/integrator.js",
+            "https://sub.ad-tracker-subscribed.example/banner.js"
+        )
+        blockedAdUrls.forEach { url ->
+            assertTrue("Expected ad URL strictly blocked by isAdUrl: $url", AdBlocker.isAdUrl(url))
+            assertTrue(
+                "Expected ad URL strictly blocked by shouldBlockResource: $url",
+                AdBlocker.shouldBlockResource(url, browsingPage)
+            )
+        }
+        assertFalse(AdBlocker.isCosmeticCleanerExcludedUrl("https://adservice.google.com/adsid/integrator.js"))
+    }
 }

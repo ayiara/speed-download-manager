@@ -294,4 +294,105 @@ class AntiPopunderScriptTest {
             )
         )
     }
+
+    @Test
+    fun earlyExitAllowlist_skipsTrustedSearchAndCaptchaHostsWithoutSkippingAdsOrStreamingSites() {
+        val skippedHosts = listOf(
+            "www.google.com",
+            "google.com",
+            "www.google.co.id",
+            "google.co.uk",
+            "www.google.co.jp",
+            "www.google.com.sg",
+            "www.google.com.my",
+            "www.google.com.au",
+            "www.google.de",
+            "www.google.fr",
+            "accounts.google.com",
+            "https://www.google.com/search?q=android",
+            "https://www.google.com/sorry/index",
+            "recaptcha.net",
+            "www.recaptcha.net",
+            "gstatic.com",
+            "www.gstatic.com",
+            "challenges.cloudflare.com",
+            "hcaptcha.com",
+            "js.hcaptcha.com",
+            "newassets.hcaptcha.com",
+            "arkoselabs.com",
+            "client-api.arkoselabs.com",
+            "funcaptcha.com",
+            "bing.com",
+            "www.bing.com",
+            "duckduckgo.com",
+            "search.brave.com",
+            "startpage.com",
+            "ecosia.org",
+            "search.yahoo.com"
+        )
+        skippedHosts.forEach { hostOrUrl ->
+            assertTrue(
+                "Expected AntiPopunderScript to skip trusted search/CAPTCHA host: $hostOrUrl",
+                AntiPopunderScript.shouldSkipForHost(hostOrUrl)
+            )
+        }
+
+        val activeHosts = listOf(
+            "oppadrama.io",
+            "https://oppadrama.io/watch/episode-1",
+            "abyssplayer.example",
+            "embed.abyssplayer.net",
+            "pagead2.googlesyndication.com",
+            "pagead2.google.com",
+            "googleads.g.doubleclick.net",
+            "googleads.google.com",
+            "tpc.googlesyndication.com",
+            "tpc.google.com",
+            "adservice.google.com",
+            "adservice.google.co.id",
+            "partner.googleadservices.com",
+            "evil-google.com",
+            "www.evil-google.com",
+            "google.com.evil.example"
+        )
+        activeHosts.forEach { hostOrUrl ->
+            assertFalse(
+                "Expected AntiPopunderScript to stay active on non-trusted or ad host: $hostOrUrl",
+                AntiPopunderScript.shouldSkipForHost(hostOrUrl)
+            )
+        }
+    }
+
+    @Test
+    fun scriptEarlyExitAppearsBeforeAnyPrototypeWrappingOrEventListeners() {
+        val js = AntiPopunderScript.SCRIPT
+
+        val earlyExitIndex = js.indexOf("if (host && isTrustedSearchOrCaptchaHost(host))")
+        val installedFlagIndex = js.indexOf("window.__sdmAntiPopunderInstalled = true;")
+        val windowOpenLockIndex = js.indexOf("lockFunctionProperty(window, 'open'")
+        val anchorClickLockIndex = js.indexOf("lockFunctionProperty(HTMLAnchorElement.prototype, 'click'")
+        val formSubmitLockIndex = js.indexOf("lockFunctionProperty(HTMLFormElement.prototype, 'submit'")
+        val dispatchEventLockIndex = js.indexOf("lockFunctionProperty(EventTarget.prototype, 'dispatchEvent'")
+        val pointerDownListenerIndex = js.indexOf("window.addEventListener('pointerdown'")
+
+        assertTrue("Early exit check must exist in SCRIPT", earlyExitIndex > 0)
+        assertTrue(earlyExitIndex < installedFlagIndex)
+        assertTrue(earlyExitIndex < windowOpenLockIndex)
+        assertTrue(earlyExitIndex < anchorClickLockIndex)
+        assertTrue(earlyExitIndex < formSubmitLockIndex)
+        assertTrue(earlyExitIndex < dispatchEventLockIndex)
+        assertTrue(earlyExitIndex < pointerDownListenerIndex)
+
+        // Verify CAPTCHA, search engines, and Google ad subdomain exclusions exist in JS script
+        assertTrue(js.contains("isExcludedGoogleAdHost"))
+        assertTrue(js.contains("partner.googleadservices.com"))
+        assertTrue(js.contains("challenges.cloudflare.com"))
+        assertTrue(js.contains("hcaptcha.com"))
+        assertTrue(js.contains("arkoselabs.com"))
+        assertTrue(js.contains("funcaptcha.com"))
+        assertTrue(js.contains("search.brave.com"))
+        assertTrue(js.contains("startpage.com"))
+        assertTrue(js.contains("ecosia.org"))
+        assertTrue(js.contains("search.yahoo.com"))
+    }
 }

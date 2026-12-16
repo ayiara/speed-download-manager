@@ -129,6 +129,85 @@ object AntiPopunderScript {
     const val NATIVE_REDIRECT_BLOCKED_CALLBACK_JS: String =
         "window.__sdmNotifyNativeRedirectBlocked && window.__sdmNotifyNativeRedirectBlocked();"
 
+    private val GOOGLE_TRUSTED_HOST_REGEX =
+        Regex("^(?:[a-z0-9-]+\\.)*google\\.(?:com|cat|co\\.[a-z]{2}|com\\.[a-z]{2}|[a-z]{2})$", RegexOption.IGNORE_CASE)
+
+    private val EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX =
+        Regex("(?:^|\\.)(?:pagead2|googleads|tpc|adservice)\\.", RegexOption.IGNORE_CASE)
+
+    private val EXCLUDED_GOOGLE_AD_DOMAINS: Set<String> = setOf(
+        "partner.googleadservices.com",
+        "googleadservices.com",
+        "googlesyndication.com",
+        "doubleclick.net"
+    )
+
+    private val TRUSTED_SEARCH_AND_CAPTCHA_DOMAINS: Set<String> = setOf(
+        // CAPTCHA & core static/auth hosts
+        "gstatic.com",
+        "recaptcha.net",
+        "accounts.google.com",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "js.hcaptcha.com",
+        "newassets.hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
+        // Major search engines
+        "bing.com",
+        "duckduckgo.com",
+        "search.brave.com",
+        "startpage.com",
+        "ecosia.org",
+        "search.yahoo.com",
+        // Major trusted non-ad sites
+        "github.com",
+        "wikipedia.org",
+        "youtube.com"
+    )
+
+    /**
+     * Pure host/URL predicate mirroring the zero-tamper early-exit allowlist at the top of [SCRIPT].
+     *
+     * Returns `true` when [rawHostOrUrl] belongs to a trusted search engine, CAPTCHA/human-verification
+     * host, or core auth/static host where DOM/Window prototypes must never be touched — while strictly
+     * returning `false` for Google ad subdomains (`pagead2.`, `googleads.`, `tpc.`, `adservice.`,
+     * `partner.googleadservices.com`, `googlesyndication.com`, `doubleclick.net`) and general/streaming sites.
+     */
+    fun shouldSkipForHost(rawHostOrUrl: String?): Boolean {
+        val host = extractNormalizedHost(rawHostOrUrl) ?: return false
+        if (isExcludedGoogleAdHost(host)) return false
+        if (GOOGLE_TRUSTED_HOST_REGEX.matches(host)) return true
+        return TRUSTED_SEARCH_AND_CAPTCHA_DOMAINS.any { domain ->
+            host == domain || host.endsWith(".$domain")
+        }
+    }
+
+    private fun isExcludedGoogleAdHost(normalizedHost: String): Boolean {
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(normalizedHost)) return true
+        return EXCLUDED_GOOGLE_AD_DOMAINS.any { adDomain ->
+            normalizedHost == adDomain || normalizedHost.endsWith(".$adDomain")
+        }
+    }
+
+    private fun extractNormalizedHost(rawHostOrUrl: String?): String? {
+        val trimmed = rawHostOrUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val withoutScheme = trimmed.substringAfter("://", trimmed)
+        val authority = withoutScheme
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('@')
+        val hostOnly = if (authority.startsWith("[")) {
+            authority.substringAfter('[').substringBefore(']')
+        } else {
+            authority.substringBefore(':')
+        }
+        val normalized = hostOnly.lowercase(java.util.Locale.US).trim('.')
+        return normalized.takeIf { it.isNotEmpty() }
+    }
+
     fun createWebViewDocumentStartController(): DocumentStartAntiPopunderController<WebView> {
         return DocumentStartAntiPopunderController(
             isDocumentStartSupported = {
@@ -170,17 +249,42 @@ object AntiPopunderScript {
                     return h === domain || (h.length > domain.length && h.slice(-(domain.length + 1)) === '.' + domain);
                 }
 
-                // Exclude search engines and major trusted sites so normal UI/auth is never affected
-                if (host && (
-                    /^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host) ||
-                    matchesDomain(host, 'bing.com') ||
-                    matchesDomain(host, 'duckduckgo.com') ||
-                    matchesDomain(host, 'github.com') ||
-                    matchesDomain(host, 'gstatic.com') ||
-                    matchesDomain(host, 'recaptcha.net') ||
-                    matchesDomain(host, 'wikipedia.org') ||
-                    matchesDomain(host, 'youtube.com')
-                )) {
+                function isExcludedGoogleAdHost(h) {
+                    if (!h) return false;
+                    if (/(?:^|\.)(?:pagead2|googleads|tpc|adservice)\./i.test(h)) return true;
+                    return h === 'partner.googleadservices.com' ||
+                        matchesDomain(h, 'googleadservices.com') ||
+                        matchesDomain(h, 'googlesyndication.com') ||
+                        matchesDomain(h, 'doubleclick.net');
+                }
+
+                function isTrustedSearchOrCaptchaHost(h) {
+                    if (!h || isExcludedGoogleAdHost(h)) return false;
+                    if (/^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/i.test(h)) {
+                        return true;
+                    }
+                    return matchesDomain(h, 'gstatic.com') ||
+                        matchesDomain(h, 'recaptcha.net') ||
+                        h === 'accounts.google.com' ||
+                        matchesDomain(h, 'challenges.cloudflare.com') ||
+                        matchesDomain(h, 'hcaptcha.com') ||
+                        matchesDomain(h, 'js.hcaptcha.com') ||
+                        matchesDomain(h, 'newassets.hcaptcha.com') ||
+                        matchesDomain(h, 'arkoselabs.com') ||
+                        matchesDomain(h, 'funcaptcha.com') ||
+                        matchesDomain(h, 'bing.com') ||
+                        matchesDomain(h, 'duckduckgo.com') ||
+                        matchesDomain(h, 'search.brave.com') ||
+                        matchesDomain(h, 'startpage.com') ||
+                        matchesDomain(h, 'ecosia.org') ||
+                        matchesDomain(h, 'search.yahoo.com') ||
+                        matchesDomain(h, 'github.com') ||
+                        matchesDomain(h, 'wikipedia.org') ||
+                        matchesDomain(h, 'youtube.com');
+                }
+
+                // Zero-tamper early exit BEFORE modifying any Window/DOM prototype or attaching listeners
+                if (host && isTrustedSearchOrCaptchaHost(host)) {
                     return;
                 }
 

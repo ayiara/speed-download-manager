@@ -295,12 +295,19 @@ fun InAppBrowserScreen(
             !currentIsNewTabPage &&
             !currentIsRendererCrashed
         val activeId = currentActiveTabId
+        var pausedNormalWebView = false
         for ((id, wv) in webViewsByTabId) {
             if (shouldResumeActive && id == activeId) {
                 runCatching { wv.onResume() }
             } else {
                 runCatching { wv.onPause() }
+                if (webViewIsPrivateByTab[id] == false) {
+                    pausedNormalWebView = true
+                }
             }
+        }
+        if (pausedNormalWebView) {
+            runCatching { CookieManager.getInstance().flush() }
         }
     }
 
@@ -1425,6 +1432,7 @@ private fun createConfiguredWebView(
                     databaseEnabled = false
                 }
             }
+            BrowserUserAgentProvider.stripRequestedWithHeader(this)
         }
         tabUserAgentByTab[tabId] = applyDesktopModeSettings(this, isDesktopMode)
 
@@ -1601,6 +1609,7 @@ private fun createConfiguredWebView(
                         @Suppress("DEPRECATION")
                         allowUniversalAccessFromFileURLs = false
                         javaScriptCanOpenWindowsAutomatically = false
+                        BrowserUserAgentProvider.stripRequestedWithHeader(this)
                     }
                 }
                 val mainHandler = Handler(Looper.getMainLooper())
@@ -1994,7 +2003,9 @@ private fun createConfiguredWebView(
                 if (AdBlocker.isCosmeticCleanerExcludedUrl(url)) return
 
                 // Fallback only when WebViewFeature.DOCUMENT_START_SCRIPT is unsupported or not attached.
-                if (!documentStartAntiPopunderController.isAttached(tabId, view)) {
+                if (!documentStartAntiPopunderController.isAttached(tabId, view) &&
+                    !AntiPopunderScript.shouldSkipForHost(url)
+                ) {
                     view?.evaluateJavascript(AntiPopunderScript.getInjectionJs(), null)
                 }
                 view?.evaluateJavascript(AdBlocker.getCosmeticCssInjectionJs(), null)

@@ -1,9 +1,12 @@
 package com.sdm.speeddownloadmanager.browser
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.webkit.WebSettings
 import androidx.annotation.VisibleForTesting
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 
 /**
  * Penyedia User-Agent dinamis berbasis WebView sistem perangkat (setara 1DM+).
@@ -17,6 +20,7 @@ import androidx.annotation.VisibleForTesting
 object BrowserUserAgentProvider {
 
     private const val FALLBACK_CHROME_TOKEN = "Chrome/135.0.0.0"
+    private val WEBVIEW_TOKEN_REGEX = Regex(";\\s*wv\\s*(?=[;)])", RegexOption.IGNORE_CASE)
     private val VERSION_TOKEN_REGEX = Regex("\\bVersion/\\d+(?:\\.\\d+)*\\s+")
     private val CHROME_TOKEN_REGEX = Regex("Chrome/[\\d.]+")
 
@@ -99,13 +103,24 @@ object BrowserUserAgentProvider {
             return buildFallbackMobileUserAgent()
         }
         val cleaned = trimmed
-            .replace("; wv)", ")")
-            .replace("; wv;", ";")
-            .replace(";wv)", ")")
-            .replace(";wv;", ";")
+            .replace(WEBVIEW_TOKEN_REGEX, "")
             .replace(VERSION_TOKEN_REGEX, "")
             .trim()
         return cleaned.takeIf { it.isNotEmpty() } ?: buildFallbackMobileUserAgent()
+    }
+
+    /**
+     * Prevents WebView from broadcasting the host app package name via the `X-Requested-With`
+     * HTTP header when the WebView runtime supports [WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST].
+     */
+    @SuppressLint("RestrictedApi")
+    @Suppress("DEPRECATION", "REMOVAL")
+    fun stripRequestedWithHeader(webSettings: WebSettings) {
+        runCatching {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(webSettings, emptySet())
+            }
+        }
     }
 
     /**
