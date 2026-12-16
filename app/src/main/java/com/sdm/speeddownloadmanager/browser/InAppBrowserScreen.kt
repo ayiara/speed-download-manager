@@ -1861,7 +1861,12 @@ private fun createConfiguredWebView(
                 }
 
                 val isProtectedMedia = AdBlocker.isProtectedMediaUrl(targetUrl)
-                val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(targetUrl)
+                val isSameSiteMainFrameNav = isMainFrame &&
+                    (currentPageUrl.isBlank() || !AdBlocker.isCrossDomainRedirect(currentPageUrl, targetUrl))
+                val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(
+                    url = targetUrl,
+                    includeSubscribedLists = !isSameSiteMainFrameNav
+                )
                 val isSpamRedirect = !isProtectedMedia && AdBlocker.isSpamRedirectUrl(targetUrl)
                 val isSuspiciousPopunderRedirect = !isProtectedMedia &&
                     isRedirect &&
@@ -2182,7 +2187,11 @@ private fun createConfiguredWebView(
                     isMainFrame && temporarilyAllowedUrlByTab[tabId] == reqUrl
                 if (!isTemporarilyAllowedMainFrame &&
                     viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl) &&
-                    AdBlocker.shouldBlockResource(reqUrl, currentPageUrl)
+                    AdBlocker.shouldBlockResource(
+                        url = reqUrl,
+                        pageUrl = currentPageUrl,
+                        isMainFrame = isMainFrame
+                    )
                 ) {
                     viewModel.onAdBlocked(tabId)
                     AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId] (mainFrame=$isMainFrame): $reqUrl")

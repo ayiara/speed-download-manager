@@ -1019,4 +1019,18 @@
     <string name="browser_error_retry">Coba lagi</string>
     <string name="browser_error_go_back">Kembali</string>
     <string name="browser_error_code_label">Kode: %1$s</string>
+
+    <!-- Curated Updatable AdBlock Domain Filter Lists -->
+    <string name="settings_adblock_filter_lists_title">Daftar filter AdBlock</string>
+    <string name="settings_adblock_filter_lists_active_domains">%1$s domain</string>
+    <string name="settings_adblock_filter_lists_not_downloaded">Belum diunduh</string>
+    <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Diperbarui %2$s</string>
+    <string name="settings_adblock_filter_lists_update_button">Perbarui daftar</string>
+    <string name="settings_adblock_filter_lists_updating">Memperbarui…</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Filter resmi AdGuard DNS termasuk iklan seluler, pelacak &amp; ABPindo</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Daftar blokir domain iklan ringkas dengan minim salah blokir</string>
+    <string name="settings_adblock_filter_lists_update_success">Daftar filter diperbarui (%1$s domain aktif)</string>
+    <string name="settings_adblock_filter_lists_update_partial">%1$d daftar diperbarui, %2$d gagal</string>
+    <string name="settings_adblock_filter_lists_update_failed">Pembaruan daftar filter gagal: %1$s</string>
+    <string name="settings_adblock_filter_lists_none_enabled">Aktifkan minimal satu daftar filter untuk memperbarui</string>
 </resources>

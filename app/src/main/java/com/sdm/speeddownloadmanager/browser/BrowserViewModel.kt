@@ -329,6 +329,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         AdBlocker.updateWhitelistedDomains(initialSettings.adBlockerWhitelistedDomains)
+        app.adBlockFilterRepository.triggerBackgroundSyncIfNeeded(
+            scope = app.appScope,
+            adBlockEnabled = initialAdBlockerEnabled
+        )
         syncServiceWorkerTabRegistry(_uiState.value)
         SpeedBrowserServiceWorkerManager.attachHandler(serviceWorkerInterceptHandler)
 
@@ -773,6 +777,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         adBlockerEnabledRef.set(nextEnabled)
         _uiState.update { current ->
             current.copy(isAdBlockerEnabled = nextEnabled)
+        }
+        if (nextEnabled) {
+            app.adBlockFilterRepository.triggerBackgroundSyncIfNeeded(
+                scope = app.appScope,
+                adBlockEnabled = true
+            )
         }
         showSnackbar(
             if (nextEnabled) {

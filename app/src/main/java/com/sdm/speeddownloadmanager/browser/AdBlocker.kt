@@ -5,10 +5,21 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
+import com.sdm.speeddownloadmanager.browser.adblock.FilterListParser
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Immutable lock-free snapshot of curated subscribed filter list domains (AdGuard DNS, OISD Small).
+ * Swapped atomically via `@Volatile` so `shouldInterceptRequest` and `ServiceWorkerControllerCompat`
+ * can perform O(1) domain suffix lookups without locks.
+ */
+data class SubscribedFilterSnapshot(
+    val blockedHosts: Set<String> = emptySet(),
+    val allowedHosts: Set<String> = emptySet()
+)
 
 /**
  * Engine AdBlocker agresif & anti-redirect untuk In-App Browser.
@@ -580,6 +591,10 @@ object AdBlocker {
     @Volatile
     private var customExceptionHosts: Set<String> = emptySet()
 
+    @Volatile
+    private var subscribedSnapshot: SubscribedFilterSnapshot =
+        SubscribedFilterSnapshot(emptySet(), emptySet())
+
     fun builtInRuleCount(): Int =
         AD_HOSTS.size +
             AD_URL_PATTERNS.size +
@@ -589,6 +604,34 @@ object AdBlocker {
     fun customBlockedDomainCount(): Int = customBlockedHosts.size
 
     fun customExceptionDomainCount(): Int = customExceptionHosts.size
+
+    fun subscribedBlockedDomainCount(): Int = subscribedSnapshot.blockedHosts.size
+
+    fun subscribedAllowedDomainCount(): Int = subscribedSnapshot.allowedHosts.size
+
+    fun updateSubscribedSnapshot(
+        snapshot: SubscribedFilterSnapshot,
+        preNormalized: Boolean = false
+    ) {
+        val blocked = if (preNormalized) {
+            HashSet(snapshot.blockedHosts)
+        } else {
+            snapshot.blockedHosts.mapNotNull { FilterListParser.normalizeDomain(it) }.toHashSet()
+        }
+        val allowed = if (preNormalized) {
+            HashSet(snapshot.allowedHosts)
+        } else {
+            snapshot.allowedHosts.mapNotNull { FilterListParser.normalizeDomain(it) }.toHashSet()
+        }
+        subscribedSnapshot = SubscribedFilterSnapshot(
+            blockedHosts = blocked,
+            allowedHosts = allowed
+        )
+    }
+
+    fun clearSubscribedSnapshot() {
+        subscribedSnapshot = SubscribedFilterSnapshot(emptySet(), emptySet())
+    }
 
     fun updateCustomFilterRules(
         blockedDomains: Set<String>,
@@ -692,20 +735,21 @@ object AdBlocker {
      * Untuk tautan pengalihan Google (`google.<tld>/url?...`), memeriksa URL tujuan pada parameter
      * `url`/`q` agar tautan iklan yang menyamar tetap terblokir sedangkan hasil organik lolos.
      */
-    fun isAdUrl(url: String): Boolean {
+    fun isAdUrl(url: String, includeSubscribedLists: Boolean = true): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
         if (isProtectedMediaUrl(trimmed)) return false
 
         val embeddedSearchTarget = extractGoogleSearchRedirectTarget(trimmed)
         if (embeddedSearchTarget != null) {
-            return !isGoogleSearchRedirectUrl(embeddedSearchTarget) && isAdUrl(embeddedSearchTarget)
+            return !isGoogleSearchRedirectUrl(embeddedSearchTarget) &&
+                isAdUrl(embeddedSearchTarget, includeSubscribedLists = includeSubscribedLists)
         }
 
         val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
         if (isExceptionHost(host)) return false
-        if (isAdHost(host)) return true
+        if (isCoreAdHost(host)) return true
 
         val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
         if (isProtectedGoogleEssentialResource(host, encodedPath)) return false
@@ -719,9 +763,13 @@ object AdBlocker {
             }
         }.lowercase(Locale.US)
 
-        if (pathAndQuery.isEmpty()) return false
-        if (AD_URL_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) return true
-        return AD_PATH_REGEX_PATTERNS.any { regex -> regex.containsMatchIn(encodedPath) }
+        if (pathAndQuery.isNotEmpty()) {
+            if (AD_URL_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) return true
+            if (AD_PATH_REGEX_PATTERNS.any { regex -> regex.containsMatchIn(encodedPath) }) return true
+        }
+
+        if (includeSubscribedLists && isSubscribedBlockedHost(host)) return true
+        return false
     }
 
     /**
@@ -730,10 +778,10 @@ object AdBlocker {
      * `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`) agar tidak memicu
      * CAPTCHA/BotGuard, sementara host iklan murni (`adservice.google.com`,
      * `pagead2.googlesyndication.com`, `googleadservices.com`, `doubleclick.net`) tetap
-     * diblokir lebih awal melalui [isAdHost].
+     * diblokir lebih awal melalui [isCoreAdHost].
      */
     private fun isProtectedGoogleEssentialResource(host: String, encodedPath: String): Boolean {
-        if (isAdHost(host)) return false
+        if (isCoreAdHost(host)) return false
         if (host == "gstatic.com" || host.endsWith(".gstatic.com")) return true
         if (host == "recaptcha.net" || host.endsWith(".recaptcha.net")) return true
         if (host in GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS) return true
@@ -754,10 +802,20 @@ object AdBlocker {
      * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`
      * dan `ServiceWorkerControllerCompat`.
      * Ketika [pageUrl] termasuk dalam daftar whitelist situs, seluruh pemblokiran dilewati.
+     *
+     * Untuk navigasi frame utama ([isMainFrame] == true) pada domain yang dibuka langsung oleh
+     * pengguna (bukan redirect lintas domain), daftar filter berlangganan tidak memblokir halaman
+     * utama agar tidak terjadi salah blokir saat pengguna mengetik/membuka domain secara sengaja.
      */
-    fun shouldBlockResource(url: String, pageUrl: String? = null): Boolean {
+    fun shouldBlockResource(
+        url: String,
+        pageUrl: String? = null,
+        isMainFrame: Boolean = false
+    ): Boolean {
         if (!pageUrl.isNullOrBlank() && isDomainWhitelisted(pageUrl)) return false
-        if (isAdUrl(url)) return true
+        val allowSubscribedLists = !isMainFrame ||
+            (!pageUrl.isNullOrBlank() && isCrossDomainRedirect(pageUrl, url))
+        if (isAdUrl(url, includeSubscribedLists = allowSubscribedLists)) return true
         return isThirdPartyPopunderScript(url, pageUrl)
     }
 
@@ -1062,23 +1120,54 @@ object AdBlocker {
     }
 
     /**
-     * Lookup cepat O(jumlah label domain) pada HashSet AD_HOSTS + customBlockedHosts,
-     * dengan prioritas penuh bagi aturan pengecualian (`@@||domain^`).
+     * Lookup cepat O(jumlah label domain) pada HashSet customBlockedHosts + AD_HOSTS +
+     * subscribedSnapshot, dengan urutan prioritas:
+     * 1. Aturan pengecualian manual (`@@||domain^`) -> ALLOW
+     * 2. Aturan blokir manual + `AD_HOSTS` bawaan -> BLOCK
+     * 3. `subscribedSnapshot.allowedHosts` -> ALLOW (mengalahkan blokir daftar berlangganan)
+     * 4. `subscribedSnapshot.blockedHosts` -> BLOCK
      */
-    fun isAdHost(rawHost: String): Boolean {
+    fun isAdHost(rawHost: String, includeSubscribedLists: Boolean = true): Boolean {
         val host = rawHost.lowercase(Locale.US).trim('.')
         if (host.isEmpty()) return false
         if (isExceptionHost(host)) return false
+        if (isCoreAdHost(host)) return true
+        if (includeSubscribedLists && isSubscribedBlockedHost(host)) return true
+        return false
+    }
 
+    private fun isCoreAdHost(normalizedHost: String): Boolean {
         val customBlocked = customBlockedHosts
-        if (host in AD_HOSTS || host in customBlocked) return true
-        if (host.startsWith("adservice.google.") && GOOGLE_HOST_REGEX.matches(host)) return true
+        if (normalizedHost in customBlocked || normalizedHost in AD_HOSTS) return true
+        if (normalizedHost.startsWith("adservice.google.") && GOOGLE_HOST_REGEX.matches(normalizedHost)) {
+            return true
+        }
 
-        var dotIndex = host.indexOf('.')
-        while (dotIndex != -1 && dotIndex < host.length - 1) {
-            val suffix = host.substring(dotIndex + 1)
-            if (suffix in AD_HOSTS || suffix in customBlocked) return true
-            dotIndex = host.indexOf('.', dotIndex + 1)
+        var dotIndex = normalizedHost.indexOf('.')
+        while (dotIndex != -1 && dotIndex < normalizedHost.length - 1) {
+            val suffix = normalizedHost.substring(dotIndex + 1)
+            if (suffix in customBlocked || suffix in AD_HOSTS) return true
+            dotIndex = normalizedHost.indexOf('.', dotIndex + 1)
+        }
+        return false
+    }
+
+    private fun isSubscribedBlockedHost(normalizedHost: String): Boolean {
+        val snapshot = subscribedSnapshot
+        val blocked = snapshot.blockedHosts
+        if (blocked.isEmpty()) return false
+        if (matchesHostOrParent(normalizedHost, snapshot.allowedHosts)) return false
+        return matchesHostOrParent(normalizedHost, blocked)
+    }
+
+    private fun matchesHostOrParent(normalizedHost: String, hostSet: Set<String>): Boolean {
+        if (hostSet.isEmpty()) return false
+        if (normalizedHost in hostSet) return true
+        var dotIndex = normalizedHost.indexOf('.')
+        while (dotIndex != -1 && dotIndex < normalizedHost.length - 1) {
+            val suffix = normalizedHost.substring(dotIndex + 1)
+            if (suffix in hostSet) return true
+            dotIndex = normalizedHost.indexOf('.', dotIndex + 1)
         }
         return false
     }
@@ -1214,7 +1303,11 @@ object AdBlocker {
         isRedirect: Boolean = false
     ): Boolean {
         if (isProtectedMediaUrl(targetUrl)) return false
-        if (isAdUrl(targetUrl) || isSpamRedirectUrl(targetUrl)) return true
+        val allowSubscribedLists = !isForMainFrame ||
+            (!currentPageUrl.isNullOrBlank() && isCrossDomainRedirect(currentPageUrl, targetUrl))
+        if (isAdUrl(targetUrl, includeSubscribedLists = allowSubscribedLists) || isSpamRedirectUrl(targetUrl)) {
+            return true
+        }
         return isAutoCrossDomainRedirect(
             currentPageUrl = currentPageUrl,
             targetUrl = targetUrl,

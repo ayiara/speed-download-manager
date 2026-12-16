@@ -19,6 +19,8 @@ class AdBlockerTest {
     @After
     fun tearDown() {
         AdBlocker.updateWhitelistedDomains(emptySet())
+        AdBlocker.clearCustomFilterRules()
+        AdBlocker.clearSubscribedSnapshot()
     }
 
     @Test
@@ -1114,5 +1116,76 @@ class AdBlockerTest {
         assertTrue(js.contains("window.location.assign"))
         assertTrue(js.contains("observer.disconnect()"))
         assertTrue(js.contains("video, audio, iframe, input"))
+    }
+
+    @Test
+    fun subscribedFilterSnapshot_blocksSubdomainsHonorsAllowlistWhitelistAndProtectedMedia() {
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf("pop-network.xyz", "tracker-suite.example.net"),
+                allowedHosts = setOf("safe.pop-network.xyz")
+            )
+        )
+
+        val browsingPage = "https://news-site.example.org/article/42"
+
+        // 1. Subscribed blocklist blocks exact host and subdomains
+        assertTrue(AdBlocker.shouldBlockResource("https://pop-network.xyz/loader.js", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://a.b.tracker-suite.example.net/collect", browsingPage))
+
+        // 2. Subscribed allowedHosts (@@||) overrides subscribed blockedHosts (including subdomains)
+        assertFalse(AdBlocker.shouldBlockResource("https://safe.pop-network.xyz/widget.js", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.safe.pop-network.xyz/widget.js", browsingPage))
+
+        // 3. Protected media streams (.m3u8, .mpd, .ts, .m4s, .mp4, subtitles) are NEVER blocked
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/master.m3u8", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/manifest.mpd", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/seg01.ts", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/chunk01.m4s", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/clip.mp4", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/subs/en.vtt", browsingPage))
+
+        // 4. Intentional top-level main-frame navigation to a domain in subscribedSnapshot is NOT blocked,
+        //    whereas a cross-domain main-frame redirect from another site IS blocked
+        assertFalse(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/dashboard",
+                pageUrl = "",
+                isMainFrame = true
+            )
+        )
+        assertFalse(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/settings",
+                pageUrl = "https://pop-network.xyz/dashboard",
+                isMainFrame = true
+            )
+        )
+        assertTrue(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/offer",
+                pageUrl = browsingPage,
+                isMainFrame = true
+            )
+        )
+
+        // 5. User manual @@|| exception overrides subscribed blocklist
+        AdBlocker.updateCustomFilterRules(
+            blockedDomains = emptySet(),
+            exceptionDomains = setOf("tracker-suite.example.net")
+        )
+        assertFalse(AdBlocker.shouldBlockResource("https://api.tracker-suite.example.net/v1", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+
+        // 6. "Pause AdBlock on this site" (per-site whitelist) overrides subscribed blocklists completely
+        AdBlocker.updateWhitelistedDomains(setOf("news-site.example.org"))
+        assertFalse(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+        assertTrue(
+            AdBlocker.shouldBlockResource(
+                "https://sub.pop-network.xyz/pixel.gif",
+                "https://other-site.example.com/"
+            )
+        )
     }
 }

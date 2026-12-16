@@ -4,6 +4,7 @@ import android.app.Application
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
 import com.sdm.speeddownloadmanager.browser.WebViewDohProxyCoordinator
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterManager
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterRepository
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
@@ -85,6 +86,9 @@ class SpeedDownloadApp : Application() {
         private set
 
     lateinit var adBlockFilterManager: AdBlockFilterManager
+        private set
+
+    lateinit var adBlockFilterRepository: AdBlockFilterRepository
         private set
 
     lateinit var startupRecoveryJob: Job
@@ -198,8 +202,14 @@ class SpeedDownloadApp : Application() {
             settingsRepository = settingsRepository,
             clientProvider = okHttpClientProvider::resolveClient
         )
+        adBlockFilterRepository = AdBlockFilterRepository(
+            context = applicationContext,
+            settingsRepository = settingsRepository,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
         appScope.launch(Dispatchers.IO) {
             runCatching { adBlockFilterManager.reloadFromStorage() }
+            runCatching { adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
         }
 
         // Ensure tasks interrupted by previous process death are marked PAUSED so they can be resumed cleanly.

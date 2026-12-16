@@ -12,9 +12,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
+import com.sdm.speeddownloadmanager.browser.adblock.FilterListMetaCodec
+import com.sdm.speeddownloadmanager.browser.adblock.FilterListMetadata
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.BackupSettings
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +62,8 @@ data class AppSettings(
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
     val adBlockerManualRules: List<String> = emptyList(),
     val adBlockerSubscriptions: List<AdBlockSubscription> = emptyList(),
+    val enabledFilterLists: Set<String> = AdBlockFilterListCatalog.DEFAULT_ENABLED_IDS,
+    val filterListMetadata: Map<String, FilterListMetadata> = emptyMap(),
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -268,6 +273,24 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    suspend fun setEnabledFilterLists(listIds: Set<String>) {
+        val clean = listIds.filterTo(linkedSetOf()) { it in AdBlockFilterListCatalog.VALID_IDS }
+        dataStore.edit { prefs ->
+            prefs[KEY_AD_BLOCKER_ENABLED_FILTER_LISTS] = FilterListMetaCodec.serializeEnabledIds(clean)
+        }
+    }
+
+    suspend fun setFilterListMetadata(metadataById: Map<String, FilterListMetadata>) {
+        val serialized = FilterListMetaCodec.serializeMetadataMap(metadataById)
+        dataStore.edit { prefs ->
+            if (serialized.isEmpty()) {
+                prefs.remove(KEY_AD_BLOCKER_FILTER_LIST_META)
+            } else {
+                prefs[KEY_AD_BLOCKER_FILTER_LIST_META] = serialized
+            }
+        }
+    }
+
     suspend fun setWebDarkModeEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_WEB_DARK_MODE] = enabled }
     }
@@ -438,6 +461,10 @@ class SettingsRepository(context: Context) {
             } else {
                 prefs[KEY_AD_BLOCKER_SUBSCRIPTIONS] = serializedSubs
             }
+            val cleanEnabledLists = backup.enabledFilterLists
+                .filterTo(linkedSetOf()) { it in AdBlockFilterListCatalog.VALID_IDS }
+            prefs[KEY_AD_BLOCKER_ENABLED_FILTER_LISTS] =
+                FilterListMetaCodec.serializeEnabledIds(cleanEnabledLists)
             prefs[KEY_WEB_DARK_MODE] = backup.webDarkModeEnabled
             prefs[KEY_SOUND_ON_COMPLETE] = backup.soundOnComplete
             prefs[KEY_THEME_MODE] = backup.themeMode.name
@@ -539,6 +566,12 @@ class SettingsRepository(context: Context) {
             adBlockerSubscriptions = AdBlockSubscriptionCodec.parseList(
                 this[KEY_AD_BLOCKER_SUBSCRIPTIONS]
             ),
+            enabledFilterLists = FilterListMetaCodec.parseEnabledIds(
+                this[KEY_AD_BLOCKER_ENABLED_FILTER_LISTS]
+            ),
+            filterListMetadata = FilterListMetaCodec.parseMetadataMap(
+                this[KEY_AD_BLOCKER_FILTER_LIST_META]
+            ),
             webDarkModeEnabled = this[KEY_WEB_DARK_MODE] ?: false,
             soundOnComplete = this[KEY_SOUND_ON_COMPLETE] ?: true,
             themeMode = parsedTheme,
@@ -577,6 +610,8 @@ class SettingsRepository(context: Context) {
         private val KEY_AD_BLOCKER_WHITELIST = stringSetPreferencesKey("ad_blocker_whitelist_domains")
         private val KEY_AD_BLOCKER_MANUAL_RULES = stringPreferencesKey("ad_blocker_manual_rules")
         private val KEY_AD_BLOCKER_SUBSCRIPTIONS = stringPreferencesKey("ad_blocker_subscriptions_json")
+        private val KEY_AD_BLOCKER_ENABLED_FILTER_LISTS = stringPreferencesKey("ad_blocker_enabled_filter_lists_json")
+        private val KEY_AD_BLOCKER_FILTER_LIST_META = stringPreferencesKey("ad_blocker_filter_list_meta_json")
         private val KEY_WEB_DARK_MODE = booleanPreferencesKey("web_dark_mode_enabled")
         private val KEY_SOUND_ON_COMPLETE = booleanPreferencesKey("sound_on_complete")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")

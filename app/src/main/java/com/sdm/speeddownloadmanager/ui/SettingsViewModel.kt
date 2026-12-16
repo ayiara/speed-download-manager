@@ -53,6 +53,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.text.NumberFormat
 
 data class StorageInfo(
     val availableBytes: Long = 0L,
@@ -118,7 +119,10 @@ data class SettingsUiState(
     val isAdBlockBusy: Boolean = false,
     val adBlockBusyListIds: Set<String> = emptySet(),
     val adBlockCustomBlockedCount: Int = 0,
-    val adBlockCustomAllowedCount: Int = 0
+    val adBlockCustomAllowedCount: Int = 0,
+    val isFilterListsSyncing: Boolean = false,
+    val subscribedBlockedDomainCount: Int = 0,
+    val subscribedAllowedDomainCount: Int = 0
 )
 
 private data class SettingsDeviceState(
@@ -136,7 +140,10 @@ private data class SettingsDeviceState(
     val isAdBlockBusy: Boolean = false,
     val adBlockBusyListIds: Set<String> = emptySet(),
     val adBlockCustomBlockedCount: Int = 0,
-    val adBlockCustomAllowedCount: Int = 0
+    val adBlockCustomAllowedCount: Int = 0,
+    val isFilterListsSyncing: Boolean = false,
+    val subscribedBlockedDomainCount: Int = 0,
+    val subscribedAllowedDomainCount: Int = 0
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -169,7 +176,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             isAdBlockBusy = device.isAdBlockBusy,
             adBlockBusyListIds = device.adBlockBusyListIds,
             adBlockCustomBlockedCount = device.adBlockCustomBlockedCount,
-            adBlockCustomAllowedCount = device.adBlockCustomAllowedCount
+            adBlockCustomAllowedCount = device.adBlockCustomAllowedCount,
+            isFilterListsSyncing = device.isFilterListsSyncing,
+            subscribedBlockedDomainCount = device.subscribedBlockedDomainCount,
+            subscribedAllowedDomainCount = device.subscribedAllowedDomainCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -179,6 +189,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     init {
         refreshSystemInfo()
+        viewModelScope.launch {
+            app.adBlockFilterRepository.syncState.collect { sync ->
+                deviceState.update {
+                    it.copy(
+                        isFilterListsSyncing = sync.isSyncing,
+                        subscribedBlockedDomainCount = sync.activeBlockedDomains,
+                        subscribedAllowedDomainCount = sync.activeAllowedDomains
+                    )
+                }
+            }
+        }
     }
 
     fun refreshSystemInfo() {
@@ -192,13 +213,17 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val cacheBytes = estimateCleanableCacheBytes()
             val customBlocked = AdBlocker.customBlockedDomainCount()
             val customAllowed = AdBlocker.customExceptionDomainCount()
+            val subscribedBlocked = AdBlocker.subscribedBlockedDomainCount()
+            val subscribedAllowed = AdBlocker.subscribedAllowedDomainCount()
             deviceState.update {
                 it.copy(
                     storageInfo = storage,
                     estimatedCacheBytes = cacheBytes,
                     isIgnoringBatteryOptimizations = ignoringBattery,
                     adBlockCustomBlockedCount = customBlocked,
-                    adBlockCustomAllowedCount = customAllowed
+                    adBlockCustomAllowedCount = customAllowed,
+                    subscribedBlockedDomainCount = subscribedBlocked,
+                    subscribedAllowedDomainCount = subscribedAllowed
                 )
             }
         }
@@ -484,11 +509,61 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setFilterListEnabled(listId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            app.adBlockFilterRepository.setListEnabled(
+                listId = listId,
+                enabled = enabled,
+                backgroundScope = app.appScope
+            )
+            syncAdBlockRuleCounts()
+        }
+    }
+
+    fun updateEnabledFilterLists(onMessage: (String) -> Unit) {
+        if (deviceState.value.isFilterListsSyncing) return
+        viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val enabled = settingsRepository.readCurrentSettings().enabledFilterLists
+            if (enabled.isEmpty()) {
+                onMessage(localizedCtx.getString(R.string.settings_adblock_filter_lists_none_enabled))
+                return@launch
+            }
+            val result = app.adBlockFilterRepository.updateEnabledLists()
+            syncAdBlockRuleCounts()
+            val formattedDomains = NumberFormat.getIntegerInstance().format(result.totalBlockedDomains)
+            val msg = when {
+                result.failedListsCount == 0 && result.updatedListsCount > 0 -> {
+                    localizedCtx.getString(
+                        R.string.settings_adblock_filter_lists_update_success,
+                        formattedDomains
+                    )
+                }
+                result.updatedListsCount > 0 && result.failedListsCount > 0 -> {
+                    localizedCtx.getString(
+                        R.string.settings_adblock_filter_lists_update_partial,
+                        result.updatedListsCount,
+                        result.failedListsCount
+                    )
+                }
+                else -> {
+                    localizedCtx.getString(
+                        R.string.settings_adblock_filter_lists_update_failed,
+                        result.errorMessage ?: "Network error"
+                    )
+                }
+            }
+            onMessage(msg)
+        }
+    }
+
     private fun syncAdBlockRuleCounts() {
         deviceState.update {
             it.copy(
                 adBlockCustomBlockedCount = AdBlocker.customBlockedDomainCount(),
-                adBlockCustomAllowedCount = AdBlocker.customExceptionDomainCount()
+                adBlockCustomAllowedCount = AdBlocker.customExceptionDomainCount(),
+                subscribedBlockedDomainCount = AdBlocker.subscribedBlockedDomainCount(),
+                subscribedAllowedDomainCount = AdBlocker.subscribedAllowedDomainCount()
             )
         }
     }
@@ -881,6 +956,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         browserDao = app.database.browserDao()
                     ).also {
                         runCatching { app.adBlockFilterManager.reloadFromStorage() }
+                        runCatching { app.adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
                     }
                 }
             }
@@ -965,6 +1041,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
             settingsRepository.resetToDefaults()
             runCatching { app.adBlockFilterManager.clearCachedLists() }
+            runCatching { app.adBlockFilterRepository.clearCachedLists() }
             AdBlocker.updateWhitelistedDomains(emptySet())
             syncAdBlockRuleCounts()
             if (prevLanguage != AppLanguage.SYSTEM) {

@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.util
 
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
@@ -47,6 +48,7 @@ data class BackupSettings(
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
     val adBlockerManualRules: List<String> = emptyList(),
     val adBlockerSubscriptions: List<BackupAdBlockSubscription> = emptyList(),
+    val enabledFilterLists: Set<String> = AdBlockFilterListCatalog.DEFAULT_ENABLED_IDS,
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -62,7 +64,7 @@ data class BackupSettings(
     val customDohUrl: String = ""
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 27
+        const val EXPORTED_SETTINGS_COUNT = 28
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -92,6 +94,8 @@ data class BackupSettings(
                         enabled = sub.enabled
                     )
                 },
+            enabledFilterLists = settings.enabledFilterLists
+                .filterTo(linkedSetOf()) { it in AdBlockFilterListCatalog.VALID_IDS },
             webDarkModeEnabled = settings.webDarkModeEnabled,
             soundOnComplete = settings.soundOnComplete,
             themeMode = settings.themeMode,
@@ -167,6 +171,7 @@ object BackupManager {
     private const val KEY_ADBLOCK_SUB_NAME = "name"
     private const val KEY_ADBLOCK_SUB_URL = "url"
     private const val KEY_ADBLOCK_SUB_ENABLED = "enabled"
+    private const val KEY_ADBLOCK_ENABLED_FILTER_LISTS = "enabledFilterLists"
     private const val KEY_WEB_DARK_MODE = "webDarkModeEnabled"
     private const val KEY_SOUND_ON_COMPLETE = "soundOnComplete"
     private const val KEY_THEME_MODE = "themeMode"
@@ -251,6 +256,15 @@ object BackupManager {
                             }
                         )
                     }
+                }
+            )
+            put(
+                KEY_ADBLOCK_ENABLED_FILTER_LISTS,
+                JSONArray().apply {
+                    AdBlockFilterListCatalog.ALL
+                        .map { it.id }
+                        .filter { it in backupSettings.enabledFilterLists }
+                        .forEach { put(it) }
                 }
             )
             put(KEY_WEB_DARK_MODE, backupSettings.webDarkModeEnabled)
@@ -522,6 +536,21 @@ object BackupManager {
             defaults.adBlockerSubscriptions
         }
 
+        val enabledFilterListsRaw = obj.opt(KEY_ADBLOCK_ENABLED_FILTER_LISTS)
+        val enabledFilterLists = if (enabledFilterListsRaw is JSONArray) {
+            presentCount++
+            linkedSetOf<String>().apply {
+                for (i in 0 until enabledFilterListsRaw.length()) {
+                    val id = (enabledFilterListsRaw.opt(i) as? String)?.trim().orEmpty()
+                    if (id in AdBlockFilterListCatalog.VALID_IDS) {
+                        add(id)
+                    }
+                }
+            }
+        } else {
+            defaults.enabledFilterLists
+        }
+
         val themeModeRaw = obj.opt(KEY_THEME_MODE) as? String
         val themeMode = if (themeModeRaw != null) {
             presentCount++
@@ -607,6 +636,7 @@ object BackupManager {
             adBlockerWhitelistedDomains = whitelist,
             adBlockerManualRules = manualRules,
             adBlockerSubscriptions = subscriptions,
+            enabledFilterLists = enabledFilterLists,
             webDarkModeEnabled = webDarkMode,
             soundOnComplete = soundOnComplete,
             themeMode = themeMode,

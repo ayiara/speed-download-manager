@@ -227,7 +227,11 @@ class AdBlockFilterManager(
         mutex.withLock {
             runCatching {
                 if (listsDir.exists()) {
-                    listsDir.listFiles()?.forEach { it.delete() }
+                    listsDir.listFiles()?.forEach { file ->
+                        if (file.name.endsWith(".txt") || file.name.endsWith(".txt.tmp")) {
+                            file.delete()
+                        }
+                    }
                 }
             }
             AdBlocker.clearCustomFilterRules()

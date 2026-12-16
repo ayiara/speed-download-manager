@@ -419,12 +419,18 @@ fun SettingsRoute(
                             SettingsDestination.BROWSER_PRIVACY -> {
                                 BrowserPrivacySettingsScreen(
                                     settings = uiState.settings,
+                                    subscribedBlockedDomainCount = uiState.subscribedBlockedDomainCount,
+                                    isFilterListsSyncing = uiState.isFilterListsSyncing,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onAdBlockerDefaultChange = viewModel::setAdBlockerDefaultEnabled,
                                     onOpenAdBlockManagement = {
                                         handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
+                                    },
+                                    onToggleFilterList = viewModel::setFilterListEnabled,
+                                    onUpdateFilterLists = {
+                                        viewModel.updateEnabledFilterLists(onShowMessage)
                                     },
                                     onRemoveWhitelistDomain = { domain ->
                                         viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
@@ -455,6 +461,10 @@ fun SettingsRoute(
                                     },
                                     onDeleteSubscription = { id ->
                                         viewModel.deleteAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onToggleFilterList = viewModel::setFilterListEnabled,
+                                    onUpdateFilterLists = {
+                                        viewModel.updateEnabledFilterLists(onShowMessage)
                                     },
                                     onAddManualRule = { input ->
                                         viewModel.addAdBlockManualRule(input, onShowMessage)

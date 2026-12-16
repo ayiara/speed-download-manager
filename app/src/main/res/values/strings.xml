@@ -1019,4 +1019,18 @@
     <string name="browser_error_retry">Retry</string>
     <string name="browser_error_go_back">Go back</string>
     <string name="browser_error_code_label">Code: %1$s</string>
+
+    <!-- Curated Updatable AdBlock Domain Filter Lists -->
+    <string name="settings_adblock_filter_lists_title">AdBlock filter lists</string>
+    <string name="settings_adblock_filter_lists_active_domains">%1$s domains</string>
+    <string name="settings_adblock_filter_lists_not_downloaded">Not downloaded yet</string>
+    <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Updated %2$s</string>
+    <string name="settings_adblock_filter_lists_update_button">Update lists</string>
+    <string name="settings_adblock_filter_lists_updating">Updating…</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Official AdGuard DNS filter including mobile ads, trackers &amp; ABPindo</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Compact ad-focused domain blocklist with minimal false positives</string>
+    <string name="settings_adblock_filter_lists_update_success">Updated filter lists (%1$s domains active)</string>
+    <string name="settings_adblock_filter_lists_update_partial">Updated %1$d list(s), %2$d failed</string>
+    <string name="settings_adblock_filter_lists_update_failed">Filter list update failed: %1$s</string>
+    <string name="settings_adblock_filter_lists_none_enabled">Enable at least one filter list to update</string>
 </resources>

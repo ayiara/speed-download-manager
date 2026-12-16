@@ -1300,11 +1300,15 @@ fun AppearanceLanguageSettingsScreen(
 @Composable
 fun BrowserPrivacySettingsScreen(
     settings: AppSettings,
+    subscribedBlockedDomainCount: Int,
+    isFilterListsSyncing: Boolean,
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onAdBlockerDefaultChange: (Boolean) -> Unit,
     onOpenAdBlockManagement: () -> Unit,
+    onToggleFilterList: (id: String, enabled: Boolean) -> Unit,
+    onUpdateFilterLists: () -> Unit,
     onRemoveWhitelistDomain: (String) -> Unit,
     onClearWhitelist: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
@@ -1321,7 +1325,8 @@ fun BrowserPrivacySettingsScreen(
                 SettingsHighlightKeys.ADBLOCK_DEFAULT,
                 SettingsHighlightKeys.CLIPBOARD,
                 SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
-                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 1
+                SettingsHighlightKeys.ADBLOCK_FILTERS -> 1
+                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 2
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1423,6 +1428,18 @@ fun BrowserPrivacySettingsScreen(
                         isHighlighted = activeHighlight == SettingsHighlightKeys.NOTIFICATION_SOUND
                     )
                 }
+            }
+
+            // Curated Updatable AdBlock Filter Lists Card
+            item(key = "browser_adblock_filter_lists") {
+                AdBlockFilterListsCard(
+                    settings = settings,
+                    activeDomainCount = subscribedBlockedDomainCount,
+                    isSyncing = isFilterListsSyncing,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_FILTERS,
+                    onToggleList = onToggleFilterList,
+                    onUpdateLists = onUpdateFilterLists
+                )
             }
 
             // AdBlock Whitelist Management Card

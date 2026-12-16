@@ -3,6 +3,7 @@ package com.sdm.speeddownloadmanager.util
 import android.app.Application
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
@@ -75,6 +76,10 @@ class BackupManagerTest {
                     lastUpdatedEpochMs = 1_735_000_000_000L
                 )
             ),
+            enabledFilterLists = setOf(
+                AdBlockFilterListCatalog.ID_ADGUARD_DNS,
+                AdBlockFilterListCatalog.ID_OISD_SMALL
+            ),
             webDarkModeEnabled = true,
             soundOnComplete = false,
             themeMode = AppThemeMode.DARK,
@@ -143,6 +148,13 @@ class BackupManagerTest {
         assertEquals("EasyList Sample", restored.adBlockerSubscriptions[0].name)
         assertEquals("https://filters.example.com/easylist.txt", restored.adBlockerSubscriptions[0].url)
         assertEquals(true, restored.adBlockerSubscriptions[0].enabled)
+        assertEquals(
+            setOf(
+                AdBlockFilterListCatalog.ID_ADGUARD_DNS,
+                AdBlockFilterListCatalog.ID_OISD_SMALL
+            ),
+            restored.enabledFilterLists
+        )
         assertEquals(true, restored.webDarkModeEnabled)
         assertEquals(false, restored.soundOnComplete)
         assertEquals(AppThemeMode.DARK, restored.themeMode)
@@ -576,12 +588,14 @@ class BackupManagerTest {
             val legacyPayload = (parsedLegacy as BackupParseResult.Success).payload
             assertEquals(DohMode.OFF, legacyPayload.settings.dohMode)
             assertEquals("", legacyPayload.settings.customDohUrl)
+            assertEquals(setOf(AdBlockFilterListCatalog.ID_ADGUARD_DNS), legacyPayload.settings.enabledFilterLists)
             assertEquals(2, legacyPayload.presentSettingsCount)
 
             BackupManager.restoreToStorage(legacyPayload, settingsRepository, browserDao)
             val restoredLegacy = settingsRepository.readCurrentSettings()
             assertEquals(DohMode.OFF, restoredLegacy.dohMode)
             assertEquals("", restoredLegacy.customDohUrl)
+            assertEquals(setOf(AdBlockFilterListCatalog.ID_ADGUARD_DNS), restoredLegacy.enabledFilterLists)
 
             // Backup with CUSTOM mode + insecure HTTP customDohUrl must sanitize safely to OFF
             val invalidDohJson = """
