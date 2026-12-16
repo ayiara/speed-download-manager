@@ -1225,6 +1225,45 @@ object AdBlocker {
     }
 
     /**
+     * Detects a cross-origin main-frame redirect fired during a user gesture when the user
+     * was NOT intentionally tapping a visible external link:
+     * - Tapping a same-site `<a href>` (`SRC_ANCHOR_TYPE` / `SRC_IMAGE_ANCHOR_TYPE` with same-site
+     *   `hitTestExtra`) yet JS redirects the main frame to an unrelated external domain.
+     * - Tapping a non-anchor surface (`UNKNOWN_TYPE`, e.g., Play inside a video iframe or card div)
+     *   on a streaming page or a tab that has already blocked ads, triggering a cross-origin jump.
+     *
+     * Always allows protected media URLs, trusted redirectors, trusted domain pairs, and OAuth flows.
+     */
+    fun isHijackedGestureCrossDomainRedirect(
+        currentPageUrl: String?,
+        targetUrl: String,
+        isForMainFrame: Boolean,
+        hasGesture: Boolean,
+        isRedirect: Boolean,
+        hitTestType: Int,
+        hitTestExtra: String?,
+        tabBlockedAdsCount: Int = 0
+    ): Boolean {
+        if (!isForMainFrame || !hasGesture || isRedirect) return false
+        if (currentPageUrl.isNullOrBlank()) return false
+        if (isProtectedMediaUrl(targetUrl)) return false
+        if (!isCrossDomainRedirect(currentPageUrl, targetUrl)) return false
+        if (isTrustedRedirectorUrl(currentPageUrl)) return false
+        if (isTrustedDomainPair(currentPageUrl, targetUrl)) return false
+        if (isTrustedOAuthOrAuthUrl(targetUrl)) return false
+
+        val isAnchorHit = hitTestType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hitTestType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        if (isAnchorHit) {
+            val trimmedExtra = hitTestExtra?.trim().orEmpty()
+            return trimmedExtra.isNotEmpty() && !isCrossDomainRedirect(currentPageUrl, trimmedExtra)
+        }
+
+        return hitTestType == WebView.HitTestResult.UNKNOWN_TYPE &&
+            (isStreamingPageUrl(currentPageUrl) || tabBlockedAdsCount > 0)
+    }
+
+    /**
      * Menentukan apakah navigasi frame utama harus ditandai sebagai pengalihan tersembunyi
      * (tidak disimpan ke riwayat penjelajahan). Pengalihan sah dari mesin pencari tepercaya
      * (mis. `google.<tld>/url?...` atau 302 dari `google.<tld>/search`) dan pasangan domain sah
