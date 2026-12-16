@@ -1014,4 +1014,105 @@ class AdBlockerTest {
         assertTrue(cleanerJs.contains("beforeunload"))
         assertTrue(cleanerJs.contains("IDLE_SCAN_DELAY_MS = 500"))
     }
+
+    @Test
+    fun expandedPopunderNetworksAndRotatingScripts_blockedWithoutFalsePositivesAndRespectPause() {
+        val pageUrl = "https://oppadrama.io/series/drama-terbaru"
+
+        // 1. Newly expanded popunder / clickunder ad-network domains
+        val popunderDomainUrls = listOf(
+            "https://c1.popadscdn.net/pop.js",
+            "https://cdn.popcashjs.com/show.js",
+            "https://pl12345.highrevenuegate.com/script.js",
+            "https://cdn.profitablecpmrate.com/banner.js",
+            "https://go.propellerclick.com/click",
+            "https://s.alwingulla.com/tag.js",
+            "https://cdn.hilltopads.org/v1/loader.js",
+            "https://r.clksite.com/adServe/banners",
+            "https://syndication.exosrv.com/ads.php",
+            "https://poweredby.jads.co/js/jads.js",
+            "https://s.gksn.net/tag.js",
+            "https://cdn.richads.com/push.js",
+            "https://cdn.ts-srv.com/pop.js",
+            "https://media.tjstatic.com/ad.js",
+            "https://js.onclicka.com/loader.js",
+            "https://d123.admaven.net/script.js",
+            "https://bdv.bidvertiser.com/BidVertiser.dbm",
+            "https://jsc.mgid.io/site/123.js",
+            "https://cdn.taboolasyndication.com/libtrc/loader.js",
+            "https://widgets.outbrainimg.com/outbrain.js",
+            "https://cdn.aclib.com/lib.js"
+        )
+        for (url in popunderDomainUrls) {
+            assertTrue("Expected popunder domain URL to be blocked: $url", AdBlocker.shouldBlockResource(url, pageUrl))
+        }
+
+        // 2. Rotating popunder script signatures on arbitrary third-party hosts
+        val rotatingScriptUrls = listOf(
+            "https://random-rotating-cdn.xyz/a1b2c3d4e5f60123456789abcdef0123/invoke.js",
+            "https://pl9911.unknown-cdn.top/ab/cd/ef/abcdef0123456789abcdef0123456789.js",
+            "https://unknown-monetag-mirror.net/pfe/current/tag.min.js",
+            "https://unknown-monetag-mirror.net/pfe/current/micro.tag.min.js",
+            "https://unknown-mirror.click/assets/aclib.min.js",
+            "https://unknown-mirror.click/js/popunder.js",
+            "https://unknown-mirror.click/js/clickunder.js",
+            "https://third-party-ad-host.biz/loader/invoke.js",
+            "https://third-party-ad-host.biz/400/7654321"
+        )
+        for (url in rotatingScriptUrls) {
+            assertTrue("Expected rotating popunder script to be blocked: $url", AdBlocker.shouldBlockResource(url, pageUrl))
+        }
+
+        // 3. First-party same-site navigation & first-party scripts are NOT false-positived
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/episode-27", pageUrl))
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/assets/invoke.js", pageUrl))
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/wp-content/themes/drama/app.js", pageUrl))
+
+        // 4. Legitimate video CDNs, HLS/DASH manifests, segments, MP4, and subtitles are NEVER blocked
+        val legitimateMediaUrls = listOf(
+            "https://cdn-video-01.dramacdn.net/hls/ep27/master.m3u8",
+            "https://cdn-video-01.dramacdn.net/dash/ep27/manifest.mpd",
+            "https://cdn-video-01.dramacdn.net/hls/ep27/seg_001.ts",
+            "https://cdn-video-01.dramacdn.net/dash/ep27/chunk_001.m4s",
+            "https://cdn-video-01.dramacdn.net/files/episode-27-1080p.mp4",
+            "https://cdn-video-01.dramacdn.net/subs/episode-27-id.vtt",
+            "https://cdn-video-01.dramacdn.net/subs/episode-27-en.srt",
+            // Even if a media path contains words like "popunder" on a video file extension, protected media wins
+            "https://cdn-video-01.dramacdn.net/stream/popunder_documentary.m3u8"
+        )
+        for (mediaUrl in legitimateMediaUrls) {
+            assertFalse("Protected media URL must NOT be blocked: $mediaUrl", AdBlocker.shouldBlockResource(mediaUrl, pageUrl))
+        }
+
+        // 5. Pausing AdBlock on oppadrama.io bypasses network blocking for that host only
+        AdBlocker.updateWhitelistedDomains(setOf("oppadrama.io"))
+        assertFalse(
+            "Paused site must bypass popunder domain blocking",
+            AdBlocker.shouldBlockResource("https://c1.popadscdn.net/pop.js", pageUrl)
+        )
+        assertFalse(
+            "Paused site must bypass third-party invoke.js blocking",
+            AdBlocker.shouldBlockResource("https://third-party-ad-host.biz/loader/invoke.js", pageUrl)
+        )
+        assertTrue(
+            "Non-paused site must still block popunder domains",
+            AdBlocker.shouldBlockResource("https://c1.popadscdn.net/pop.js", "https://other-streaming.example/watch")
+        )
+    }
+
+    @Test
+    fun antiPopunderScript_containsRequiredGuardsAndSafetyProtections() {
+        val js = AntiPopunderScript.getInjectionJs()
+        assertTrue(js.contains("__sdmAntiPopunderInstalled"))
+        assertTrue(js.contains("window.open"))
+        assertTrue(js.contains("HTMLAnchorElement.prototype.click"))
+        assertTrue(js.contains("EventTarget.prototype.dispatchEvent"))
+        assertTrue(js.contains("isInvisibleClickOverlay"))
+        assertTrue(js.contains("pointerdown"))
+        assertTrue(js.contains("touchstart"))
+        assertTrue(js.contains("defaultPrevented"))
+        assertTrue(js.contains("window.location.assign"))
+        assertTrue(js.contains("observer.disconnect()"))
+        assertTrue(js.contains("video, audio, iframe, input"))
+    }
 }

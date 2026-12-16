@@ -185,6 +185,50 @@ class ServiceWorkerInterceptHandlerTest {
     }
 
     @Test
+    fun adBlockCheck_blocksPopunderNetworksAndThirdPartyRotatingScripts_allowsMediaStreams() {
+        val registry = BrowserTabRegistry()
+        registry.upsertTab("tab_stream", "https://oppadrama.io/series/drama-1", isPrivate = false, isActive = true)
+
+        val blockedTabs = CopyOnWriteArrayList<String>()
+        val prober = DisguisedMediaProber(OkHttpClient())
+
+        val handler = ServiceWorkerInterceptHandler(
+            tabRegistry = registry,
+            isGlobalAdBlockEnabled = { true },
+            disguisedMediaProber = prober,
+            cookieProvider = { null },
+            onAdBlocked = { tabId, _ -> blockedTabs.add(tabId) }
+        )
+
+        // Third-party invoke.js and expanded popunder domain blocked synchronously via shared AdBlocker
+        val blockedInvoke = handler.handleIntercept(
+            ServiceWorkerRequestData(
+                url = "https://rotating-pop-cdn.xyz/loader/invoke.js",
+                requestHeaders = mapOf("Referer" to "https://oppadrama.io/series/drama-1")
+            )
+        )
+        assertNotNull("ServiceWorker must block third-party invoke.js", blockedInvoke)
+
+        val blockedPopunderDomain = handler.handleIntercept(
+            ServiceWorkerRequestData(
+                url = "https://cdn.highrevenuegate.com/script.js",
+                requestHeaders = mapOf("Referer" to "https://oppadrama.io/series/drama-1")
+            )
+        )
+        assertNotNull("ServiceWorker must block expanded popunder domain", blockedPopunderDomain)
+        assertEquals(2, blockedTabs.size)
+
+        // Legitimate HLS playlist is NOT blocked
+        val allowedHls = handler.handleIntercept(
+            ServiceWorkerRequestData(
+                url = "https://cdn-video.dramacdn.net/hls/ep1/master.m3u8",
+                requestHeaders = mapOf("Referer" to "https://oppadrama.io/series/drama-1")
+            )
+        )
+        assertNull("ServiceWorker must allow legitimate HLS manifest", allowedHls)
+    }
+
+    @Test
     fun privateModeIsolation_neverReadsDefaultCookieManagerAndNeverLeaksToNormalTabs() = runBlocking {
         val hlsPayload = """
             #EXTM3U

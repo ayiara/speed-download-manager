@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.http.SslError
@@ -14,6 +15,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
@@ -1390,6 +1392,12 @@ private fun createConfiguredWebView(
             defaultCookieManager.setAcceptThirdPartyCookies(this, true)
         }
 
+        // Counter-only JS bridge for in-page Anti-Popunder & Overlay Defuser shield badge updates
+        addJavascriptInterface(
+            AdBlockJsBridge(tabId = tabId, viewModel = viewModel),
+            AntiPopunderScript.JS_BRIDGE_NAME
+        )
+
         // Long-Press HitTestResult listener for 1DM+-style Link/Image Context BottomSheet
         setOnLongClickListener { view ->
             val wv = view as? WebView ?: return@setOnLongClickListener false
@@ -1508,7 +1516,9 @@ private fun createConfiguredWebView(
                         )
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_popup_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                     }
                     return false
@@ -1694,9 +1704,28 @@ private fun createConfiguredWebView(
                     }
                 }
 
+                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
+
                 if (scheme == "intent") {
+                    val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
+                    if (!isAdBlockerEffective) {
+                        if (safeFallback != null) {
+                            view?.loadUrl(safeFallback)
+                            return true
+                        }
+                        runCatching {
+                            val parsed = Intent.parseUri(targetUrl, Intent.URI_INTENT_SCHEME).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                                component = null
+                                selector = null
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(parsed)
+                        }
+                        return true
+                    }
                     if (hasGesture) {
-                        val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
                         if (safeFallback != null &&
                             !AdBlocker.isAdUrl(safeFallback) &&
                             !AdBlocker.isSpamRedirectUrl(safeFallback)
@@ -1711,19 +1740,40 @@ private fun createConfiguredWebView(
                     AppLog.d(DEBUG_TAG, "Redirect eksternal (intent) diblokir pada tab $tabId")
                     viewModel.showSnackbar(
                         message = context.getString(R.string.browser_external_redirect_blocked),
-                        isAdBlockNotice = true
+                        isAdBlockNotice = true,
+                        tabId = tabId,
+                        hostOrUrl = currentPageUrl
                     )
                     return true
                 }
 
                 if (scheme != "http" && scheme != "https") {
+                    if (!isAdBlockerEffective) {
+                        val isUnsafeLocalScheme = scheme == "javascript" ||
+                            scheme == "file" ||
+                            scheme == "content" ||
+                            scheme == "data" ||
+                            scheme == "blob"
+                        if (!isUnsafeLocalScheme) {
+                            runCatching {
+                                val externalIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(externalIntent)
+                            }
+                        }
+                        return true
+                    }
                     viewModel.onAdBlocked(tabId)
                     handleBlockedMainFrameNavigation()
                     AppLog.d(DEBUG_TAG, "Skema non-HTTP(S) ($scheme) diblokir pada tab $tabId")
                     if (isMainFrame) {
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_external_redirect_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                     }
                     return true
@@ -1735,14 +1785,12 @@ private fun createConfiguredWebView(
                     return false
                 }
 
-                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
                 val isProtectedMedia = AdBlocker.isProtectedMediaUrl(targetUrl)
                 val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(targetUrl)
                 val isSpamRedirect = !isProtectedMedia && AdBlocker.isSpamRedirectUrl(targetUrl)
                 val isSuspiciousPopunderRedirect = !isProtectedMedia &&
                     isRedirect &&
                     AdBlocker.isSuspiciousPopunderUrl(targetUrl, currentPageUrl)
-                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
 
                 // 1. Blokir URL iklan/spam/popunder SEBELUM memeriksa hasGesture (termasuk 302 redirect
                 //    ber-gestur maupun tautan iklan yang menyamar di balik google.*/url).
@@ -1759,7 +1807,9 @@ private fun createConfiguredWebView(
                         )
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_ad_redirect_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                         return true
                     }
@@ -1813,7 +1863,9 @@ private fun createConfiguredWebView(
                         message = context.getString(R.string.browser_ad_redirect_blocked),
                         actionLabel = context.getString(R.string.action_open),
                         actionUrl = targetUrl,
-                        isAdBlockNotice = true
+                        isAdBlockNotice = true,
+                        tabId = tabId,
+                        hostOrUrl = currentPageUrl
                     )
                     return true
                 }
@@ -1830,6 +1882,7 @@ private fun createConfiguredWebView(
                 if (!viewModel.isAdBlockerEffectiveForTab(tabId, url)) return
                 if (AdBlocker.isCosmeticCleanerExcludedUrl(url)) return
 
+                view?.evaluateJavascript(AntiPopunderScript.getInjectionJs(), null)
                 view?.evaluateJavascript(AdBlocker.getCosmeticCssInjectionJs(), null)
                 if (includeHeuristicCleaner) {
                     view?.evaluateJavascript(AdBlocker.getCosmeticCleanerJs(), null)
@@ -2187,13 +2240,15 @@ private fun handleCapturedPopupUrl(
     silentBlock: Boolean = false
 ) {
     val lowerScheme = scheme?.lowercase(Locale.US)
+    val isAdBlockEffective = viewModel.isAdBlockerEffectiveForTab(parentTabId, parentPageUrl)
     if (AdBlocker.isBlockedExternalScheme(lowerScheme)) {
         if (lowerScheme == "intent") {
             val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
             if (safeFallback != null &&
-                !AdBlocker.isAdUrl(safeFallback) &&
-                !AdBlocker.isSpamRedirectUrl(safeFallback) &&
-                !AdBlocker.isSuspiciousPopunderUrl(safeFallback, parentPageUrl)
+                (!isAdBlockEffective ||
+                    (!AdBlocker.isAdUrl(safeFallback) &&
+                        !AdBlocker.isSpamRedirectUrl(safeFallback) &&
+                        !AdBlocker.isSuspiciousPopunderUrl(safeFallback, parentPageUrl)))
             ) {
                 viewModel.createNewTab(
                     initialUrl = safeFallback,
@@ -2203,18 +2258,22 @@ private fun handleCapturedPopupUrl(
                 return
             }
         }
-        viewModel.onAdBlocked(parentTabId)
-        AppLog.d(DEBUG_TAG, "Pop-up skema eksternal ($lowerScheme) diblokir dari tab $parentTabId")
-        if (!silentBlock) {
-            viewModel.showSnackbar(
-                message = context.getString(R.string.browser_popup_blocked),
-                isAdBlockNotice = true
-            )
+        if (isAdBlockEffective) {
+            viewModel.onAdBlocked(parentTabId)
+            AppLog.d(DEBUG_TAG, "Pop-up skema eksternal ($lowerScheme) diblokir dari tab $parentTabId")
+            if (!silentBlock) {
+                viewModel.showSnackbar(
+                    message = context.getString(R.string.browser_popup_blocked),
+                    isAdBlockNotice = true,
+                    tabId = parentTabId,
+                    hostOrUrl = parentPageUrl
+                )
+            }
         }
         return
     }
 
-    if (viewModel.isAdBlockerEffectiveForTab(parentTabId, parentPageUrl) &&
+    if (isAdBlockEffective &&
         (AdBlocker.isAdUrl(targetUrl) ||
             AdBlocker.isSpamRedirectUrl(targetUrl) ||
             AdBlocker.isSuspiciousPopunderUrl(targetUrl, parentPageUrl))
@@ -2224,7 +2283,9 @@ private fun handleCapturedPopupUrl(
         if (!silentBlock) {
             viewModel.showSnackbar(
                 message = context.getString(R.string.browser_popup_blocked),
-                isAdBlockNotice = true
+                isAdBlockNotice = true,
+                tabId = parentTabId,
+                hostOrUrl = parentPageUrl
             )
         }
         return
@@ -2289,10 +2350,33 @@ private object DetachedWebViewClient : WebViewClient() {
     }
 }
 
+private class AdBlockJsBridge(
+    private val tabId: String,
+    private val viewModel: BrowserViewModel
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Suppress("unused")
+    @JavascriptInterface
+    fun notifyBlocked(kind: String?) {
+        val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+        if (viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)) {
+            mainHandler.post {
+                val latestPageUrl = viewModel.pageUrlSnapshot(tabId)
+                if (viewModel.isAdBlockerEffectiveForTab(tabId, latestPageUrl)) {
+                    viewModel.onAdBlocked(tabId)
+                    AppLog.d(DEBUG_TAG, "AntiPopunder JS memblokir ($kind) pada tab $tabId")
+                }
+            }
+        }
+    }
+}
+
 private fun destroyWebViewSafely(webView: WebView) {
     runCatching {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
+        webView.removeJavascriptInterface(AntiPopunderScript.JS_BRIDGE_NAME)
         webView.setOnLongClickListener(null)
         webView.setFindListener(null)
         webView.setDownloadListener(null)

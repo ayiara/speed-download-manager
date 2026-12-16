@@ -98,8 +98,16 @@ object AdBlocker {
         "clickadu.com",
         "clickadilla.com",
         "richpush.co",
+        "richpush.com",
+        "richads.com",
+        "richinfo.co",
+        "richaudience.com",
+        "richclick.co",
         "pushground.com",
         "galaksion.com",
+        "gksn.net",
+        "glksn.com",
+        "galaksioncdn.com",
         "alwingulla.com",
         "revcontent.com",
         "zergnet.com",
@@ -112,6 +120,8 @@ object AdBlocker {
         "adskeeper.net",
         "adspyglass.com",
         "trafficstars.com",
+        "ts-srv.com",
+        "tstars.com",
         "trafficfactory.biz",
         "ero-advertising.com",
         "plugrush.com",
@@ -122,9 +132,94 @@ object AdBlocker {
         "yllix.com",
         "zeroredirect1.com",
         "zeroredirect2.com",
+        "zeropark.com",
         "detour.click",
         "shorte.st",
         "adf.ly",
+
+        // Expanded popunder / clickunder rotating domains (PopAds, PopCash, Adsterra, Monetag/PropellerAds,
+        // HilltopAds, Clickadu, ExoClick, JuicyAds, TrafficJunky, OnClickA, AdMaven, Bidvertiser, Mgid, Taboola/Outbrain, AdCash)
+        "popadscdn.net",
+        "popcashjs.com",
+        "popcashcdn.com",
+        "highcpmrevenuegate.com",
+        "highrevenuegate.com",
+        "profitablecpmrate.com",
+        "profitabledisplaynetwork.com",
+        "toprevenuegate.com",
+        "preferredrevenuegate.com",
+        "realcpmnetwork.com",
+        "effectivecpmrate.com",
+        "effectivecpmcontent.com",
+        "revenuecpmgate.com",
+        "cpmrevenuegate.com",
+        "adsterratools.com",
+        "boudja.com",
+        "propellerclick.com",
+        "propellerpops.com",
+        "acint.net",
+        "inpagepush.com",
+        "gloaphoo.net",
+        "onmarshtompor.com",
+        "nap5k.com",
+        "tzegilo.com",
+        "whoursie.com",
+        "thubanoa.com",
+        "vaugroar.com",
+        "groleegni.net",
+        "oudimsho.net",
+        "pswec.com",
+        "deloplen.com",
+        "glizauvo.net",
+        "upgulpinon.com",
+        "upskittyan.com",
+        "hetapus.com",
+        "iclickcdn.com",
+        "ophoacit.com",
+        "choupsee.com",
+        "phengung.net",
+        "voochaud.com",
+        "ouphouch.com",
+        "pemsrv.com",
+        "hiltopads.net",
+        "hilltopads.org",
+        "hilltopads.info",
+        "clickadu.net",
+        "clksite.com",
+        "clktag.com",
+        "clkmon.com",
+        "clkrev.com",
+        "clkpays.com",
+        "exosrv.com",
+        "exdynsrv.com",
+        "jads.co",
+        "trafficjunky.com",
+        "tjstatic.com",
+        "onclicka.com",
+        "onclicksuper.com",
+        "onclickbright.com",
+        "onclickprediction.com",
+        "onclicktop.com",
+        "onclickads.net",
+        "admaven.net",
+        "ad-m.asia",
+        "amvn.me",
+        "bidvertiser.com",
+        "bidvertiser.net",
+        "bdvtrk.com",
+        "mgid.io",
+        "taboolasyndication.com",
+        "outbrainimg.com",
+        "aclib.com",
+        "aclickads.com",
+        "ufpcdn.com",
+        "youradexchange.com",
+        "popunderjs.com",
+        "popundertotal.com",
+        "popunder.click",
+        "underclick.com",
+        "clickunder.net",
+        "clickunder.ru",
 
         // Trackers & analytics beacons
         "scorecardresearch.com",
@@ -144,6 +239,11 @@ object AdBlocker {
         "/adserver",
         "popunder",
         "clickunder",
+        "/popunder",
+        "/clickunder",
+        "/aclib",
+        "aclib.js",
+        "aclib.min.js",
         "/banner/",
         "/banners/",
         "/iklan/",
@@ -160,6 +260,7 @@ object AdBlocker {
         "/adclick",
         "/adframe",
         "/popads",
+        "/popcash",
         "/prebid",
         "googlesyndication",
         "doubleclick",
@@ -168,6 +269,7 @@ object AdBlocker {
         "/api/users?token=",
         "referral_code=",
         "/afu.php",
+        "/apu.php",
         "/pop.php",
         "/click.php",
         "/redir.php"
@@ -180,6 +282,40 @@ object AdBlocker {
         ),
         Regex(
             pattern = "(?:^|/)kln-[a-z0-9._-]+",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Adsterra / rotating popunder loader scripts (e.g. /<32-hex>/invoke.js, /aa/bb/cc/<32-hex>.js)
+        Regex(
+            pattern = "/[0-9a-f]{24,40}/invoke\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        Regex(
+            pattern = "/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{24,40}\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Monetag / PropellerAds popunder & in-page push loaders
+        Regex(
+            pattern = "/pfe/current/(?:micro\\.)?tag\\.min\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Dedicated popunder/clickunder/aclib script names
+        Regex(
+            pattern = "(?:^|/)(?:aclib|popunder|clickunder|popads|popcash)(?:[._-][a-z0-9]+)*\\.js$",
+            option = RegexOption.IGNORE_CASE
+        )
+    )
+
+    /**
+     * Targeted rotating popunder script signatures that are ONLY applied on third-party hosts
+     * (cross-domain relative to the current page) so first-party app bundles are never affected.
+     */
+    private val THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS: List<Regex> = listOf(
+        Regex(
+            pattern = "(?:^|/)(?:invoke|pop|pop\\.min|pu|pu\\.min|popjs|atoptions|under)(?:\\.min)?\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        Regex(
+            pattern = "^/400/\\d{5,9}/?$",
             option = RegexOption.IGNORE_CASE
         )
     )
@@ -216,7 +352,12 @@ object AdBlocker {
         "/banner-iklan",
         "popunder",
         "clickunder",
+        "/aclib",
+        "aclib.js",
+        "/invoke.js",
+        "/popcash",
         "/afu.php",
+        "/apu.php",
         "/pop.php",
         "/click.php",
         "/redir.php"
@@ -440,7 +581,10 @@ object AdBlocker {
     private var customExceptionHosts: Set<String> = emptySet()
 
     fun builtInRuleCount(): Int =
-        AD_HOSTS.size + AD_URL_PATTERNS.size + AD_PATH_REGEX_PATTERNS.size
+        AD_HOSTS.size +
+            AD_URL_PATTERNS.size +
+            AD_PATH_REGEX_PATTERNS.size +
+            THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS.size
 
     fun customBlockedDomainCount(): Int = customBlockedHosts.size
 
@@ -607,12 +751,40 @@ object AdBlocker {
     }
 
     /**
-     * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`.
+     * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`
+     * dan `ServiceWorkerControllerCompat`.
      * Ketika [pageUrl] termasuk dalam daftar whitelist situs, seluruh pemblokiran dilewati.
      */
     fun shouldBlockResource(url: String, pageUrl: String? = null): Boolean {
         if (!pageUrl.isNullOrBlank() && isDomainWhitelisted(pageUrl)) return false
-        return isAdUrl(url)
+        if (isAdUrl(url)) return true
+        return isThirdPartyPopunderScript(url, pageUrl)
+    }
+
+    /**
+     * Mendeteksi pola skrip popunder lintas domain (mis. `invoke.js`, `pop.js`, `pu.js`, `/400/<id>`)
+     * pada host pihak ketiga sambil melindungi media/player/resource Google & exception rules.
+     */
+    fun isThirdPartyPopunderScript(url: String, pageUrl: String?): Boolean {
+        if (pageUrl.isNullOrBlank()) return false
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        if (isProtectedMediaUrl(trimmed)) return false
+        if (!isCrossDomainRedirect(pageUrl, trimmed)) return false
+        if (isTrustedDomainPair(pageUrl, trimmed)) return false
+
+        val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (isExceptionHost(host)) return false
+        if (isCosmeticCleanerExcludedUrl(trimmed)) return false
+
+        val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
+        if (encodedPath.isEmpty()) return false
+        if (isProtectedGoogleEssentialResource(host, encodedPath)) return false
+
+        return THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS.any { regex ->
+            regex.containsMatchIn(encodedPath)
+        }
     }
 
     /**

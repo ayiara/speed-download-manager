@@ -285,7 +285,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // Throttle rapid duplicate snackbars from aggressive ad redirect loops
     private val lastSnackbarAtMs = AtomicLong(0L)
     private val lastSnackbarMessage = AtomicReference<String?>(null)
-    private val lastAdBlockSnackbarAtMs = AtomicLong(0L)
+    private val adBlockNoticeDebouncer = AdBlockNoticeDebouncer(
+        cooldownMs = AD_BLOCK_SNACKBAR_COOLDOWN_MS,
+        clockMs = { SystemClock.elapsedRealtime() }
+    )
 
     // Bounded metadata LRU cache (max 200 entries; skipped for private tabs), tab-scoped Master->Variant correlation map, and concurrency throttle
     private val metadataCache = LruCache<String, ProbedMediaMetadata>(MAX_METADATA_CACHE_ENTRIES)
@@ -510,6 +513,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         tabTitleById.remove(tabId)
         tabPrivateById.remove(tabId)
         suppressedHistoryUrlByTab.remove(tabId)
+        adBlockNoticeDebouncer.clearTab(tabId)
         cancelPendingHistorySave(tabId)
         cancelActiveProbesForTab(tabId)
         clearTabNavigationTracking(tabId)
@@ -582,6 +586,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 cancelPendingHistorySave(tab.tabId)
                 clearTabNavigationTracking(tab.tabId)
                 suppressedHistoryUrlByTab.remove(tab.tabId)
+                adBlockNoticeDebouncer.clearTab(tab.tabId)
                 tabUrlById.remove(tab.tabId)
                 tabTitleById.remove(tab.tabId)
                 tabPrivateById.remove(tab.tabId)
@@ -1056,6 +1061,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         cancelPendingHistorySave(tabId)
         failedNavigationUrlByTab.remove(tabId)
         tabStoppedByUserOrError.remove(tabId)
+        adBlockNoticeDebouncer.onPageLoadStarted(tabId)
 
         val previousUrl = tabUrlById[tabId]
         val shouldClearDetected = shouldResetDetectedLinks(previousUrl, nextUrl)
@@ -1858,15 +1864,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         actionLabel: String? = null,
         actionUrl: String? = null,
         throttleDuplicates: Boolean = false,
-        isAdBlockNotice: Boolean = false
+        isAdBlockNotice: Boolean = false,
+        tabId: String? = null,
+        hostOrUrl: String? = null
     ) {
         if (isAdBlockNotice) {
-            val now = SystemClock.elapsedRealtime()
-            val prevAt = lastAdBlockSnackbarAtMs.get()
-            if (prevAt != 0L && (now - prevAt) < AD_BLOCK_SNACKBAR_COOLDOWN_MS) {
+            val resolvedTabId = tabId ?: activeTabIdRef.get()
+            val resolvedHostOrUrl = hostOrUrl?.takeIf { it.isNotBlank() }
+                ?: resolvedTabId?.let { tabUrlById[it] }
+            if (!adBlockNoticeDebouncer.shouldShowNotice(
+                    tabId = resolvedTabId,
+                    hostOrUrl = resolvedHostOrUrl,
+                    message = message,
+                    hasAction = actionUrl != null
+                )
+            ) {
                 return
             }
-            lastAdBlockSnackbarAtMs.set(now)
         } else if (throttleDuplicates) {
             val now = SystemClock.elapsedRealtime()
             val prevMsg = lastSnackbarMessage.get()
@@ -3373,7 +3387,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         private const val MAX_HISTORY_ENTRIES = 300
         private const val HISTORY_RECORD_DEBOUNCE_MS = 1_500L
         private const val SNACKBAR_THROTTLE_MS = 1_800L
-        private const val AD_BLOCK_SNACKBAR_COOLDOWN_MS = 1_500L
+        private const val AD_BLOCK_SNACKBAR_COOLDOWN_MS = AdBlockNoticeDebouncer.DEFAULT_COOLDOWN_MS
         internal const val DEFAULT_LOAD_WATCHDOG_TIMEOUT_MS = 20_000L
         internal const val WATCHDOG_CANCEL_PROGRESS_THRESHOLD = 80
 
