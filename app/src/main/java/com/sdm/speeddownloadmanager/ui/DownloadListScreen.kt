@@ -19,8 +19,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -95,7 +93,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -600,31 +597,6 @@ fun DownloadListScreen(
             if (showDialogsAndSnackbar) {
                 SnackbarHost(hostState = snackbarHostState)
             }
-        },
-        floatingActionButton = {
-            AnimatedVisibility(
-                visible = uiState.allCount > 0 && !uiState.isMultiSelectMode,
-                enter = scaleIn() + fadeIn(),
-                exit = scaleOut() + fadeOut()
-            ) {
-                FloatingActionButton(
-                    onClick = onOpenAddDialog,
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(
-                        bottom = if (bottomBarPadding > 0.dp) {
-                            bottomBarPadding + navBarsBottom
-                        } else {
-                            0.dp
-                        }
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_add_download)
-                    )
-                }
-            }
         }
     ) { innerPadding ->
         Column(
@@ -797,7 +769,7 @@ fun DownloadListScreen(
                         start = 16.dp,
                         end = 16.dp,
                         top = 10.dp,
-                        bottom = 88.dp + resolvedBottomInset
+                        bottom = 16.dp + resolvedBottomInset
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {

@@ -5,7 +5,7 @@
     <!-- Navigation & Tabs -->
     <string name="nav_downloads">Unduhan</string>
     <string name="nav_browser">Browser</string>
-    <string name="nav_settings">Pengaturan</string>
+    <string name="nav_settings">Setelan</string>
 
     <string name="filter_all">Semua</string>
     <string name="filter_active">Aktif</string>

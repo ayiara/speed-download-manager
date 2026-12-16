@@ -3,32 +3,39 @@ package com.sdm.speeddownloadmanager.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
@@ -40,6 +47,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -59,37 +67,40 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
+import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
 import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
-import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
+private val FloatingDockHeight = 60.dp
+private val FloatingDockHorizontalPadding = 16.dp
+private val FloatingDockBottomPadding = 12.dp
+private val FloatingDockGap = 12.dp
+private val FloatingDockCapsuleMaxWidth = 336.dp
+private val FloatingDockMaxRowWidth =
+    FloatingDockCapsuleMaxWidth + FloatingDockGap + FloatingDockHeight
 private val MainBottomNavHeight = 84.dp
 private val MainNavEmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 private data class MainChromeState(
     val activeCount: Int = 0,
+    val isMultiSelectMode: Boolean = false,
     val reAuthTarget: SmartReAuthTarget? = null,
     val snackbarEvent: SnackbarEvent? = null
 )
@@ -138,6 +149,7 @@ fun MainScreen(
             .map { state ->
                 MainChromeState(
                     activeCount = state.activeCount,
+                    isMultiSelectMode = state.isMultiSelectMode,
                     reAuthTarget = state.reAuthTarget,
                     snackbarEvent = state.snackbarEvent
                 )
@@ -164,7 +176,7 @@ fun MainScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val downloadListState = rememberLazyListState()
 
-    // Stable remembered callbacks for child screens & floating navigation bar
+    // Stable remembered callbacks for child screens & floating navigation dock
     val onOpenDownloadsTab = remember(downloadViewModel) {
         { downloadViewModel.selectMainTab(MainNavigationTab.DOWNLOADS) }
     }
@@ -173,6 +185,9 @@ fun MainScreen(
     }
     val onOpenSettingsTab = remember(downloadViewModel) {
         { downloadViewModel.selectMainTab(MainNavigationTab.SETTINGS) }
+    }
+    val onOpenAddDownloadDialog = remember(downloadViewModel) {
+        { downloadViewModel.openAddDialog() }
     }
     val onCancelReAuth = remember(downloadViewModel) {
         downloadViewModel::cancelSmartReAuth
@@ -397,7 +412,7 @@ fun MainScreen(
                 .zIndex(2f)
         )
 
-        // 5. Floating Rounded Pill Navigation Bar on its own overlay layer
+        // 5. Floating 3+1 Dock (3-Tab Capsule + Detached '+' Action Button) on its own overlay layer
         AnimatedVisibility(
             visible = showMainBottomNav,
             enter = slideInVertically(
@@ -410,20 +425,27 @@ fun MainScreen(
             ) + fadeOut(animationSpec = tween(durationMillis = 140)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(
+                    start = FloatingDockHorizontalPadding,
+                    end = FloatingDockHorizontalPadding,
+                    bottom = FloatingDockBottomPadding
+                )
                 .zIndex(3f)
         ) {
-            FloatingSdmNavigationBar(
+            FloatingSdmNavigationDock(
                 activeTab = activeTab,
                 activeDownloadCount = chromeState.activeCount,
                 detectedLinksCount = browserChromeState.detectedLinksCount,
+                showAddAction = isDownloadsTab && !chromeState.isMultiSelectMode,
                 downloadsLabel = downloadsLabel,
                 browserLabel = browserLabel,
                 settingsLabel = settingsLabel,
                 onSelectDownloads = onOpenDownloadsTab,
                 onSelectBrowser = onOpenBrowserTab,
-                onSelectSettings = onOpenSettingsTab
+                onSelectSettings = onOpenSettingsTab,
+                onAddDownloadClick = onOpenAddDownloadDialog
             )
         }
     }
@@ -458,7 +480,80 @@ private fun Modifier.tabLayer(
     )
 
 @Composable
-private fun FloatingSdmNavigationBar(
+internal fun FloatingSdmNavigationDock(
+    activeTab: MainNavigationTab,
+    activeDownloadCount: Int,
+    detectedLinksCount: Int,
+    showAddAction: Boolean,
+    downloadsLabel: String,
+    browserLabel: String,
+    settingsLabel: String,
+    onSelectDownloads: () -> Unit,
+    onSelectBrowser: () -> Unit,
+    onSelectSettings: () -> Unit,
+    onAddDownloadClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.widthIn(max = FloatingDockMaxRowWidth),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FloatingNavCapsule(
+                activeTab = activeTab,
+                activeDownloadCount = activeDownloadCount,
+                detectedLinksCount = detectedLinksCount,
+                downloadsLabel = downloadsLabel,
+                browserLabel = browserLabel,
+                settingsLabel = settingsLabel,
+                onSelectDownloads = onSelectDownloads,
+                onSelectBrowser = onSelectBrowser,
+                onSelectSettings = onSelectSettings,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .widthIn(max = FloatingDockCapsuleMaxWidth)
+                    .fillMaxWidth()
+                    .height(FloatingDockHeight)
+            )
+
+            AnimatedVisibility(
+                visible = showAddAction,
+                enter = fadeIn(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ) + scaleIn(
+                    initialScale = 0.82f,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ) + expandHorizontally(
+                    expandFrom = Alignment.Start,
+                    clip = false,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ),
+                exit = fadeOut(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ) + scaleOut(
+                    targetScale = 0.82f,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ) + shrinkHorizontally(
+                    shrinkTowards = Alignment.Start,
+                    clip = false,
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                )
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.width(FloatingDockGap))
+                    DetachedAddDownloadButton(onClick = onAddDownloadClick)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavCapsule(
     activeTab: MainNavigationTab,
     activeDownloadCount: Int,
     detectedLinksCount: Int,
@@ -470,70 +565,50 @@ private fun FloatingSdmNavigationBar(
     onSelectSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pillAnimationSpec = remember {
-        spring<Float>(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        )
-    }
-    val downloadsProgress by animateFloatAsState(
-        targetValue = if (activeTab == MainNavigationTab.DOWNLOADS) 1f else 0f,
-        animationSpec = pillAnimationSpec,
-        label = "floating_nav_progress_downloads"
-    )
-    val browserProgress by animateFloatAsState(
-        targetValue = if (activeTab == MainNavigationTab.BROWSER) 1f else 0f,
-        animationSpec = pillAnimationSpec,
-        label = "floating_nav_progress_browser"
-    )
-    val settingsProgress by animateFloatAsState(
-        targetValue = if (activeTab == MainNavigationTab.SETTINGS) 1f else 0f,
-        animationSpec = pillAnimationSpec,
-        label = "floating_nav_progress_settings"
-    )
-
     Surface(
-        modifier = modifier
-            .widthIn(min = 264.dp, max = 312.dp)
-            .fillMaxWidth(),
+        modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainer,
         border = SdmTheme.cardBorder,
+        tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .fillMaxSize()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FloatingNavTabItem(
                 icon = Icons.Rounded.Download,
                 label = downloadsLabel,
                 isSelected = activeTab == MainNavigationTab.DOWNLOADS,
-                progress = downloadsProgress,
                 badgeCount = activeDownloadCount,
                 onClick = onSelectDownloads,
-                modifier = Modifier.weight(lerp(1f, 2.3f, downloadsProgress))
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
             FloatingNavTabItem(
                 icon = Icons.Rounded.Public,
                 label = browserLabel,
                 isSelected = activeTab == MainNavigationTab.BROWSER,
-                progress = browserProgress,
                 badgeCount = detectedLinksCount,
                 onClick = onSelectBrowser,
-                modifier = Modifier.weight(lerp(1f, 2.3f, browserProgress))
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
             FloatingNavTabItem(
                 icon = Icons.Rounded.Settings,
                 label = settingsLabel,
                 isSelected = activeTab == MainNavigationTab.SETTINGS,
-                progress = settingsProgress,
                 badgeCount = 0,
                 onClick = onSelectSettings,
-                modifier = Modifier.weight(lerp(1f, 2.3f, settingsProgress))
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
             )
         }
     }
@@ -544,51 +619,56 @@ private fun FloatingNavTabItem(
     icon: ImageVector,
     label: String,
     isSelected: Boolean,
-    progress: Float,
     badgeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val clampedProgress = progress.coerceIn(0f, 1f)
+    val selectionProgress by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "floating_nav_tab_selection"
+    )
+    val clampedProgress = selectionProgress.coerceIn(0f, 1f)
     val primaryColor = MaterialTheme.colorScheme.primary
-    val onPrimaryColor = MaterialTheme.colorScheme.onPrimary
     val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val contentColor = lerpColor(onSurfaceVariantColor, onPrimaryColor, clampedProgress)
+    val contentColor = lerpColor(onSurfaceVariantColor, primaryColor, clampedProgress)
     val interactionSource = remember { MutableInteractionSource() }
 
-    val labelAlpha = ((clampedProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-
-    Layout(
+    Box(
         modifier = modifier
-            .height(48.dp)
             .clip(CircleShape)
             .drawBehind {
                 if (clampedProgress > 0.001f) {
-                    drawRect(color = primaryColor.copy(alpha = clampedProgress))
+                    drawRect(color = primaryColor.copy(alpha = 0.16f * clampedProgress))
                 }
             }
-            .clickable(
+            .selectable(
+                selected = isSelected,
                 interactionSource = interactionSource,
-                indication = null,
+                indication = ripple(bounded = true, color = primaryColor),
+                role = Role.Tab,
                 onClick = onClick
-            )
-            .semantics(mergeDescendants = true) {
-                role = Role.Tab
-                selected = isSelected
-                contentDescription = label
-            },
-        content = {
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+        ) {
             BadgedBox(
                 badge = {
                     if (badgeCount > 0) {
                         Badge(
                             containerColor = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
+                                MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.error
                             },
                             contentColor = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.onPrimary
                             } else {
                                 MaterialTheme.colorScheme.onError
                             }
@@ -605,57 +685,53 @@ private fun FloatingNavTabItem(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
 
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    letterSpacing = 0.1.sp
                 ),
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
-    ) { measurables, constraints ->
-        val slotWidth = constraints.maxWidth
-        val slotHeight = constraints.maxHeight
-        val gapPx = 6.dp.roundToPx()
-        val minStartPaddingPx = 10.dp.toPx()
-        val labelMaxWidthPx = 124.dp.roundToPx()
+    }
+}
 
-        val iconPlaceable = measurables[0].measure(
-            constraints.copy(minWidth = 0, minHeight = 0)
-        )
-        val labelPlaceable = measurables[1].measure(
-            Constraints(
-                minWidth = 0,
-                maxWidth = labelMaxWidthPx,
-                minHeight = 0,
-                maxHeight = slotHeight
+@Composable
+private fun DetachedAddDownloadButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .size(FloatingDockHeight)
+            .semantics { role = Role.Button },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = stringResource(R.string.cd_add_download),
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(26.dp)
             )
-        )
-
-        val combinedWidth = iconPlaceable.width + gapPx + labelPlaceable.width
-        val inactiveIconX = (slotWidth - iconPlaceable.width) / 2f
-        val activeIconX = ((slotWidth - combinedWidth) / 2f).coerceAtLeast(minStartPaddingPx)
-        val iconX = lerp(inactiveIconX, activeIconX, clampedProgress).roundToInt()
-        val iconY = (slotHeight - iconPlaceable.height) / 2
-        val labelX = iconX + iconPlaceable.width + gapPx
-        val labelY = (slotHeight - labelPlaceable.height) / 2
-
-        layout(slotWidth, slotHeight) {
-            iconPlaceable.placeRelative(iconX, iconY)
-            if (labelAlpha > 0.001f) {
-                labelPlaceable.placeRelativeWithLayer(labelX, labelY) {
-                    alpha = labelAlpha
-                }
-            }
         }
     }
 }
