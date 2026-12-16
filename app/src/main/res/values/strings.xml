@@ -416,6 +416,16 @@
     <string name="browser_no_private_tabs">No private tabs open</string>
     <string name="browser_tabs_private_empty_subtitle">Open a private tab to browse without recording history.</string>
     <string name="browser_tabs_new_private">New private tab</string>
+    <string name="browser_tabs_new_normal">New normal tab</string>
+    <string name="browser_tabs_close_all_tabs">Close all tabs</string>
+    <string name="browser_tabs_search_hint">Search your tabs</string>
+    <string name="browser_tabs_search_empty_title">No matching tabs</string>
+    <string name="browser_tabs_search_empty_subtitle">No tabs matched “%1$s”.</string>
+    <string name="cd_browser_tabs_back">Close tab switcher</string>
+    <string name="cd_browser_tabs_search">Search tabs</string>
+    <string name="cd_browser_tabs_clear_search">Clear search</string>
+    <string name="cd_browser_tabs_new_tab">New tab</string>
+    <string name="cd_browser_tabs_new_private_tab">New private tab</string>
     <string name="browser_tabs_desktop_chip">Desktop</string>
     <string name="browser_share_chooser_title">Share link via</string>
 

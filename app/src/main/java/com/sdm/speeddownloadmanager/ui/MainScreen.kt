@@ -108,6 +108,7 @@ private data class MainChromeState(
 private data class MainBrowserChromeState(
     val isNewTabPage: Boolean = true,
     val isFullscreenVideo: Boolean = false,
+    val isTabSwitcherVisible: Boolean = false,
     val detectedLinksCount: Int = 0
 )
 
@@ -164,6 +165,7 @@ fun MainScreen(
                 MainBrowserChromeState(
                     isNewTabPage = state.activeTab.isNewTabPage,
                     isFullscreenVideo = state.isFullscreenVideo,
+                    isTabSwitcherVisible = state.isTabSwitcherVisible,
                     detectedLinksCount = state.detectedLinks.size
                 )
             }
@@ -237,10 +239,12 @@ fun MainScreen(
     val isSettingsTab = activeTab == MainNavigationTab.SETTINGS
     val isSettingsSubPage = isSettingsTab && settingsDestination != SettingsDestination.HUB
 
-    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, or Settings sub-pages
+    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, tab switcher, or Settings sub-pages
     val showMainBottomNav = when (activeTab) {
         MainNavigationTab.BROWSER ->
-            browserChromeState.isNewTabPage && !browserChromeState.isFullscreenVideo
+            browserChromeState.isNewTabPage &&
+                !browserChromeState.isFullscreenVideo &&
+                !browserChromeState.isTabSwitcherVisible
         MainNavigationTab.SETTINGS -> !isSettingsSubPage
         MainNavigationTab.DOWNLOADS -> true
     }

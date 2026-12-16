@@ -416,6 +416,16 @@
     <string name="browser_no_private_tabs">Tidak ada tab privat terbuka</string>
     <string name="browser_tabs_private_empty_subtitle">Buka tab privat untuk menjelajah tanpa mencatat riwayat.</string>
     <string name="browser_tabs_new_private">Tab privat baru</string>
+    <string name="browser_tabs_new_normal">Tab biasa baru</string>
+    <string name="browser_tabs_close_all_tabs">Tutup semua tab</string>
+    <string name="browser_tabs_search_hint">Cari tab Anda</string>
+    <string name="browser_tabs_search_empty_title">Tab tidak ditemukan</string>
+    <string name="browser_tabs_search_empty_subtitle">Tidak ada tab yang cocok dengan “%1$s”.</string>
+    <string name="cd_browser_tabs_back">Tutup pengalih tab</string>
+    <string name="cd_browser_tabs_search">Cari tab</string>
+    <string name="cd_browser_tabs_clear_search">Hapus pencarian</string>
+    <string name="cd_browser_tabs_new_tab">Tab baru</string>
+    <string name="cd_browser_tabs_new_private_tab">Tab privat baru</string>
     <string name="browser_tabs_desktop_chip">Desktop</string>
     <string name="browser_share_chooser_title">Bagikan tautan lewat</string>
 

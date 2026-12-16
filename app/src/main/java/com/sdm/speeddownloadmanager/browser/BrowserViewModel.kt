@@ -259,6 +259,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private val tabIdCounter = AtomicLong(1L)
     private val initialTabId = "tab_1"
+    val tabPreviewCache = TabPreviewCache()
     private val initialSettings = app.settingsRepository.currentSettings
     private val initialAdBlockerEnabled: Boolean = initialSettings.adBlockerDefaultEnabled
 
@@ -516,6 +517,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         tabUrlById.remove(tabId)
         tabTitleById.remove(tabId)
         tabPrivateById.remove(tabId)
+        tabPreviewCache.remove(tabId)
         suppressedHistoryUrlByTab.remove(tabId)
         adBlockNoticeDebouncer.clearTab(tabId)
         cancelPendingHistorySave(tabId)
@@ -569,6 +571,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (shouldNotifyPrivateCleanup) {
+            tabPreviewCache.clearPrivateTabs()
             showSnackbar(app.getString(R.string.browser_private_session_cleared))
         }
     }
@@ -594,9 +597,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 tabUrlById.remove(tab.tabId)
                 tabTitleById.remove(tab.tabId)
                 tabPrivateById.remove(tab.tabId)
+                tabPreviewCache.remove(tab.tabId)
             }
             if (onlyPrivate == null) {
                 variantMetaByTabId.clear()
+                tabPreviewCache.clearAll()
+            } else if (onlyPrivate) {
+                tabPreviewCache.clearPrivateTabs()
             }
 
             val remaining = current.tabs.filterNot { tab -> toClose.any { it.tabId == tab.tabId } }
@@ -641,6 +648,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
 
         if (shouldNotifyPrivateCleanup) {
+            tabPreviewCache.clearPrivateTabs()
             showSnackbar(app.getString(R.string.browser_private_session_cleared))
         }
     }
@@ -653,6 +661,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val activeId = _uiState.value.activeTabId
         tabUrlById.remove(activeId)
         tabTitleById.remove(activeId)
+        tabPreviewCache.remove(activeId)
         suppressedHistoryUrlByTab.remove(activeId)
         cancelPendingHistorySave(activeId)
         cancelActiveProbesForTab(activeId)
@@ -879,6 +888,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.value.tabs.firstOrNull { it.tabId == tabId }?.isLoading == true
 
     fun onTabRenderProcessGone(tabId: String) {
+        tabPreviewCache.remove(tabId)
         cancelPendingHistorySave(tabId)
         cancelActiveProbesForTab(tabId)
         cancelLoadWatchdog(tabId)
@@ -3337,6 +3347,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        tabPreviewCache.clearAll()
         SpeedBrowserServiceWorkerManager.detachHandler(serviceWorkerInterceptHandler)
         cancelAllPendingHistorySaves()
         cancelAllActiveProbes()

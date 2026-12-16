@@ -30,9 +30,12 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.UiThread
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -203,6 +206,46 @@ fun InAppBrowserScreen(
         AntiPopunderScript.createWebViewDocumentStartController()
     }
     val lastExecutedLoadCommandId = remember { mutableLongStateOf(-1L) }
+    val thumbnailCaptureHandler = remember { Handler(Looper.getMainLooper()) }
+    val pendingThumbnailRunnables = remember { HashMap<String, Runnable>() }
+
+    fun cancelPendingThumbnailCapture(tabId: String) {
+        pendingThumbnailRunnables.remove(tabId)?.let(thumbnailCaptureHandler::removeCallbacks)
+    }
+
+    fun captureTabThumbnail(tab: BrowserTabState) {
+        if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return
+        val webView = webViewsByTabId[tab.tabId] ?: return
+        val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return
+        viewModel.tabPreviewCache.putThumbnail(
+            tabId = tab.tabId,
+            bitmap = snapshot,
+            isPrivate = tab.isPrivate
+        )
+    }
+
+    fun scheduleDebouncedThumbnailCapture(tabId: String, webView: WebView) {
+        cancelPendingThumbnailCapture(tabId)
+        val runnable = Runnable {
+            pendingThumbnailRunnables.remove(tabId)
+            val tab = viewModel.uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return@Runnable
+            if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return@Runnable
+            if (webViewsByTabId[tabId] !== webView) return@Runnable
+            val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return@Runnable
+            viewModel.tabPreviewCache.putThumbnail(
+                tabId = tabId,
+                bitmap = snapshot,
+                isPrivate = tab.isPrivate
+            )
+        }
+        pendingThumbnailRunnables[tabId] = runnable
+        thumbnailCaptureHandler.postDelayed(runnable, TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS)
+    }
+
+    fun openTabSwitcherWithCapture() {
+        captureTabThumbnail(activeTab)
+        viewModel.openTabSwitcher()
+    }
 
     fun syncDocumentStartAntiPopunder(tabId: String, webView: WebView?, targetUrl: String?) {
         if (webView == null) return
@@ -315,6 +358,7 @@ fun InAppBrowserScreen(
         // 1. Detach & destroy all private WebViews before deleting their Multi-Profile
         val privateTabIds = webViewIsPrivateByTab.filterValues { it }.keys.toList()
         for (pid in privateTabIds) {
+            cancelPendingThumbnailCapture(pid)
             webViewIsPrivateByTab.remove(pid)
             appliedDesktopModeByTab.remove(pid)
             appliedWebDarkModeByTab.remove(pid)
@@ -325,6 +369,7 @@ fun InAppBrowserScreen(
                 destroyWebViewSafely(wv)
             }
         }
+        viewModel.tabPreviewCache.clearPrivateTabs(privateTabIds)
 
         // 2. Wipe only the isolated private profile (NEVER touch default CookieManager/normal tabs)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -490,6 +535,8 @@ fun InAppBrowserScreen(
             val hadNormalWebView = webViewIsPrivateByTab.values.any { !it }
             val hadPrivateWebView = webViewIsPrivateByTab.values.any { it }
             val allWebViews = webViewsByTabId.values.toList()
+            pendingThumbnailRunnables.values.forEach(thumbnailCaptureHandler::removeCallbacks)
+            pendingThumbnailRunnables.clear()
             webViewsByTabId.clear()
             webViewIsPrivateByTab.clear()
             appliedDesktopModeByTab.clear()
@@ -571,7 +618,7 @@ fun InAppBrowserScreen(
                             }
                         },
                         onMediaGrabberClick = viewModel::openDetectedSheet,
-                        onOpenTabSwitcher = viewModel::openTabSwitcher,
+                        onOpenTabSwitcher = ::openTabSwitcherWithCapture,
                         onOpenGridMenu = viewModel::openGridMenu
                     )
                 }
@@ -698,6 +745,7 @@ fun InAppBrowserScreen(
                                 container.post { exitFullscreenVideo(notifyCallback = true) }
                             }
                             for (removedId in removedIds) {
+                                cancelPendingThumbnailCapture(removedId)
                                 val removedWebView = webViewsByTabId.remove(removedId)
                                 webViewIsPrivateByTab.remove(removedId)
                                 appliedDesktopModeByTab.remove(removedId)
@@ -744,7 +792,21 @@ fun InAppBrowserScreen(
                                         onHideFullscreen = {
                                             exitFullscreenVideo(notifyCallback = false)
                                         },
+                                        onPageFinishedForThumbnail = { finishedTabId, finishedWebView ->
+                                            scheduleDebouncedThumbnailCapture(finishedTabId, finishedWebView)
+                                        },
+                                        onFaviconReceived = { favTabId, icon ->
+                                            val scaled = TabPreviewCache.downscaleFavicon(icon)
+                                            if (scaled != null) {
+                                                viewModel.tabPreviewCache.putFavicon(
+                                                    tabId = favTabId,
+                                                    bitmap = scaled,
+                                                    isPrivate = tab.isPrivate
+                                                )
+                                            }
+                                        },
                                         onRenderProcessCrashed = { crashedTabId, crashedView ->
+                                            cancelPendingThumbnailCapture(crashedTabId)
                                             if (fullscreenCustomView != null &&
                                                 (fullscreenTabId == null || fullscreenTabId == crashedTabId)
                                             ) {
@@ -937,7 +999,7 @@ fun InAppBrowserScreen(
                         onBackLongClick = { returnActiveTabToNewTab() },
                         onForwardClick = { webViewsByTabId[activeTab.tabId]?.goForward() },
                         onDownloadsClick = onOpenDownloadsTab,
-                        onTabsClick = viewModel::openTabSwitcher,
+                        onTabsClick = ::openTabSwitcherWithCapture,
                         onMenuClick = viewModel::openGridMenu
                     )
                 }
@@ -1061,6 +1123,45 @@ fun InAppBrowserScreen(
                     }
                 }
             }
+
+            // Full-Screen 2-Column Visual Tab Switcher Overlay
+            AnimatedVisibility(
+                visible = isVisible && uiState.isTabSwitcherVisible,
+                enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(durationMillis = 200)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 180)) +
+                    scaleOut(targetScale = 0.96f, animationSpec = tween(durationMillis = 180))
+            ) {
+                BrowserTabSwitcherOverlay(
+                    tabs = uiState.tabs,
+                    activeTabId = uiState.activeTabId,
+                    previewCache = viewModel.tabPreviewCache,
+                    initialShowPrivate = activeTab.isPrivate,
+                    onSelectTab = { targetTabId ->
+                        if (targetTabId != activeTab.tabId) {
+                            captureTabThumbnail(activeTab)
+                        }
+                        viewModel.selectTab(targetTabId)
+                    },
+                    onCloseTab = { tabIdToClose ->
+                        if (fullscreenCustomView != null) {
+                            exitFullscreenVideo(notifyCallback = true)
+                        }
+                        viewModel.closeTab(tabIdToClose)
+                    },
+                    onCreateNewTab = { isPrivate ->
+                        captureTabThumbnail(activeTab)
+                        viewModel.createNewTab(isPrivate = isPrivate)
+                    },
+                    onCloseAllTabsInSegment = { onlyPrivate ->
+                        if (fullscreenCustomView != null) {
+                            exitFullscreenVideo(notifyCallback = true)
+                        }
+                        viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
+                    },
+                    onDismiss = viewModel::closeTabSwitcher
+                )
+            }
         }
     }
 
@@ -1141,6 +1242,7 @@ fun InAppBrowserScreen(
             },
             onOpenInNewTab = { mediaUrl ->
                 viewModel.closeDetectedSheet()
+                captureTabThumbnail(activeTab)
                 viewModel.createNewTab(
                     initialUrl = mediaUrl,
                     switchToTab = true,
@@ -1231,6 +1333,7 @@ fun InAppBrowserScreen(
                     onPeekZip(req.url, req.cookie, req.referer, req.userAgent, req.sourcePageUrl)
                 },
                 onOpenInNewTab = { url ->
+                    captureTabThumbnail(activeTab)
                     viewModel.createNewTab(
                         initialUrl = url,
                         switchToTab = true,
@@ -1274,9 +1377,15 @@ fun InAppBrowserScreen(
             isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
             isDesktopMode = activeTab.isDesktopMode,
             isWebDarkModeEnabled = uiState.isWebDarkModeEnabled,
-            onNewTab = { viewModel.createNewTab(isPrivate = false) },
+            onNewTab = {
+                captureTabThumbnail(activeTab)
+                viewModel.createNewTab(isPrivate = false)
+            },
             onGoHome = { returnActiveTabToNewTab() },
-            onNewPrivateTab = { viewModel.createNewTab(isPrivate = true) },
+            onNewPrivateTab = {
+                captureTabThumbnail(activeTab)
+                viewModel.createNewTab(isPrivate = true)
+            },
             onToggleBookmark = viewModel::toggleCurrentPageBookmark,
             onSharePage = {
                 if (!activeTab.isNewTabPage && activeTab.url.isNotBlank()) {
@@ -1324,30 +1433,6 @@ fun InAppBrowserScreen(
         )
     }
 
-    // Visual Card Tab Switcher BottomSheet
-    if (isVisible && uiState.isTabSwitcherVisible) {
-        VisualTabSwitcherBottomSheet(
-            tabs = uiState.tabs,
-            activeTabId = uiState.activeTabId,
-            initialShowPrivate = activeTab.isPrivate,
-            onSelectTab = viewModel::selectTab,
-            onCloseTab = { tabIdToClose ->
-                if (fullscreenCustomView != null) {
-                    exitFullscreenVideo(notifyCallback = true)
-                }
-                viewModel.closeTab(tabIdToClose)
-            },
-            onCreateNewTab = { isPrivate -> viewModel.createNewTab(isPrivate = isPrivate) },
-            onCloseAllTabsInSegment = { onlyPrivate ->
-                if (fullscreenCustomView != null) {
-                    exitFullscreenVideo(notifyCallback = true)
-                }
-                viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
-            },
-            onDismiss = viewModel::closeTabSwitcher
-        )
-    }
-
     // Bookmark & History BottomSheet
     val bookmarkHistoryTab = uiState.bookmarkHistorySheetTab
     if (isVisible && bookmarkHistoryTab != null) {
@@ -1382,6 +1467,8 @@ private fun createConfiguredWebView(
     onLongPressHitTest: (BrowserHitTestTarget) -> Unit,
     onShowFullscreen: (View, WebChromeClient.CustomViewCallback?) -> Unit,
     onHideFullscreen: () -> Unit,
+    onPageFinishedForThumbnail: (String, WebView) -> Unit,
+    onFaviconReceived: (String, Bitmap?) -> Unit,
     onRenderProcessCrashed: (String, WebView?) -> Unit
 ): WebView {
     return WebView(context).apply {
@@ -1521,6 +1608,11 @@ private fun createConfiguredWebView(
 
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 viewModel.onTitleReceived(tabId, title)
+            }
+
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                super.onReceivedIcon(view, icon)
+                onFaviconReceived(tabId, icon)
             }
 
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -2066,6 +2158,12 @@ private fun createConfiguredWebView(
                 ) {
                     view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
                 }
+                if (view != null &&
+                    !url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    onPageFinishedForThumbnail(tabId, view)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -2106,6 +2204,12 @@ private fun createConfiguredWebView(
                     isWebDarkModeProvider()
                 ) {
                     view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+                if (view != null &&
+                    !url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    onPageFinishedForThumbnail(tabId, view)
                 }
             }
 
@@ -3187,3 +3291,4 @@ private const val TEMP_POPUP_WEBVIEW_TIMEOUT_MS = 4_000L
 private const val MAX_HEADLESS_POPUP_REDIRECT_HOPS = 3
 private const val AD_BLOCK_SNACKBAR_DURATION_MS = 1_800L
 private const val DEFAULT_SNACKBAR_DURATION_MS = 2_400L
+private const val TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS = 250L
