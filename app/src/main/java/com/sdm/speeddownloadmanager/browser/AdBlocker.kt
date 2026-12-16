@@ -554,11 +554,24 @@ object AdBlocker {
     private val GOOGLE_HOST_REGEX =
         Regex("^(?:[a-z0-9-]+\\.)*google\\.(?:com|cat|co\\.[a-z]{2}|com\\.[a-z]{2}|[a-z]{2})$")
 
+    private val EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX =
+        Regex("(?:^|\\.)(?:pagead2|googleads|tpc|adservice)\\.", RegexOption.IGNORE_CASE)
+
     private val GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS: Set<String> = setOf(
         "apis.google.com",
         "accounts.google.com",
         "consent.google.com",
         "ogs.google.com"
+    )
+
+    private val GOOGLE_SEARCH_VERIFICATION_DOMAINS: Set<String> = setOf(
+        "ogs.google.com",
+        "apis.google.com",
+        "accounts.google.com",
+        "consent.google.com",
+        "gstatic.com",
+        "googleusercontent.com",
+        "recaptcha.net"
     )
 
     private val GOOGLE_ESSENTIAL_PATH_PREFIXES: List<String> = listOf(
@@ -804,26 +817,79 @@ object AdBlocker {
     }
 
     /**
+     * Mengembalikan `true` jika [rawHost] adalah host Google Search tepercaya (`google.*`)
+     * dengan mengecualikan seluruh subdomain iklan (`pagead2.`, `googleads.`, `tpc.`, `adservice.`).
+     */
+    fun isTrustedGoogleSearchHost(rawHost: String?): Boolean {
+        val host = rawHost?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
+        return GOOGLE_HOST_REGEX.matches(host)
+    }
+
+    /**
+     * Melindungi sub-resource verifikasi dan pencarian non-iklan ketika pengguna berada di halaman
+     * Google Search tepercaya (`google.*` non-iklan), bahkan saat daftar DNS berlangganan
+     * (AdGuard DNS / OISD Small) aktif. Jaringan iklan Google (`doubleclick.net`,
+     * `googlesyndication.com`, `googleadservices.com`, `adservice.google.com`,
+     * `pagead2.googlesyndication.com`) tetap diblokir ketat melalui [isCoreAdHost].
+     */
+    private fun isAllowedGoogleSearchVerificationResource(url: String, pageUrl: String?): Boolean {
+        val pageHost = extractHost(pageUrl) ?: return false
+        if (!isTrustedGoogleSearchHost(pageHost)) return false
+
+        val uri = runCatching { url.trim().toUri() }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
+
+        if (matchesHostOrParent(host, GOOGLE_SEARCH_VERIFICATION_DOMAINS)) return true
+        if (isProtectedCaptchaOrChallengeHost(host)) return true
+
+        val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
+        if (isTrustedGoogleSearchHost(host)) {
+            return isGoogleSearchVerificationPath(encodedPath)
+        }
+        return false
+    }
+
+    private fun isGoogleSearchVerificationPath(encodedPath: String): Boolean {
+        if (encodedPath.isEmpty()) return false
+        if (encodedPath == "/gen_204" || encodedPath.startsWith("/gen_204/") || encodedPath.endsWith("/gen_204")) {
+            return true
+        }
+        if (encodedPath == "/client_204" || encodedPath.startsWith("/client_204/") || encodedPath.endsWith("/client_204")) {
+            return true
+        }
+        if (encodedPath == "/complete/search" || encodedPath.startsWith("/complete/search/")) {
+            return true
+        }
+        return GOOGLE_ESSENTIAL_PATH_PREFIXES.any { prefix ->
+            if (prefix.endsWith('/')) {
+                encodedPath.startsWith(prefix)
+            } else {
+                encodedPath == prefix || encodedPath.startsWith("$prefix/")
+            }
+        }
+    }
+
+    /**
      * Melindungi resource penting Google Search, BotGuard, reCAPTCHA, challenge Cloudflare/hCaptcha,
      * dan CDN statis Google (`www.google.<tld>/gen_204`, `www.google.<tld>/client_204`,
      * `www.gstatic.com`, `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`,
-     * `challenges.cloudflare.com`, `hcaptcha.com`) agar tidak memicu atau merusak CAPTCHA/BotGuard,
-     * sementara host iklan murni (`adservice.google.com`, `pagead2.googlesyndication.com`,
-     * `googleadservices.com`, `doubleclick.net`) tetap diblokir lebih awal melalui [isCoreAdHost].
+     * `ogs.google.com`, `challenges.cloudflare.com`, `hcaptcha.com`) agar tidak memicu atau merusak
+     * CAPTCHA/BotGuard, sementara host iklan murni (`adservice.google.com`,
+     * `pagead2.googlesyndication.com`, `googleadservices.com`, `doubleclick.net`) tetap diblokir
+     * lebih awal melalui [isCoreAdHost].
      */
     private fun isProtectedGoogleEssentialResource(host: String, encodedPath: String): Boolean {
         if (isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
         if (isProtectedCaptchaOrChallengeHost(host)) return true
         if (host in GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS) return true
 
         if (GOOGLE_HOST_REGEX.matches(host)) {
-            return GOOGLE_ESSENTIAL_PATH_PREFIXES.any { prefix ->
-                if (prefix.endsWith('/')) {
-                    encodedPath.startsWith(prefix)
-                } else {
-                    encodedPath == prefix || encodedPath.startsWith("$prefix/")
-                }
-            }
+            return isGoogleSearchVerificationPath(encodedPath)
         }
         return false
     }
@@ -843,6 +909,7 @@ object AdBlocker {
         isMainFrame: Boolean = false
     ): Boolean {
         if (!pageUrl.isNullOrBlank() && isDomainWhitelisted(pageUrl)) return false
+        if (isAllowedGoogleSearchVerificationResource(url, pageUrl)) return false
         val allowSubscribedLists = !isMainFrame ||
             (!pageUrl.isNullOrBlank() && isCrossDomainRedirect(pageUrl, url))
         if (isAdUrl(url, includeSubscribedLists = allowSubscribedLists)) return true
@@ -1555,6 +1622,7 @@ object AdBlocker {
     fun isCosmeticCleanerExcludedUrl(url: String?): Boolean {
         val host = extractHost(url) ?: return false
         if (isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
         if (GOOGLE_HOST_REGEX.matches(host)) return true
         return COSMETIC_EXCLUDED_DOMAINS.any { excluded ->
             host == excluded || host.endsWith(".$excluded")

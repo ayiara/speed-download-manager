@@ -1268,4 +1268,74 @@ class AdBlockerTest {
         }
         assertFalse(AdBlocker.isCosmeticCleanerExcludedUrl("https://adservice.google.com/adsid/integrator.js"))
     }
+
+    @Test
+    fun googleSearchVerificationSubresources_areAllowedOnGoogleSearchWithSubscribedDnsLists_whileAdNetworksStayBlocked() {
+        // Simulate aggressive subscribed DNS lists (AdGuard DNS / OISD Small) blocking Google telemetry/widget hosts
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf(
+                    "ogs.google.com",
+                    "apis.google.com",
+                    "gstatic.com",
+                    "www.gstatic.com",
+                    "googleusercontent.com",
+                    "lh3.googleusercontent.com",
+                    "www.google.com",
+                    "www.google.co.id"
+                )
+            )
+        )
+
+        val googleSearchPages = listOf(
+            "https://www.google.com/search?q=speed+download+manager",
+            "https://www.google.co.id/search?q=android+studio"
+        )
+
+        val allowedVerificationSubresources = listOf(
+            "https://www.google.com/gen_204?atyp=i&ct=slh",
+            "https://www.google.co.id/client_204?atyp=i&ct=search",
+            "https://www.google.com/async/bgasy?yv=3",
+            "https://www.google.co.id/complete/search?q=speed&cp=5",
+            "https://www.google.com/recaptcha/api2/anchor?k=abc",
+            "https://ogs.google.com/u/0/widget/app?origin=https://www.google.com",
+            "https://apis.google.com/js/api.js",
+            "https://www.gstatic.com/og/_/js/k=og.qtm.en_US.js",
+            "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTest",
+            "https://lh3.googleusercontent.com/ogw/ADea4I5TestAvatar=s64-c-mo"
+        )
+
+        val strictlyBlockedAdNetworks = listOf(
+            "https://doubleclick.net/pixel.gif",
+            "https://googleads.g.doubleclick.net/pagead/ads",
+            "https://googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://www.googleadservices.com/pagead/conversion.js",
+            "https://adservice.google.com/adsid/integrator.js",
+            "https://adservice.google.co.id/adsid/integrator.js"
+        )
+
+        for (pageUrl in googleSearchPages) {
+            for (subresource in allowedVerificationSubresources) {
+                assertFalse(
+                    "Expected non-ad Google Search subresource allowed on $pageUrl: $subresource",
+                    AdBlocker.shouldBlockResource(url = subresource, pageUrl = pageUrl)
+                )
+            }
+            for (adUrl in strictlyBlockedAdNetworks) {
+                assertTrue(
+                    "Expected ad network strictly blocked on $pageUrl: $adUrl",
+                    AdBlocker.shouldBlockResource(url = adUrl, pageUrl = pageUrl)
+                )
+            }
+        }
+
+        // Google ad subdomains must never be treated as trusted Google Search hosts
+        assertTrue(AdBlocker.isTrustedGoogleSearchHost("www.google.com"))
+        assertTrue(AdBlocker.isTrustedGoogleSearchHost("www.google.co.id"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("adservice.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("pagead2.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("googleads.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("tpc.google.com"))
+    }
 }

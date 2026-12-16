@@ -395,4 +395,64 @@ class AntiPopunderScriptTest {
         assertTrue(js.contains("ecosia.org"))
         assertTrue(js.contains("search.yahoo.com"))
     }
+
+    @Test
+    fun isTrustedSearchOrCaptchaUrl_matchesSearchAndCaptchaPagesAndRejectsStreamingOrAdSubdomains() {
+        val trustedUrls = listOf(
+            "https://www.google.com/search?q=speed+download+manager",
+            "https://www.google.co.id/search?q=android",
+            "https://www.google.co.uk/",
+            "https://www.google.de/search?q=test",
+            "https://www.google.com/sorry/index",
+            "https://accounts.google.com/ServiceLogin",
+            "https://www.gstatic.com/recaptcha/releases/v1/recaptcha__en.js",
+            "https://www.recaptcha.net/recaptcha/api2/anchor",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://hcaptcha.com/1/api.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://newassets.hcaptcha.com/captcha/v1/static/hcaptcha.html",
+            "https://client-api.arkoselabs.com/v2/api.js",
+            "https://cdn.funcaptcha.com/fc/api/",
+            "https://www.bing.com/search?q=kotlin",
+            "https://duckduckgo.com/?q=kotlin",
+            "https://search.brave.com/search?q=kotlin",
+            "https://www.startpage.com/do/search",
+            "https://www.ecosia.org/search?q=kotlin",
+            "https://search.yahoo.com/search?p=kotlin"
+        )
+        trustedUrls.forEach { url ->
+            assertTrue(
+                "Expected isTrustedSearchOrCaptchaUrl=true for $url",
+                AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
+            )
+            assertTrue(
+                "Expected isTrustedSearchOrCaptchaHost=true for $url",
+                AntiPopunderScript.isTrustedSearchOrCaptchaHost(url)
+            )
+        }
+
+        val nonTrustedUrls = listOf(
+            null,
+            "",
+            "   ",
+            "https://oppadrama.io/nonton/episode-1/",
+            "https://embed.abyssplayer.net/e/abc123",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://pagead2.google.com/pagead/viewthroughconversion/",
+            "https://googleads.g.doubleclick.net/pagead/ads",
+            "https://googleads.google.com/ads",
+            "https://tpc.googlesyndication.com/simgad/123",
+            "https://tpc.google.com/frame",
+            "https://adservice.google.com/adsid/integrator.js",
+            "https://partner.googleadservices.com/gampad/ads",
+            "https://evil-google.com/search?q=test",
+            "https://google.com.evil.example/search?q=test"
+        )
+        nonTrustedUrls.forEach { url ->
+            assertFalse(
+                "Expected isTrustedSearchOrCaptchaUrl=false for $url",
+                AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
+            )
+        }
+    }
 }

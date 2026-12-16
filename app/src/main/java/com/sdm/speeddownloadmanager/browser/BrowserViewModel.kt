@@ -513,6 +513,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Reorders tabs within the same privacy segment (Normal with Normal, Private with Private).
+     * Active tab ID, WebView instances, and preview cache entries stay strictly keyed by `tabId`.
+     */
+    fun reorderTab(fromTabId: String, toTabId: String) {
+        if (fromTabId == toTabId) return
+        _uiState.update { current ->
+            val reordered = reorderTabsById(
+                tabs = current.tabs,
+                fromId = fromTabId,
+                toId = toTabId
+            )
+            if (reordered === current.tabs) {
+                current
+            } else {
+                current.copy(tabs = reordered)
+            }
+        }
+    }
+
     fun closeTab(tabId: String) {
         tabUrlById.remove(tabId)
         tabTitleById.remove(tabId)

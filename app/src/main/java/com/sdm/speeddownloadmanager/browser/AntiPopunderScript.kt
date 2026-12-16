@@ -159,26 +159,49 @@ object AntiPopunderScript {
         "search.brave.com",
         "startpage.com",
         "ecosia.org",
-        "search.yahoo.com",
-        // Major trusted non-ad sites
+        "search.yahoo.com"
+    )
+
+    private val TRUSTED_NON_AD_DOMAINS: Set<String> = setOf(
+        // Major trusted non-ad sites (skipped by AntiPopunderScript, while Media Grabber stays usable)
         "github.com",
         "wikipedia.org",
         "youtube.com"
     )
 
     /**
+     * Returns `true` when [host] belongs to a trusted search engine or CAPTCHA/human-verification
+     * host where zero JS hooks (Media Grabber, cosmetic cleaner, AntiPopunder) should be injected.
+     */
+    fun isTrustedSearchOrCaptchaHost(host: String?): Boolean {
+        val normalized = extractNormalizedHost(host) ?: return false
+        if (isExcludedGoogleAdHost(normalized)) return false
+        if (GOOGLE_TRUSTED_HOST_REGEX.matches(normalized)) return true
+        return TRUSTED_SEARCH_AND_CAPTCHA_DOMAINS.any { domain ->
+            normalized == domain || normalized.endsWith(".$domain")
+        }
+    }
+
+    /**
+     * URL convenience wrapper around [isTrustedSearchOrCaptchaHost].
+     */
+    fun isTrustedSearchOrCaptchaUrl(url: String?): Boolean {
+        return isTrustedSearchOrCaptchaHost(url)
+    }
+
+    /**
      * Pure host/URL predicate mirroring the zero-tamper early-exit allowlist at the top of [SCRIPT].
      *
      * Returns `true` when [rawHostOrUrl] belongs to a trusted search engine, CAPTCHA/human-verification
-     * host, or core auth/static host where DOM/Window prototypes must never be touched — while strictly
+     * host, or core trusted site where DOM/Window prototypes must never be touched — while strictly
      * returning `false` for Google ad subdomains (`pagead2.`, `googleads.`, `tpc.`, `adservice.`,
      * `partner.googleadservices.com`, `googlesyndication.com`, `doubleclick.net`) and general/streaming sites.
      */
     fun shouldSkipForHost(rawHostOrUrl: String?): Boolean {
         val host = extractNormalizedHost(rawHostOrUrl) ?: return false
         if (isExcludedGoogleAdHost(host)) return false
-        if (GOOGLE_TRUSTED_HOST_REGEX.matches(host)) return true
-        return TRUSTED_SEARCH_AND_CAPTCHA_DOMAINS.any { domain ->
+        if (isTrustedSearchOrCaptchaHost(host)) return true
+        return TRUSTED_NON_AD_DOMAINS.any { domain ->
             host == domain || host.endsWith(".$domain")
         }
     }

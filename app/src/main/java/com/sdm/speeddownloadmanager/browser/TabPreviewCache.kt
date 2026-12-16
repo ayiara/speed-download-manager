@@ -244,3 +244,27 @@ fun filterTabsBySearchQuery(
             (AdBlocker.extractHost(tab.url)?.contains(trimmed, ignoreCase = true) == true)
     }
 }
+
+/**
+ * Pure helper that moves the tab with [fromId] to the position of [toId].
+ *
+ * Enforces strict privacy-segment safety: reordering only occurs when both IDs exist,
+ * are distinct, and share the exact same [BrowserTabState.isPrivate] flag.
+ * Returns the original [tabs] instance unchanged on any no-op.
+ */
+fun reorderTabsById(
+    tabs: List<BrowserTabState>,
+    fromId: String,
+    toId: String
+): List<BrowserTabState> {
+    if (fromId == toId) return tabs
+    val fromIndex = tabs.indexOfFirst { it.tabId == fromId }
+    val toIndex = tabs.indexOfFirst { it.tabId == toId }
+    if (fromIndex == -1 || toIndex == -1) return tabs
+    if (tabs[fromIndex].isPrivate != tabs[toIndex].isPrivate) return tabs
+
+    val updated = tabs.toMutableList()
+    val moved = updated.removeAt(fromIndex)
+    updated.add(toIndex, moved)
+    return updated
+}

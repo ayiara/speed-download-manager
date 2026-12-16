@@ -194,4 +194,58 @@ class TabPreviewCacheAndFilterTest {
         // Non-matching query returns empty list
         assertTrue(filterTabsBySearchQuery(tabs, "nonexistent-site-xyz").isEmpty())
     }
+
+    @Test
+    fun reorderTabsById_movesTabsForwardAndBackwardAcrossRowsAndColumns() {
+        val tabs = listOf(
+            BrowserTabState(tabId = "n1", title = "Tab 1", isPrivate = false),
+            BrowserTabState(tabId = "n2", title = "Tab 2", isPrivate = false),
+            BrowserTabState(tabId = "n3", title = "Tab 3", isPrivate = false),
+            BrowserTabState(tabId = "n4", title = "Tab 4", isPrivate = false)
+        )
+
+        // Move across row & column forward: n1 (row 0, col 0) -> n4 (row 1, col 1)
+        val movedForward = reorderTabsById(tabs, fromId = "n1", toId = "n4")
+        assertEquals(listOf("n2", "n3", "n4", "n1"), movedForward.map { it.tabId })
+
+        // Move backward across rows: n4 (row 1, col 1) -> n1 (row 0, col 0)
+        val movedBackward = reorderTabsById(tabs, fromId = "n4", toId = "n1")
+        assertEquals(listOf("n4", "n1", "n2", "n3"), movedBackward.map { it.tabId })
+
+        // Swap adjacent columns in row 0: n1 -> n2
+        val movedAdjacent = reorderTabsById(tabs, fromId = "n1", toId = "n2")
+        assertEquals(listOf("n2", "n1", "n3", "n4"), movedAdjacent.map { it.tabId })
+    }
+
+    @Test
+    fun reorderTabsById_enforcesNormalPrivateIsolationAndSafeNoOps() {
+        val tabs = listOf(
+            BrowserTabState(tabId = "n1", title = "Normal 1", isPrivate = false),
+            BrowserTabState(tabId = "p1", title = "Private 1", isPrivate = true),
+            BrowserTabState(tabId = "n2", title = "Normal 2", isPrivate = false),
+            BrowserTabState(tabId = "p2", title = "Private 2", isPrivate = true),
+            BrowserTabState(tabId = "n3", title = "Normal 3", isPrivate = false)
+        )
+
+        // Cross-segment move (Normal <-> Private) is strictly rejected (no-op)
+        assertEquals(tabs, reorderTabsById(tabs, fromId = "n1", toId = "p1"))
+        assertEquals(tabs, reorderTabsById(tabs, fromId = "p2", toId = "n3"))
+
+        // Identical or missing IDs are safe no-ops
+        assertEquals(tabs, reorderTabsById(tabs, fromId = "n1", toId = "n1"))
+        assertEquals(tabs, reorderTabsById(tabs, fromId = "missing", toId = "n2"))
+        assertEquals(tabs, reorderTabsById(tabs, fromId = "n1", toId = "missing"))
+
+        // Reordering Normal tabs keeps Private segment order intact
+        val reorderedNormal = reorderTabsById(tabs, fromId = "n1", toId = "n3")
+        val normalPartition = partitionTabsByPrivacy(reorderedNormal)
+        assertEquals(listOf("n2", "n3", "n1"), normalPartition.normalTabs.map { it.tabId })
+        assertEquals(listOf("p1", "p2"), normalPartition.privateTabs.map { it.tabId })
+
+        // Reordering Private tabs keeps Normal segment order intact
+        val reorderedPrivate = reorderTabsById(tabs, fromId = "p2", toId = "p1")
+        val privatePartition = partitionTabsByPrivacy(reorderedPrivate)
+        assertEquals(listOf("n1", "n2", "n3"), privatePartition.normalTabs.map { it.tabId })
+        assertEquals(listOf("p2", "p1"), privatePartition.privateTabs.map { it.tabId })
+    }
 }

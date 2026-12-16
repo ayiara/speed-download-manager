@@ -9,19 +9,17 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * Penyedia User-Agent dinamis berbasis WebView sistem perangkat (setara 1DM+).
+ * Penyedia User-Agent dinamis berbasis WebView sistem perangkat.
  *
- * - Mode Mobile: mengambil UA asli perangkat dari [WebSettings.getDefaultUserAgent], lalu hanya
- *   menghapus penanda WebView (`; wv` dan `Version/x.x `) agar tetap 100% sinkron dengan
- *   `Sec-CH-UA` Client Hints serta TLS fingerprint mesin WebView sistem.
+ * - Mode Mobile: mempertahankan UA asli perangkat dari [WebSettings.getDefaultUserAgent] secara
+ *   utuh (termasuk `; wv` dan `Version/4.0`) agar 100% konsisten dengan `Sec-CH-UA: "Android WebView"`
+ *   Client Hints dan fingerprint mesin WebView sistem (mencegah false-positive CAPTCHA Google).
  * - Mode Desktop: mengekstrak token `Chrome/<versi>` identik dari WebView sistem dan menyusun
  *   UA desktop Linux dengan versi Chrome yang sama persis.
  */
 object BrowserUserAgentProvider {
 
     private const val FALLBACK_CHROME_TOKEN = "Chrome/135.0.0.0"
-    private val WEBVIEW_TOKEN_REGEX = Regex(";\\s*wv\\s*(?=[;)])", RegexOption.IGNORE_CASE)
-    private val VERSION_TOKEN_REGEX = Regex("\\bVersion/\\d+(?:\\.\\d+)*\\s+")
     private val CHROME_TOKEN_REGEX = Regex("Chrome/[\\d.]+")
 
     private val lock = Any()
@@ -57,7 +55,8 @@ object BrowserUserAgentProvider {
     }
 
     /**
-     * Mengembalikan UA Mode Mobile yang sinkron dengan mesin Android System WebView perangkat.
+     * Mengembalikan UA Mode Mobile asli dari mesin Android System WebView perangkat
+     * agar tetap 100% sinkron dengan header `Sec-CH-UA` Chromium.
      */
     fun getMobileUserAgent(context: Context? = null): String {
         val resolvedContext = resolveContext(context)
@@ -94,19 +93,15 @@ object BrowserUserAgentProvider {
     }
 
     /**
-     * Membersihkan UA mentah WebView agar diperlakukan sebagai Chrome asli tanpa mengubah
-     * versi Android, model perangkat, maupun versi Chrome asli dari mesin WebView.
+     * Mempertahankan UA asli WebView secara utuh (tanpa menghapus `; wv` atau `Version/4.0`)
+     * agar konsisten dengan `Sec-CH-UA: "Android WebView"` dan menghindari deteksi spoofing.
      */
     fun sanitizeMobileUserAgent(rawWebViewUserAgent: String?): String {
         val trimmed = rawWebViewUserAgent?.trim()
         if (trimmed.isNullOrEmpty()) {
             return buildFallbackMobileUserAgent()
         }
-        val cleaned = trimmed
-            .replace(WEBVIEW_TOKEN_REGEX, "")
-            .replace(VERSION_TOKEN_REGEX, "")
-            .trim()
-        return cleaned.takeIf { it.isNotEmpty() } ?: buildFallbackMobileUserAgent()
+        return trimmed
     }
 
     /**

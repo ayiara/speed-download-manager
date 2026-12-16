@@ -555,7 +555,7 @@
     <string name="settings_about_title">About</string>
     <string name="settings_about_creator_subtitle">Creator of Speed Download Manager</string>
     <string name="settings_about_version_open_source">v%1$s • Open-source</string>
-    <string name="settings_about_action_github">GitHub</string>
+    <string name="settings_about_action_profile">Profile</string>
     <string name="settings_about_action_issues">Issues</string>
     <string name="settings_about_action_releases">Releases</string>
     <string name="settings_about_group_updates">Updates</string>

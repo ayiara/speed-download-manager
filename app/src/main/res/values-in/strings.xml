@@ -555,7 +555,7 @@
     <string name="settings_about_title">Tentang</string>
     <string name="settings_about_creator_subtitle">Pembuat Speed Download Manager</string>
     <string name="settings_about_version_open_source">v%1$s • Open-source</string>
-    <string name="settings_about_action_github">GitHub</string>
+    <string name="settings_about_action_profile">Profil</string>
     <string name="settings_about_action_issues">Masalah</string>
     <string name="settings_about_action_releases">Rilis</string>
     <string name="settings_about_group_updates">Pembaruan</string>

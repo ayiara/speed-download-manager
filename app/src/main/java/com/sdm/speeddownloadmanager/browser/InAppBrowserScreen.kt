@@ -252,7 +252,8 @@ fun InAppBrowserScreen(
         val effectiveUrl = targetUrl?.takeIf { it.isNotBlank() }
             ?: webView.url?.takeIf { it.isNotBlank() }
             ?: viewModel.pageUrlSnapshot(tabId)
-        val shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, effectiveUrl)
+        val shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, effectiveUrl) &&
+            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(effectiveUrl)
         documentStartAntiPopunderController.syncTab(
             tabId = tabId,
             target = webView,
@@ -1159,6 +1160,7 @@ fun InAppBrowserScreen(
                         }
                         viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
                     },
+                    onReorderTab = viewModel::reorderTab,
                     onDismiss = viewModel::closeTabSwitcher
                 )
             }
@@ -1253,7 +1255,10 @@ fun InAppBrowserScreen(
             onSheetOpened = {
                 val activeWebView = webViewsByTabId[activeTab.tabId]
                 val currentPageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
-                if (activeWebView != null && !currentPageUrl.isNullOrBlank()) {
+                if (activeWebView != null &&
+                    !currentPageUrl.isNullOrBlank() &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(currentPageUrl)
+                ) {
                     val cookie = getCookieForTabUi(currentPageUrl, activeTab.isPrivate)
                     val ua = tabUserAgentByTab[activeTab.tabId]
                         ?: BrowserUserAgentProvider.getUserAgent(context, activeTab.isDesktopMode)
@@ -1863,7 +1868,7 @@ private fun createConfiguredWebView(
                 val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
 
                 fun notifyPageNativeRedirectBlocked() {
-                    if (isMainFrame) {
+                    if (isMainFrame && !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(currentPageUrl)) {
                         view?.evaluateJavascript(AntiPopunderScript.NATIVE_REDIRECT_BLOCKED_CALLBACK_JS, null)
                     }
                 }
@@ -1955,7 +1960,8 @@ private fun createConfiguredWebView(
                         documentStartAntiPopunderController.syncTab(
                             tabId = tabId,
                             target = view,
-                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl)
+                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                                !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
                         )
                     }
                     return false
@@ -1999,7 +2005,8 @@ private fun createConfiguredWebView(
                         documentStartAntiPopunderController.syncTab(
                             tabId = tabId,
                             target = view,
-                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl)
+                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                                !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
                         )
                     }
                     return false
@@ -2078,7 +2085,8 @@ private fun createConfiguredWebView(
                     documentStartAntiPopunderController.syncTab(
                         tabId = tabId,
                         target = view,
-                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl)
+                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
                     )
                 }
 
@@ -2092,6 +2100,7 @@ private fun createConfiguredWebView(
             ) {
                 if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) return
                 if (!viewModel.isAdBlockerEffectiveForTab(tabId, url)) return
+                if (AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)) return
                 if (AdBlocker.isCosmeticCleanerExcludedUrl(url)) return
 
                 // Fallback only when WebViewFeature.DOCUMENT_START_SCRIPT is unsupported or not attached.
@@ -2112,7 +2121,8 @@ private fun createConfiguredWebView(
                     documentStartAntiPopunderController.syncTab(
                         tabId = tabId,
                         target = view,
-                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, url)
+                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, url) &&
+                            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
                     )
                 }
                 viewModel.onPageStarted(
@@ -2137,7 +2147,8 @@ private fun createConfiguredWebView(
                     includeHeuristicCleaner = true
                 )
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true)
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
                 ) {
                     val pageCookie = getCookieForTabUi(url, isPrivate)
                     val pageUa = tabUserAgentByTab[tabId]
@@ -2184,7 +2195,8 @@ private fun createConfiguredWebView(
                     runCatching { CookieManager.getInstance().flush() }
                 }
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true)
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
                 ) {
                     val pageCookie = getCookieForTabUi(url, isPrivate)
                     val pageUa = tabUserAgentByTab[tabId]

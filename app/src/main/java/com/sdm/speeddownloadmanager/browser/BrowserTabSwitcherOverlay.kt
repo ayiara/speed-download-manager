@@ -4,6 +4,12 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +18,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +42,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -64,20 +75,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -89,11 +112,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import kotlinx.coroutines.launch
 
 internal const val BROWSER_TAB_SWITCHER_OVERLAY_TEST_TAG = "browser_tab_switcher_overlay"
 internal const val BROWSER_TAB_SWITCHER_GRID_TEST_TAG = "browser_tab_switcher_grid"
@@ -107,10 +134,15 @@ internal const val BROWSER_TAB_SWITCHER_NEW_TAB_BUTTON_TEST_TAG = "browser_tab_s
 internal fun browserTabCardTestTag(tabId: String): String = "browser_tab_card_$tabId"
 internal fun browserTabCloseTestTag(tabId: String): String = "browser_tab_close_$tabId"
 
+private const val ADBLOCK_STATUS_PILL_KEY = "adblock_status_pill"
 private val SwitcherDockHeight = 60.dp
 private val SwitcherDockHorizontalPadding = 16.dp
 private val SwitcherDockBottomPadding = 12.dp
 private val SwitcherDockMaxRowWidth = 408.dp
+
+private class DragTranslationCache {
+    var lastTranslation: Offset = Offset.Zero
+}
 
 /**
  * Full-screen Chrome/Firefox-style AMOLED 2-Column Visual Tab Switcher for Speed Browser.
@@ -126,6 +158,7 @@ fun BrowserTabSwitcherOverlay(
     onCloseAllTabsInSegment: (onlyPrivate: Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onReorderTab: (fromTabId: String, toTabId: String) -> Unit = { _, _ -> },
     initialShowPrivate: Boolean = tabs.firstOrNull { it.tabId == activeTabId }?.isPrivate == true
 ) {
     var showingPrivateTabs by remember { mutableStateOf(initialShowPrivate) }
@@ -209,11 +242,236 @@ fun BrowserTabSwitcherOverlay(
                             .padding(bottom = 96.dp)
                     )
                 } else {
+                    val gridState = rememberLazyGridState()
+                    val haptic = LocalHapticFeedback.current
+                    val density = LocalDensity.current
+                    val coroutineScope = rememberCoroutineScope()
+
+                    var draggedTabId by remember { mutableStateOf<String?>(null) }
+                    var settlingTabId by remember { mutableStateOf<String?>(null) }
+                    var grabOffsetInItem by remember { mutableStateOf(Offset.Zero) }
+                    var pointerInContent by remember { mutableStateOf(Offset.Zero) }
+                    var pointerYInViewport by remember { mutableFloatStateOf(0f) }
+                    var pendingSwapTargetId by remember { mutableStateOf<String?>(null) }
+                    var pendingSwapSourceOffset by remember { mutableStateOf<IntOffset?>(null) }
+                    val dragTranslationCache = remember { DragTranslationCache() }
+                    val settleTranslation = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+
+                    val currentOnReorderTab by rememberUpdatedState(onReorderTab)
+                    val currentCanReorder by rememberUpdatedState(
+                        searchQuery.isBlank() && displayedTabs.size > 1
+                    )
+                    val currentDisplayedTabIds by rememberUpdatedState(
+                        displayedTabs.mapTo(HashSet(displayedTabs.size)) { it.tabId }
+                    )
+                    val horizontalPaddingPx = with(density) { 16.dp.toPx() }
+
+                    LaunchedEffect(showingPrivateTabs, searchQuery) {
+                        if (draggedTabId != null) {
+                            draggedTabId = null
+                            pendingSwapTargetId = null
+                            pendingSwapSourceOffset = null
+                        }
+                    }
+
+                    LaunchedEffect(displayedTabs) {
+                        val activeDrag = draggedTabId
+                        if (activeDrag != null && displayedTabs.none { it.tabId == activeDrag }) {
+                            draggedTabId = null
+                            pendingSwapTargetId = null
+                            pendingSwapSourceOffset = null
+                        }
+                    }
+
+                    fun toContentSpace(pointerInGrid: Offset): Offset {
+                        val layoutInfo = gridState.layoutInfo
+                        val minItemX = layoutInfo.visibleItemsInfo
+                            .asSequence()
+                            .filter { it.key != ADBLOCK_STATUS_PILL_KEY }
+                            .minOfOrNull { it.offset.x }
+                            ?: 0
+                        val xOrigin = if (minItemX < horizontalPaddingPx / 2f) {
+                            horizontalPaddingPx
+                        } else {
+                            0f
+                        }
+                        val yOrigin = layoutInfo.beforeContentPadding.toFloat()
+                        return Offset(
+                            x = pointerInGrid.x - xOrigin,
+                            y = pointerInGrid.y - yOrigin
+                        )
+                    }
+
+                    fun checkAndTriggerReorder() {
+                        val activeId = draggedTabId ?: return
+                        val visibleItems = gridState.layoutInfo.visibleItemsInfo
+                        val draggedItem = visibleItems.firstOrNull { it.key == activeId } ?: return
+
+                        if (pendingSwapTargetId != null && draggedItem.offset == pendingSwapSourceOffset) {
+                            return
+                        }
+                        pendingSwapTargetId = null
+                        pendingSwapSourceOffset = null
+
+                        val desiredTopLeft = pointerInContent - grabOffsetInItem
+                        val draggedCenter = Offset(
+                            x = desiredTopLeft.x + draggedItem.size.width / 2f,
+                            y = desiredTopLeft.y + draggedItem.size.height / 2f
+                        )
+
+                        val targetItem = visibleItems.firstOrNull { item ->
+                            val key = item.key as? String ?: return@firstOrNull false
+                            if (key == activeId || key == ADBLOCK_STATUS_PILL_KEY) return@firstOrNull false
+                            if (key !in currentDisplayedTabIds) return@firstOrNull false
+                            val left = item.offset.x.toFloat()
+                            val top = item.offset.y.toFloat()
+                            draggedCenter.x in left..(left + item.size.width) &&
+                                draggedCenter.y in top..(top + item.size.height)
+                        } ?: return
+
+                        val targetTabId = targetItem.key as String
+                        pendingSwapTargetId = targetTabId
+                        pendingSwapSourceOffset = draggedItem.offset
+                        currentOnReorderTab(activeId, targetTabId)
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+
+                    fun finishDrag() {
+                        val finishedId = draggedTabId ?: return
+                        val currentItem = gridState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.key == finishedId }
+                        val finalTranslation = if (currentItem != null) {
+                            val desiredTopLeft = pointerInContent - grabOffsetInItem
+                            Offset(
+                                x = desiredTopLeft.x - currentItem.offset.x,
+                                y = desiredTopLeft.y - currentItem.offset.y
+                            )
+                        } else {
+                            dragTranslationCache.lastTranslation
+                        }
+                        draggedTabId = null
+                        pendingSwapTargetId = null
+                        pendingSwapSourceOffset = null
+                        settlingTabId = finishedId
+                        coroutineScope.launch {
+                            settleTranslation.snapTo(finalTranslation)
+                            settleTranslation.animateTo(
+                                targetValue = Offset.Zero,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                            if (settlingTabId == finishedId) {
+                                settlingTabId = null
+                            }
+                        }
+                    }
+
+                    // Gentle edge auto-scroll while dragging near the top or bottom of the grid
+                    LaunchedEffect(draggedTabId) {
+                        if (draggedTabId == null) return@LaunchedEffect
+                        val edgeThresholdPx = with(density) { 72.dp.toPx() }
+                        val maxScrollPerFramePx = with(density) { 12.dp.toPx() }
+                        while (draggedTabId != null) {
+                            withFrameMillis { }
+                            if (draggedTabId == null) break
+                            val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat()
+                            if (viewportHeight <= 0f) continue
+                            val scrollDelta = when {
+                                pointerYInViewport < edgeThresholdPx && gridState.canScrollBackward -> {
+                                    val factor = ((edgeThresholdPx - pointerYInViewport) / edgeThresholdPx)
+                                        .coerceIn(0f, 1f)
+                                    -maxScrollPerFramePx * factor
+                                }
+                                pointerYInViewport > viewportHeight - edgeThresholdPx && gridState.canScrollForward -> {
+                                    val factor = ((pointerYInViewport - (viewportHeight - edgeThresholdPx)) / edgeThresholdPx)
+                                        .coerceIn(0f, 1f)
+                                    maxScrollPerFramePx * factor
+                                }
+                                else -> 0f
+                            }
+                            if (scrollDelta != 0f) {
+                                val consumed = gridState.scrollBy(scrollDelta)
+                                if (consumed != 0f) {
+                                    pendingSwapSourceOffset = pendingSwapSourceOffset?.let {
+                                        IntOffset(it.x, (it.y - consumed).toInt())
+                                    }
+                                    checkAndTriggerReorder()
+                                }
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = GridCells.Fixed(2),
+                        userScrollEnabled = draggedTabId == null,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val longPress = awaitLongPressOrCancellation(down.id)
+                                        ?: return@awaitEachGesture
+                                    if (!currentCanReorder) return@awaitEachGesture
+
+                                    val contentPos = toContentSpace(longPress.position)
+                                    val hitItem = gridState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                                        val key = item.key as? String ?: return@firstOrNull false
+                                        if (key == ADBLOCK_STATUS_PILL_KEY || key !in currentDisplayedTabIds) {
+                                            return@firstOrNull false
+                                        }
+                                        val left = item.offset.x.toFloat()
+                                        val top = item.offset.y.toFloat()
+                                        contentPos.x in left..(left + item.size.width) &&
+                                            contentPos.y in top..(top + item.size.height)
+                                    } ?: return@awaitEachGesture
+
+                                    val tabId = hitItem.key as String
+                                    settlingTabId = null
+                                    draggedTabId = tabId
+                                    grabOffsetInItem = Offset(
+                                        x = contentPos.x - hitItem.offset.x,
+                                        y = contentPos.y - hitItem.offset.y
+                                    )
+                                    pointerInContent = contentPos
+                                    pointerYInViewport = longPress.position.y
+                                    dragTranslationCache.lastTranslation = Offset.Zero
+                                    pendingSwapTargetId = null
+                                    pendingSwapSourceOffset = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+
+                                    var activePointerId = longPress.id
+                                    var lastPointerPos = longPress.position
+                                    try {
+                                        while (draggedTabId == tabId) {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val change = event.changes.firstOrNull { it.id == activePointerId }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            activePointerId = change.id
+                                            if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+                                            val delta = change.position - lastPointerPos
+                                            lastPointerPos = change.position
+                                            pointerYInViewport = change.position.y
+                                            if (delta != Offset.Zero) {
+                                                pointerInContent += delta
+                                                checkAndTriggerReorder()
+                                            }
+                                            change.consume()
+                                        }
+                                    } finally {
+                                        if (draggedTabId == tabId) {
+                                            finishDrag()
+                                        }
+                                    }
+                                }
+                            }
                             .testTag(BROWSER_TAB_SWITCHER_GRID_TEST_TAG),
                         contentPadding = PaddingValues(
                             start = 16.dp,
@@ -229,6 +487,9 @@ fun BrowserTabSwitcherOverlay(
                             key = { it.tabId }
                         ) { tab ->
                             val isActive = tab.tabId == activeTabId
+                            val isDragged = draggedTabId == tab.tabId
+                            val isSettling = settlingTabId == tab.tabId
+                            val isAnyDragActive = draggedTabId != null
                             val thumbnail = remember(tab.tabId, cacheVersion) {
                                 previewCache.getThumbnail(tab.tabId)
                             }
@@ -236,40 +497,100 @@ fun BrowserTabSwitcherOverlay(
                                 previewCache.getFavicon(tab.tabId)
                             }
                             val swipeState = rememberSwipeToDismissBoxState()
+                            val dragScale by animateFloatAsState(
+                                targetValue = if (isDragged) 0.92f else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                ),
+                                label = "tabCardDragScale"
+                            )
+                            val dragAlpha by animateFloatAsState(
+                                targetValue = if (isDragged) 0.94f else 1f,
+                                label = "tabCardDragAlpha"
+                            )
+                            val dragShadowElevation by animateDpAsState(
+                                targetValue = if (isDragged) 12.dp else 0.dp,
+                                label = "tabCardDragShadow"
+                            )
 
-                            SwipeToDismissBox(
-                                state = swipeState,
-                                modifier = Modifier.animateItem(),
-                                enableDismissFromStartToEnd = true,
-                                enableDismissFromEndToStart = true,
-                                onDismiss = { direction ->
-                                    if (direction != SwipeToDismissBoxValue.Settled) {
-                                        onCloseTab(tab.tabId)
+                            val placementModifier = if (isDragged || isSettling) {
+                                Modifier
+                            } else {
+                                Modifier.animateItem()
+                            }
+
+                            Box(
+                                modifier = placementModifier
+                                    .zIndex(if (isDragged || isSettling) 1f else 0f)
+                                    .graphicsLayer {
+                                        val translation = when {
+                                            isDragged -> {
+                                                val currentItem = gridState.layoutInfo.visibleItemsInfo
+                                                    .firstOrNull { it.key == tab.tabId }
+                                                if (currentItem != null) {
+                                                    val desiredTopLeft = pointerInContent - grabOffsetInItem
+                                                    Offset(
+                                                        x = desiredTopLeft.x - currentItem.offset.x,
+                                                        y = desiredTopLeft.y - currentItem.offset.y
+                                                    ).also { dragTranslationCache.lastTranslation = it }
+                                                } else {
+                                                    dragTranslationCache.lastTranslation
+                                                }
+                                            }
+                                            isSettling -> settleTranslation.value
+                                            else -> Offset.Zero
+                                        }
+                                        translationX = translation.x
+                                        translationY = translation.y
+                                        scaleX = dragScale
+                                        scaleY = dragScale
+                                        alpha = dragAlpha
                                     }
-                                },
-                                backgroundContent = {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Color.Transparent)
+                            ) {
+                                SwipeToDismissBox(
+                                    state = swipeState,
+                                    enableDismissFromStartToEnd = !isAnyDragActive,
+                                    enableDismissFromEndToStart = !isAnyDragActive,
+                                    gesturesEnabled = !isAnyDragActive,
+                                    onDismiss = { direction ->
+                                        if (!isAnyDragActive && direction != SwipeToDismissBoxValue.Settled) {
+                                            onCloseTab(tab.tabId)
+                                        }
+                                    },
+                                    backgroundContent = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(Color.Transparent)
+                                        )
+                                    }
+                                ) {
+                                    VisualTabPreviewCard(
+                                        tab = tab,
+                                        isActive = isActive,
+                                        shadowElevation = dragShadowElevation,
+                                        thumbnail = thumbnail,
+                                        favicon = favicon,
+                                        onSelect = {
+                                            if (!isAnyDragActive) {
+                                                onSelectTab(tab.tabId)
+                                            }
+                                        },
+                                        onClose = {
+                                            if (!isAnyDragActive) {
+                                                onCloseTab(tab.tabId)
+                                            }
+                                        }
                                     )
                                 }
-                            ) {
-                                VisualTabPreviewCard(
-                                    tab = tab,
-                                    isActive = isActive,
-                                    thumbnail = thumbnail,
-                                    favicon = favicon,
-                                    onSelect = { onSelectTab(tab.tabId) },
-                                    onClose = { onCloseTab(tab.tabId) }
-                                )
                             }
                         }
 
                         if (totalBlockedAds > 0) {
                             item(
-                                key = "adblock_status_pill",
+                                key = ADBLOCK_STATUS_PILL_KEY,
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
                                 Box(
@@ -603,7 +924,8 @@ private fun VisualTabPreviewCard(
     thumbnail: Bitmap?,
     favicon: Bitmap?,
     onSelect: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    shadowElevation: Dp = 0.dp
 ) {
     val accentColor = if (tab.isPrivate) {
         SdmTheme.colors.warning
@@ -636,7 +958,7 @@ private fun VisualTabPreviewCard(
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = cardBorder,
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        shadowElevation = shadowElevation
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             // Card Header (40.dp): Favicon + 1-line title + '×' close button
