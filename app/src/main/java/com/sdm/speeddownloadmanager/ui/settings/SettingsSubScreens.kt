@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
@@ -299,7 +301,7 @@ fun ConnectionsSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                color = SdmTheme.dividerColor
                             )
 
                             FlowRow(
@@ -421,7 +423,7 @@ fun ConnectionsSettingsScreen(
                             )
 
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                color = SdmTheme.dividerColor
                             )
 
                             NumericStepperRow(
@@ -963,19 +965,23 @@ private fun DohSettingsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Dns,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = stringResource(R.string.settings_doh_title),
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = stringResource(R.string.settings_doh_desc),
@@ -1007,12 +1013,9 @@ private fun DohSettingsCard(
                     ExposedDropdownMenu(
                         expanded = menuExpanded,
                         onDismissRequest = { menuExpanded = false },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
+                        border = SdmTheme.cardBorder
                     ) {
                         DohMode.entries.forEach { mode ->
                             val isSelected = selectedMode == mode
@@ -1103,7 +1106,10 @@ private fun DohSettingsCard(
                                     onSaveDohConfig(candidate)
                                 }
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Text(stringResource(R.string.settings_doh_save_button))
                         }
@@ -1111,17 +1117,31 @@ private fun DohSettingsCard(
                 }
 
                 AnimatedVisibility(visible = isCustomProxyActive) {
-                    Surface(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.settings_doh_proxy_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                        )
+                        HorizontalDivider(color = SdmTheme.dividerColor)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_doh_proxy_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -1370,6 +1390,7 @@ fun BrowserPrivacySettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 56.dp)
                             .clickable(onClick = onOpenAdBlockManagement)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1378,7 +1399,7 @@ fun BrowserPrivacySettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(
@@ -1452,12 +1473,12 @@ fun BrowserPrivacySettingsScreen(
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -1478,7 +1499,10 @@ fun BrowserPrivacySettingsScreen(
                             }
                         }
                         if (sortedWhitelist.isNotEmpty()) {
-                            TextButton(onClick = onClearWhitelist) {
+                            TextButton(
+                                onClick = onClearWhitelist,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
                                 Text(stringResource(R.string.settings_whitelist_clear_all))
                             }
                         }
@@ -1492,14 +1516,8 @@ fun BrowserPrivacySettingsScreen(
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                         )
                     } else {
-                        sortedWhitelist.forEachIndexed { index, domain ->
-                            if (index > 0) {
-                                SettingsGroupDivider()
-                            } else {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                )
-                            }
+                        sortedWhitelist.forEach { domain ->
+                            SettingsGroupDivider()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

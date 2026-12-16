@@ -112,10 +112,7 @@ fun SettingsSubPageTopBar(
                     modifier = Modifier.size(40.dp),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                    )
+                    border = SdmTheme.cardBorder
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -166,15 +163,15 @@ fun SettingsGroupCard(
         targetValue = if (isHighlighted) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            SdmTheme.colors.hairlineBorder
         },
-        animationSpec = tween(durationMillis = 320),
+        animationSpec = tween(durationMillis = 220),
         label = "settings_group_card_border"
     )
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             width = if (isHighlighted) 1.5.dp else 1.dp,
@@ -200,7 +197,7 @@ fun SettingsGroupDivider(
             start = if (insetStart) 68.dp else 16.dp,
             end = 16.dp
         ),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+        color = SdmTheme.dividerColor
     )
 }
 
@@ -211,7 +208,7 @@ fun SettingsHubRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     showWarningDot: Boolean = false,
     trailingText: String? = null,
     showChevron: Boolean = true,
@@ -291,7 +288,7 @@ fun SettingsHubRow(
                     Icon(
                         imageVector = Icons.Rounded.ChevronRight,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -317,7 +314,7 @@ fun SettingSwitchRow(
         } else {
             Color.Transparent
         },
-        animationSpec = tween(durationMillis = 320),
+        animationSpec = tween(durationMillis = 220),
         label = "setting_switch_row_bg"
     )
     val contentAlpha = if (enabled) 1f else 0.38f
@@ -325,6 +322,7 @@ fun SettingSwitchRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .background(bgColor)
             .clickable(
                 enabled = enabled,
@@ -346,7 +344,7 @@ fun SettingSwitchRow(
                 Icon(
                     imageVector = leadingIcon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
                     modifier = Modifier.size(20.dp)
                 )
             }

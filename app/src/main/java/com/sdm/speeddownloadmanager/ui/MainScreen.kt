@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -81,6 +80,7 @@ import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
+import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -497,12 +497,9 @@ private fun FloatingSdmNavigationBar(
             .widthIn(min = 264.dp, max = 312.dp)
             .fillMaxWidth(),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        ),
-        shadowElevation = 8.dp
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = SdmTheme.cardBorder,
+        shadowElevation = 0.dp
     ) {
         Row(
             modifier = Modifier

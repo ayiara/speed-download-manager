@@ -39,7 +39,9 @@ data class SdmExtendedColors(
     val segmentTrack: Color,
     val switchUncheckedTrack: Color,
     val switchUncheckedThumb: Color,
-    val switchUncheckedBorder: Color
+    val switchUncheckedBorder: Color,
+    val hairlineBorder: Color,
+    val subtleDivider: Color
 )
 
 private val DarkExtendedColors = SdmExtendedColors(
@@ -52,14 +54,18 @@ private val DarkExtendedColors = SdmExtendedColors(
     segmentTrack = DarkSegmentTrack,
     switchUncheckedTrack = DarkSwitchUncheckedTrack,
     switchUncheckedThumb = DarkSwitchUncheckedThumb,
-    switchUncheckedBorder = DarkSwitchUncheckedBorder
+    switchUncheckedBorder = DarkSwitchUncheckedBorder,
+    hairlineBorder = Color.White.copy(alpha = 0.11f),
+    subtleDivider = Color.White.copy(alpha = 0.08f)
 )
 
 private val AmoledExtendedColors = DarkExtendedColors.copy(
     segmentTrack = AmoledSegmentTrack,
     switchUncheckedTrack = AmoledSwitchUncheckedTrack,
     switchUncheckedThumb = AmoledSwitchUncheckedThumb,
-    switchUncheckedBorder = AmoledSwitchUncheckedBorder
+    switchUncheckedBorder = AmoledSwitchUncheckedBorder,
+    hairlineBorder = Color.White.copy(alpha = 0.12f),
+    subtleDivider = Color.White.copy(alpha = 0.09f)
 )
 
 private val LightExtendedColors = SdmExtendedColors(
@@ -72,7 +78,9 @@ private val LightExtendedColors = SdmExtendedColors(
     segmentTrack = LightSegmentTrack,
     switchUncheckedTrack = LightSwitchUncheckedTrack,
     switchUncheckedThumb = LightSwitchUncheckedThumb,
-    switchUncheckedBorder = LightSwitchUncheckedBorder
+    switchUncheckedBorder = LightSwitchUncheckedBorder,
+    hairlineBorder = LightOutlineVariant.copy(alpha = 0.85f),
+    subtleDivider = LightOutlineVariant.copy(alpha = 0.65f)
 )
 
 val LocalSdmColors = staticCompositionLocalOf { LightExtendedColors }
@@ -87,8 +95,13 @@ object SdmTheme {
         @Composable
         get() = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            color = colors.hairlineBorder
         )
+
+    val dividerColor: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = colors.subtleDivider
 
     @Composable
     fun switchColors(): SwitchColors {

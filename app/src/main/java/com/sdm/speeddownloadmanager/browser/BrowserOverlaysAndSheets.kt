@@ -214,17 +214,17 @@ fun BrowserTopAddressBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Spacious Address Pill: [AdBlock Shield] [Domain / URL] [Reload/Stop]
                 Surface(
                     onClick = onAddressBarClick,
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp),
-                    shape = RoundedCornerShape(21.dp),
+                        .height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = if (isPrivate) {
                         SdmTheme.colors.warningContainer.copy(alpha = 0.45f)
                     } else {
@@ -233,21 +233,21 @@ fun BrowserTopAddressBar(
                     border = if (isPrivate) {
                         BorderStroke(1.dp, privateAccent.copy(alpha = 0.55f))
                     } else {
-                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        SdmTheme.cardBorder
                     }
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 4.dp, end = 4.dp),
+                            .padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (!isNewTabPage) {
-                            // Compact HTTPS / AdBlock Shield Button (Tap for Quick Site Shield & Whitelist)
+                            // HTTPS / AdBlock Shield Button (44dp+ touch target for Quick Site Shield & Whitelist)
                             IconButton(
                                 onClick = onShieldClick,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     val shieldIcon = when {
@@ -325,7 +325,7 @@ fun BrowserTopAddressBar(
                         if (!isNewTabPage) {
                             IconButton(
                                 onClick = onReloadOrStopClick,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -345,12 +345,12 @@ fun BrowserTopAddressBar(
                 }
 
                 if (!isNewTabPage) {
-                    // Dedicated Media & Files Grabber Button (CloudDownload icon + Electric Cyan badge + pulse)
+                    // Dedicated Media & Files Grabber Button (48dp touch target + primary badge + subtle pulse)
                     val hasDetectedMedia = detectedMediaCount > 0
                     Surface(
                         onClick = onMediaGrabberClick,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .graphicsLayer {
                                 scaleX = mediaPulseScale.value
                                 scaleY = mediaPulseScale.value
@@ -408,7 +408,7 @@ fun BrowserTopAddressBar(
                     )
                     IconButton(
                         onClick = onOpenGridMenu,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
@@ -431,8 +431,8 @@ fun BrowserTopAddressBar(
                 )
             } else {
                 HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    thickness = 1.dp,
+                    color = SdmTheme.dividerColor
                 )
             }
         }
@@ -451,11 +451,13 @@ private fun TabCounterChip(
     } else {
         Color.Transparent
     }
+    val tabsDescription = stringResource(R.string.cd_browser_tabs, tabCount)
     Box(
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = tabsDescription },
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -928,7 +930,7 @@ fun BrowserBottomToolbar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                color = SdmTheme.dividerColor
             )
             Row(
                 modifier = Modifier
@@ -1177,7 +1179,7 @@ fun FindInPageBar(
                 IconButton(
                     onClick = onFindPrev,
                     enabled = totalMatches > 0,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -1189,7 +1191,7 @@ fun FindInPageBar(
                 IconButton(
                     onClick = onFindNext,
                     enabled = totalMatches > 0,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -1200,7 +1202,7 @@ fun FindInPageBar(
 
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1209,7 +1211,7 @@ fun FindInPageBar(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp)
+            HorizontalDivider(thickness = 1.dp, color = SdmTheme.dividerColor)
         }
     }
 }

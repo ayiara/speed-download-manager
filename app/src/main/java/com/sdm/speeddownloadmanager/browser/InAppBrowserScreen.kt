@@ -2609,13 +2609,21 @@ private fun RendererCrashedOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = onGoHome) {
+                        OutlinedButton(
+                            onClick = onGoHome,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
                             Text(text = stringResource(R.string.browser_grid_home))
                         }
-                        Button(onClick = onReload) {
+                        Button(
+                            onClick = onReload,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = null,
@@ -2755,7 +2763,7 @@ internal fun BrowserPageErrorOverlay(
                         Text(
                             text = stringResource(R.string.browser_error_code_label, diagnosticCode),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
@@ -2765,13 +2773,16 @@ internal fun BrowserPageErrorOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = onGoBack,
                             enabled = canGoBack,
-                            modifier = Modifier.testTag(BROWSER_ERROR_BACK_BUTTON_TEST_TAG)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BROWSER_ERROR_BACK_BUTTON_TEST_TAG),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -2783,7 +2794,10 @@ internal fun BrowserPageErrorOverlay(
                         }
                         Button(
                             onClick = onRetry,
-                            modifier = Modifier.testTag(BROWSER_ERROR_RETRY_BUTTON_TEST_TAG)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BROWSER_ERROR_RETRY_BUTTON_TEST_TAG),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -3021,7 +3035,7 @@ private fun QuickShortcutPill(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.heightIn(min = 44.dp)
+        modifier = Modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -3113,15 +3127,15 @@ private fun BrowserCompactSnackbar(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = SdmTheme.cardBorder,
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.widthIn(max = 360.dp)
     ) {
         Row(
             modifier = Modifier.padding(
-                start = 14.dp,
-                end = if (actionLabel != null) 6.dp else 14.dp,
-                top = if (actionLabel != null) 4.dp else 9.dp,
-                bottom = if (actionLabel != null) 4.dp else 9.dp
+                start = 16.dp,
+                end = if (actionLabel != null) 8.dp else 16.dp,
+                top = if (actionLabel != null) 4.dp else 12.dp,
+                bottom = if (actionLabel != null) 4.dp else 12.dp
             ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -3137,8 +3151,8 @@ private fun BrowserCompactSnackbar(
             if (actionLabel != null) {
                 TextButton(
                     onClick = onActionClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.heightIn(min = 32.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Text(
                         text = actionLabel,

@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -212,7 +215,10 @@ fun AdBlockManagementScreen(
                             FilledTonalButton(
                                 onClick = { showAddSubDialog = true },
                                 enabled = !uiState.isAdBlockBusy,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -230,7 +236,10 @@ fun AdBlockManagementScreen(
                             OutlinedButton(
                                 onClick = onRefreshAllSubscriptions,
                                 enabled = !uiState.isAdBlockBusy && settings.adBlockerSubscriptions.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 if (uiState.isAdBlockBusy) {
                                     CircularProgressIndicator(
@@ -774,7 +783,7 @@ internal fun AdBlockFilterListsCard(
             Icon(
                 imageVector = Icons.Rounded.Shield,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
             Column(
@@ -784,7 +793,8 @@ internal fun AdBlockFilterListsCard(
                 Text(
                     text = stringResource(R.string.settings_adblock_filter_lists_title),
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = summaryText,
@@ -796,9 +806,7 @@ internal fun AdBlockFilterListsCard(
             }
         }
 
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        )
+        SettingsGroupDivider()
 
         AdBlockFilterListCatalog.ALL.forEachIndexed { index, preset ->
             if (index > 0) {
@@ -817,6 +825,11 @@ internal fun AdBlockFilterListsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(
+                        role = Role.Switch,
+                        onClick = { onToggleList(preset.id, !isEnabled) }
+                    )
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -831,8 +844,9 @@ internal fun AdBlockFilterListsCard(
                     ) {
                         Text(
                             text = preset.name,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyLarge,
                             fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -843,7 +857,7 @@ internal fun AdBlockFilterListsCard(
                                     numberFormatter.format(meta.ruleCount)
                                 ),
                                 style = MaterialTheme.typography.labelSmall.tabular(),
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                         }
@@ -855,27 +869,31 @@ internal fun AdBlockFilterListsCard(
                     )
                 }
 
+                Spacer(modifier = Modifier.width(4.dp))
+
                 Switch(
                     checked = isEnabled,
-                    onCheckedChange = { checked -> onToggleList(preset.id, checked) }
+                    onCheckedChange = { checked -> onToggleList(preset.id, checked) },
+                    colors = SdmTheme.switchColors()
                 )
             }
         }
 
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-        )
+        SettingsGroupDivider()
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             FilledTonalButton(
                 onClick = onUpdateLists,
                 enabled = !isSyncing && settings.enabledFilterLists.isNotEmpty(),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp)
             ) {
                 if (isSyncing) {
                     CircularProgressIndicator(
