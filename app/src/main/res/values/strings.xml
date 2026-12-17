@@ -64,6 +64,9 @@
 
     <string name="card_merging_video">Merging video…</string>
     <string name="card_merging_video_progress">Merging video… %1$d%%</string>
+    <string name="paired_stream_downloading">Downloading…</string>
+    <string name="paired_stream_merging">Merging video &amp; audio…</string>
+    <string name="paired_stream_exporting">Saving file…</string>
     <string name="card_connecting">Connecting…</string>
     <string name="card_loading_segments">Loading segments • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segments • %3$s</string>

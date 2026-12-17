@@ -64,6 +64,9 @@
 
     <string name="card_merging_video">Menggabungkan video…</string>
     <string name="card_merging_video_progress">Menggabungkan video… %1$d%%</string>
+    <string name="paired_stream_downloading">Mengunduh…</string>
+    <string name="paired_stream_merging">Menggabungkan video &amp; audio…</string>
+    <string name="paired_stream_exporting">Menyimpan file…</string>
     <string name="card_connecting">Menghubungkan…</string>
     <string name="card_loading_segments">Memuat segmen • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segmen • %3$s</string>

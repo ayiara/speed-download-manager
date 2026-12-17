@@ -85,6 +85,7 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.UpdateDownloadState
+import com.sdm.speeddownloadmanager.ui.components.ReleaseNotesText
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.ApkInstaller
@@ -679,17 +680,25 @@ private fun UpdateAvailableDialog(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
-                Text(
-                    text = update.changelog.ifBlank {
-                        stringResource(R.string.update_dialog_no_changelog)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 200.dp)
-                        .verticalScroll(rememberScrollState())
-                )
+                if (update.changelog.isBlank()) {
+                    Text(
+                        text = stringResource(R.string.update_dialog_no_changelog),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("update_dialog_release_notes")
+                    )
+                } else {
+                    ReleaseNotesText(
+                        markdown = update.changelog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("update_dialog_release_notes")
+                    )
+                }
 
                 when (downloadState) {
                     UpdateDownloadState.Idle -> Unit
