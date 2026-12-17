@@ -187,7 +187,11 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_adblock_manage_title,
         categoryTitleRes = R.string.settings_hub_browser_title,
         destination = SettingsDestination.ADBLOCK_FILTERS,
-        keywords = listOf("adblock", "adguard", "oisd", "dns", "filter", "list", "lists", "subscription", "easylist", "hosts", "rules", "aturan", "daftar", "blokir", "iklan")
+        keywords = listOf(
+            "adblock", "adguard", "oisd", "dns", "filter", "list", "lists",
+            "subscription", "langganan", "easylist", "hosts", "rules", "manual",
+            "custom", "kustom", "aturan", "daftar", "blokir", "iklan"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.ADBLOCK_WHITELIST,

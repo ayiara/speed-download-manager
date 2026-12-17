@@ -936,7 +936,13 @@
     <string name="browser_adblock_active_site_desc">Ketuk untuk menjeda AdBlock di situs ini dan muat ulang.</string>
 
     <string name="settings_adblock_manage_title">Kelola daftar filter &amp; whitelist</string>
-    <string name="settings_adblock_manage_desc">%1$d daftar filter · %2$d aturan kustom · %3$d di-whitelist</string>
+    <string name="settings_adblock_manage_desc">%1$s · %2$s · %3$s</string>
+    <string name="settings_adblock_summary_list_singular">%1$d daftar filter</string>
+    <string name="settings_adblock_summary_list_plural">%1$d daftar filter</string>
+    <string name="settings_adblock_summary_list_with_domains">%1$s (%2$s domain)</string>
+    <string name="settings_adblock_summary_rule_singular">%1$d aturan kustom</string>
+    <string name="settings_adblock_summary_rule_plural">%1$d aturan kustom</string>
+    <string name="settings_adblock_summary_whitelisted">%1$d di-whitelist</string>
     <string name="settings_adblock_builtin_section">Perlindungan bawaan</string>
     <string name="settings_adblock_builtin_title">Daftar filter bawaan</string>
     <string name="settings_adblock_builtin_status_active">Aktif · %1$d aturan bawaan</string>

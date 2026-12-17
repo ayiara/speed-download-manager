@@ -445,7 +445,10 @@ fun AdBlockManagementScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 if (sortedWhitelist.isNotEmpty()) {
-                                    TextButton(onClick = onClearWhitelist) {
+                                    TextButton(
+                                        onClick = onClearWhitelist,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
                                         Text(stringResource(R.string.settings_whitelist_clear_all))
                                     }
                                 }
@@ -714,7 +717,7 @@ private fun AddFilterSubscriptionDialog(
 }
 
 @Composable
-internal fun AdBlockFilterListsCard(
+private fun AdBlockFilterListsCard(
     settings: AppSettings,
     activeDomainCount: Int,
     isSyncing: Boolean,

@@ -438,23 +438,12 @@ fun SettingsRoute(
                                 BrowserPrivacySettingsScreen(
                                     settings = uiState.settings,
                                     subscribedBlockedDomainCount = uiState.subscribedBlockedDomainCount,
-                                    isFilterListsSyncing = uiState.isFilterListsSyncing,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onAdBlockerDefaultChange = viewModel::setAdBlockerDefaultEnabled,
                                     onOpenAdBlockManagement = {
                                         handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
-                                    },
-                                    onToggleFilterList = viewModel::setFilterListEnabled,
-                                    onUpdateFilterLists = {
-                                        viewModel.updateEnabledFilterLists(onShowMessage)
-                                    },
-                                    onRemoveWhitelistDomain = { domain ->
-                                        viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
-                                    },
-                                    onClearWhitelist = {
-                                        viewModel.clearAdBlockerWhitelist(onShowMessage)
                                     },
                                     onClipboardMonitorChange = viewModel::setClipboardMonitorEnabled,
                                     onSoundOnCompleteChange = viewModel::setSoundOnComplete

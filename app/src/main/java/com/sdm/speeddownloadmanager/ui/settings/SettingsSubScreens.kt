@@ -33,13 +33,11 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Shield
@@ -81,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -1321,20 +1321,17 @@ fun AppearanceLanguageSettingsScreen(
 fun BrowserPrivacySettingsScreen(
     settings: AppSettings,
     subscribedBlockedDomainCount: Int,
-    isFilterListsSyncing: Boolean,
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onAdBlockerDefaultChange: (Boolean) -> Unit,
     onOpenAdBlockManagement: () -> Unit,
-    onToggleFilterList: (id: String, enabled: Boolean) -> Unit,
-    onUpdateFilterLists: () -> Unit,
-    onRemoveWhitelistDomain: (String) -> Unit,
-    onClearWhitelist: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
     onSoundOnCompleteChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val listState = rememberLazyListState()
     var activeHighlight by remember { mutableStateOf(highlightKey) }
 
@@ -1345,8 +1342,6 @@ fun BrowserPrivacySettingsScreen(
                 SettingsHighlightKeys.ADBLOCK_DEFAULT,
                 SettingsHighlightKeys.CLIPBOARD,
                 SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
-                SettingsHighlightKeys.ADBLOCK_FILTERS -> 1
-                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 2
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1358,8 +1353,20 @@ fun BrowserPrivacySettingsScreen(
         }
     }
 
-    val sortedWhitelist = remember(settings.adBlockerWhitelistedDomains) {
-        settings.adBlockerWhitelistedDomains.sorted()
+    val adBlockSummary = remember(
+        configuration,
+        settings.enabledFilterLists,
+        settings.filterListMetadata,
+        settings.adBlockerSubscriptions,
+        settings.adBlockerManualRules,
+        settings.adBlockerWhitelistedDomains,
+        subscribedBlockedDomainCount
+    ) {
+        AdBlockSummaryFormatter.formatSummary(
+            context = context,
+            settings = settings,
+            subscribedBlockedDomainCount = subscribedBlockedDomainCount
+        )
     }
 
     SettingsSubPageScaffold(
@@ -1412,12 +1419,7 @@ fun BrowserPrivacySettingsScreen(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = stringResource(
-                                    R.string.settings_adblock_manage_desc,
-                                    settings.adBlockerSubscriptions.size,
-                                    settings.adBlockerManualRules.size,
-                                    settings.adBlockerWhitelistedDomains.size
-                                ),
+                                text = adBlockSummary,
                                 style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1448,114 +1450,6 @@ fun BrowserPrivacySettingsScreen(
                         onCheckedChange = onSoundOnCompleteChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.NOTIFICATION_SOUND
                     )
-                }
-            }
-
-            // Curated Updatable AdBlock Filter Lists Card
-            item(key = "browser_adblock_filter_lists") {
-                AdBlockFilterListsCard(
-                    settings = settings,
-                    activeDomainCount = subscribedBlockedDomainCount,
-                    isSyncing = isFilterListsSyncing,
-                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_FILTERS,
-                    onToggleList = onToggleFilterList,
-                    onUpdateLists = onUpdateFilterLists
-                )
-            }
-
-            // AdBlock Whitelist Management Card
-            item(key = SettingsHighlightKeys.ADBLOCK_WHITELIST) {
-                SettingsGroupCard(
-                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_WHITELIST
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_whitelist_title),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (sortedWhitelist.isNotEmpty()) {
-                                Text(
-                                    text = stringResource(
-                                        R.string.settings_whitelist_subtitle_count,
-                                        sortedWhitelist.size
-                                    ),
-                                    style = MaterialTheme.typography.bodySmall.tabular(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (sortedWhitelist.isNotEmpty()) {
-                            TextButton(
-                                onClick = onClearWhitelist,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(stringResource(R.string.settings_whitelist_clear_all))
-                            }
-                        }
-                    }
-
-                    if (sortedWhitelist.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.settings_whitelist_empty),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
-                        )
-                    } else {
-                        sortedWhitelist.forEach { domain ->
-                            SettingsGroupDivider()
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Public,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = domain,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { onRemoveWhitelistDomain(domain) }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(
-                                            R.string.cd_remove_whitelist_domain,
-                                            domain
-                                        ),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                    }
                 }
             }
 
