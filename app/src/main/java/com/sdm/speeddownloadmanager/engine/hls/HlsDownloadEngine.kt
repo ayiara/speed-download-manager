@@ -11,6 +11,7 @@ import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.engine.BandwidthLimiter
+import com.sdm.speeddownloadmanager.engine.ClaimedWorkItem
 import com.sdm.speeddownloadmanager.engine.ConnectionLimitException
 import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
 import com.sdm.speeddownloadmanager.engine.DirectMuxExportRequest
@@ -29,6 +30,7 @@ import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
@@ -37,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +53,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
@@ -301,31 +305,21 @@ class HlsDownloadEngine(
                     }
 
                     try {
-                        SegmentWorkStealingScheduler.runContinuousPool(
+                        runAdaptiveSegmentPool(
                             scheduler = scheduler,
-                            activeThreadsAtomic = activeThreadsAtomic
-                        ) { _, claimed ->
-                            val nextSegment = claimed.item
-                            val downloadedBytes = downloadSegmentWithRetry(
-                                sessionClient = sessionClient,
-                                taskId = taskId,
-                                segment = nextSegment,
-                                cookie = initialTask.cookie,
-                                referer = initialTask.referer,
-                                userAgent = initialTask.userAgent,
-                                customHeaders = customHeaders,
-                                keyCache = keyCache,
-                                keyFetchMutex = keyFetchMutex,
-                                totalDownloadedAtomic = totalDownloadedAtomic
-                            )
-                            repository.markHlsSegmentCompleted(
-                                segmentId = nextSegment.id,
-                                downloadedBytes = downloadedBytes,
-                                isCompleted = true
-                            )
-                            segmentCompletionMap[nextSegment.id] = true
-                            completedSegmentsAtomic.incrementAndGet()
-                        }
+                            activeThreadsAtomic = activeThreadsAtomic,
+                            taskId = taskId,
+                            sessionClient = sessionClient,
+                            cookie = initialTask.cookie,
+                            referer = initialTask.referer,
+                            userAgent = initialTask.userAgent,
+                            customHeaders = customHeaders,
+                            keyCache = keyCache,
+                            keyFetchMutex = keyFetchMutex,
+                            totalDownloadedAtomic = totalDownloadedAtomic,
+                            segmentCompletionMap = segmentCompletionMap,
+                            completedSegmentsAtomic = completedSegmentsAtomic
+                        )
                     } finally {
                         tickerJob.cancel()
                     }
@@ -933,6 +927,10 @@ class HlsDownloadEngine(
                 throw e
             } catch (e: NonRetryableDownloadException) {
                 throw e
+            } catch (e: RateLimitedResponseException) {
+                // Propagate HTTP 429/503 directly to the adaptive worker pool so it uses the
+                // shared task-wide cooldown, dynamic concurrency step-down, and dedicated retry budget.
+                throw e
             } catch (e: Throwable) {
                 StorageSpaceGuard.rethrowIfNoSpace(context, e)
                 lastError = e
@@ -1012,7 +1010,8 @@ class HlsDownloadEngine(
                 currentCoroutineContext().ensureActive()
                 validateHttpResponse(
                     response.code,
-                    localizedString(R.string.error_hls_segment_label, segment.segmentIndex + 1)
+                    localizedString(R.string.error_hls_segment_label, segment.segmentIndex + 1),
+                    response.header("Retry-After")
                 )
 
                 if (rangeLength != null && response.code == 200) {
@@ -1118,6 +1117,7 @@ class HlsDownloadEngine(
         customHeaders: Map<String, String> = emptyMap()
     ) {
         var attempt = 0
+        var rateLimitAttempt = 0
         var lastError: Throwable? = null
         val rangeLength = byteRangeLength?.takeIf { it > 0L }
         val rangeOffset = byteRangeOffset ?: 0L
@@ -1147,7 +1147,8 @@ class HlsDownloadEngine(
                     currentCoroutineContext().ensureActive()
                     validateHttpResponse(
                         response.code,
-                        localizedString(R.string.error_hls_init_segment_label)
+                        localizedString(R.string.error_hls_init_segment_label),
+                        response.header("Retry-After")
                     )
                     if (rangeLength != null && response.code == 200) {
                         val contentLength = response.header("Content-Length")?.toLongOrNull()
@@ -1190,6 +1191,14 @@ class HlsDownloadEngine(
             } catch (e: NonRetryableDownloadException) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }
                 throw e
+            } catch (e: RateLimitedResponseException) {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+                rateLimitAttempt++
+                if (rateLimitAttempt > MAX_RATE_LIMIT_RETRIES) {
+                    throw ConnectionLimitException(e.userMessage, e)
+                }
+                val backoffMs = e.retryAfterMs ?: computeRateLimitBackoffMs(rateLimitAttempt)
+                delay(backoffMs)
             } catch (e: Throwable) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }
                 StorageSpaceGuard.rethrowIfNoSpace(context, e)
@@ -1242,7 +1251,8 @@ class HlsDownloadEngine(
                         currentCoroutineContext().ensureActive()
                         validateHttpResponse(
                             response.code,
-                            localizedString(R.string.error_hls_aes_key_label)
+                            localizedString(R.string.error_hls_aes_key_label),
+                            response.header("Retry-After")
                         )
                         response.body?.bytes()
                             ?: throw IOException(localizedString(R.string.error_hls_aes_key_empty))
@@ -1257,6 +1267,8 @@ class HlsDownloadEngine(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: NonRetryableDownloadException) {
+                    throw e
+                } catch (e: RateLimitedResponseException) {
                     throw e
                 } catch (e: Throwable) {
                     lastError = e
@@ -1312,7 +1324,137 @@ class HlsDownloadEngine(
         return "$base.$extension"
     }
 
-    private fun validateHttpResponse(code: Int, contextLabel: String) {
+    private suspend fun runAdaptiveSegmentPool(
+        scheduler: SegmentWorkStealingScheduler<HlsSegmentEntity>,
+        activeThreadsAtomic: AtomicInteger,
+        taskId: Long,
+        sessionClient: OkHttpClient,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        customHeaders: Map<String, String>,
+        keyCache: ConcurrentHashMap<String, ByteArray>,
+        keyFetchMutex: Mutex,
+        totalDownloadedAtomic: AtomicLong,
+        segmentCompletionMap: ConcurrentHashMap<Long, Boolean>,
+        completedSegmentsAtomic: AtomicInteger
+    ) = coroutineScope {
+        val workerCount = scheduler.recommendedWorkerCount()
+        if (workerCount <= 0) return@coroutineScope
+
+        val rateLimiter = AdaptiveRateLimitController(maxThreads = workerCount)
+        val rateLimitRetryCounts = ConcurrentHashMap<Long, AtomicInteger>()
+        val staggerStepMs = if (workerCount > STAGGER_WORKER_THRESHOLD) {
+            WORKER_START_STAGGER_MS
+        } else {
+            0L
+        }
+
+        val workers = List(workerCount) { workerIndex ->
+            launch(Dispatchers.IO) {
+                if (staggerStepMs > 0L && workerIndex > 0) {
+                    delay(workerIndex * staggerStepMs)
+                }
+
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    rateLimiter.awaitCooldown()
+                    rateLimiter.acquirePermit()
+
+                    var permitReleased = false
+                    var claimed: ClaimedWorkItem<HlsSegmentEntity>? = null
+                    var countedActive = false
+                    try {
+                        // Re-check cooldown after acquiring a permit so workers never fire HTTP
+                        // requests while another worker just triggered a task-wide backoff.
+                        val remainingCooldown = rateLimiter.remainingCooldownMs()
+                        if (remainingCooldown > 0L) {
+                            rateLimiter.releasePermit()
+                            permitReleased = true
+                            delay(remainingCooldown)
+                            continue
+                        }
+
+                        claimed = scheduler.claimNext(workerIndex)
+                        if (claimed == null) {
+                            break
+                        }
+
+                        activeThreadsAtomic.incrementAndGet()
+                        countedActive = true
+
+                        val nextSegment = claimed.item
+                        val downloadedBytes = downloadSegmentWithRetry(
+                            sessionClient = sessionClient,
+                            taskId = taskId,
+                            segment = nextSegment,
+                            cookie = cookie,
+                            referer = referer,
+                            userAgent = userAgent,
+                            customHeaders = customHeaders,
+                            keyCache = keyCache,
+                            keyFetchMutex = keyFetchMutex,
+                            totalDownloadedAtomic = totalDownloadedAtomic
+                        )
+
+                        repository.markHlsSegmentCompleted(
+                            segmentId = nextSegment.id,
+                            downloadedBytes = downloadedBytes,
+                            isCompleted = true
+                        )
+                        segmentCompletionMap[nextSegment.id] = true
+                        completedSegmentsAtomic.incrementAndGet()
+                        scheduler.markCompleted(claimed.partitionIndex)
+                        rateLimiter.onSegmentSuccess()
+                    } catch (e: CancellationException) {
+                        if (claimed != null) {
+                            scheduler.releaseInFlight(claimed.partitionIndex)
+                        }
+                        throw e
+                    } catch (e: RateLimitedResponseException) {
+                        val currentClaimed = claimed
+                        if (currentClaimed == null) {
+                            throw ConnectionLimitException(e.userMessage, e)
+                        }
+                        val retryCount = rateLimitRetryCounts
+                            .computeIfAbsent(currentClaimed.item.id) { AtomicInteger(0) }
+                            .incrementAndGet()
+                        if (retryCount > MAX_RATE_LIMIT_RETRIES) {
+                            scheduler.releaseInFlight(currentClaimed.partitionIndex)
+                            throw ConnectionLimitException(e.userMessage, e)
+                        }
+                        val backoffMs = rateLimiter.onRateLimited(e.retryAfterMs)
+                        scheduler.requeue(currentClaimed)
+                        AppLog.w(
+                            DEBUG_TAG,
+                            "HLS task #$taskId segmen #${currentClaimed.item.segmentIndex} HTTP ${e.httpCode} " +
+                                "(rate-limit retry $retryCount/$MAX_RATE_LIMIT_RETRIES): " +
+                                "concurrency->${rateLimiter.currentLimit}, cooldown=${backoffMs}ms"
+                        )
+                    } catch (e: Throwable) {
+                        if (claimed != null) {
+                            scheduler.releaseInFlight(claimed.partitionIndex)
+                        }
+                        throw e
+                    } finally {
+                        if (countedActive) {
+                            activeThreadsAtomic.decrementAndGet()
+                        }
+                        if (!permitReleased) {
+                            rateLimiter.releasePermit()
+                        }
+                    }
+                }
+            }
+        }
+        workers.joinAll()
+    }
+
+    private fun validateHttpResponse(
+        code: Int,
+        contextLabel: String,
+        retryAfterHeader: String? = null
+    ) {
         when {
             code in 200..299 -> return
             code == 401 || code == 403 || code == 404 || code == 410 -> {
@@ -1321,8 +1463,10 @@ class HlsDownloadEngine(
                 )
             }
             code == 429 || code == 503 -> {
-                throw ConnectionLimitException(
-                    localizedString(R.string.error_hls_http_rate_limited, code, contextLabel)
+                throw RateLimitedResponseException(
+                    httpCode = code,
+                    retryAfterMs = parseRetryAfterMs(retryAfterHeader),
+                    userMessage = localizedString(R.string.error_hls_http_rate_limited, code, contextLabel)
                 )
             }
             else -> {
@@ -1351,6 +1495,161 @@ class HlsDownloadEngine(
         return this
     }
 
+    private class RateLimitedResponseException(
+        val httpCode: Int,
+        val retryAfterMs: Long?,
+        val userMessage: String
+    ) : IOException(userMessage)
+
+    /**
+     * Per-task adaptive concurrency gate + shared cooldown controller for HTTP 429/503 responses.
+     *
+     * - Starts at [maxThreads] concurrent segment requests.
+     * - Halves concurrency (`8 -> 4 -> 2 -> 1`) on each new rate-limit episode so the download
+     *   settles cleanly below strict CDN per-IP connection ceilings without manual user edits.
+     * - Advances a shared task-wide cooldown timestamp atomically (`maxOf(existing, now + backoff)`)
+     *   honoring `Retry-After` (clamped 1s..30s) or bounded exponential backoff with jitter
+     *   (`1.5s -> 3s -> 6s -> 10s`, capped at `15s`).
+     * - Conservatively recovers `+1` concurrency only after [RECOVERY_CLEAN_STREAK] consecutive 2xx
+     *   segments without any rate-limit responses, capped at [maxThreads].
+     */
+    internal class AdaptiveRateLimitController(
+        private val maxThreads: Int,
+        clockMs: (() -> Long)? = null,
+        private val jitterProvider: (maxJitterExclusiveMs: Long) -> Long = { bound ->
+            if (bound <= 0L) 0L else ThreadLocalRandom.current().nextLong(0L, bound)
+        }
+    ) {
+        private val originNs = System.nanoTime()
+        private val monotonicClockMs: () -> Long = clockMs ?: { (System.nanoTime() - originNs) / 1_000_000L }
+
+        private val gateLock = Any()
+        private val stateLock = Any()
+
+        private var _currentLimit: Int = maxThreads.coerceAtLeast(1)
+        private var inFlight: Int = 0
+        private val waiters = ArrayDeque<CompletableDeferred<Unit>>()
+
+        val cooldownUntilMs = AtomicLong(Long.MIN_VALUE)
+        private val consecutiveRateLimits = AtomicInteger(0)
+        private val cleanSuccessStreak = AtomicInteger(0)
+        private var episodeCooldownUntilMs: Long = Long.MIN_VALUE
+
+        val currentLimit: Int
+            get() = synchronized(gateLock) { _currentLimit }
+
+        fun remainingCooldownMs(): Long {
+            val until = cooldownUntilMs.get()
+            if (until == Long.MIN_VALUE) return 0L
+            val remaining = until - monotonicClockMs()
+            return if (remaining > 0L) remaining else 0L
+        }
+
+        suspend fun awaitCooldown() {
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val remaining = remainingCooldownMs()
+                if (remaining <= 0L) return
+                delay(remaining)
+            }
+        }
+
+        suspend fun acquirePermit() {
+            currentCoroutineContext().ensureActive()
+            val deferred: CompletableDeferred<Unit> = synchronized(gateLock) {
+                if (inFlight < _currentLimit) {
+                    inFlight++
+                    return
+                }
+                CompletableDeferred<Unit>().also { waiters.addLast(it) }
+            }
+            try {
+                deferred.await()
+            } catch (e: CancellationException) {
+                val wasGranted = synchronized(gateLock) {
+                    !waiters.remove(deferred)
+                }
+                if (wasGranted) {
+                    releasePermit()
+                }
+                throw e
+            }
+        }
+
+        fun releasePermit() {
+            val toWake: CompletableDeferred<Unit>? = synchronized(gateLock) {
+                inFlight = (inFlight - 1).coerceAtLeast(0)
+                if (inFlight < _currentLimit && waiters.isNotEmpty()) {
+                    inFlight++
+                    waiters.removeFirst()
+                } else {
+                    null
+                }
+            }
+            toWake?.complete(Unit)
+        }
+
+        fun onRateLimited(retryAfterMs: Long?): Long {
+            val now = monotonicClockMs()
+            cleanSuccessStreak.set(0)
+
+            val effectiveBackoffMs: Long = synchronized(stateLock) {
+                val isNewEpisode = episodeCooldownUntilMs == Long.MIN_VALUE || now >= episodeCooldownUntilMs
+                val step = if (isNewEpisode) {
+                    synchronized(gateLock) {
+                        _currentLimit = maxOf(1, _currentLimit / 2)
+                    }
+                    consecutiveRateLimits.incrementAndGet()
+                } else {
+                    consecutiveRateLimits.get().coerceAtLeast(1)
+                }
+
+                val backoffMs = if (retryAfterMs != null) {
+                    retryAfterMs.coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS)
+                } else {
+                    computeRateLimitBackoffMs(step, jitterProvider)
+                }
+
+                val candidateUntil = now + backoffMs
+                if (episodeCooldownUntilMs == Long.MIN_VALUE || candidateUntil > episodeCooldownUntilMs) {
+                    episodeCooldownUntilMs = candidateUntil
+                }
+                backoffMs
+            }
+
+            val targetUntil = now + effectiveBackoffMs
+            cooldownUntilMs.accumulateAndGet(targetUntil) { existing, proposed ->
+                if (existing == Long.MIN_VALUE) proposed else maxOf(existing, proposed)
+            }
+            return effectiveBackoffMs
+        }
+
+        fun onSegmentSuccess() {
+            val streak = cleanSuccessStreak.incrementAndGet()
+            val limitSnapshot = currentLimit
+            if (streak >= maxOf(2, limitSnapshot)) {
+                consecutiveRateLimits.set(0)
+            }
+            if (streak >= RECOVERY_CLEAN_STREAK) {
+                val toWake: CompletableDeferred<Unit>? = synchronized(gateLock) {
+                    cleanSuccessStreak.set(0)
+                    if (_currentLimit < maxThreads) {
+                        _currentLimit++
+                        if (inFlight < _currentLimit && waiters.isNotEmpty()) {
+                            inFlight++
+                            waiters.removeFirst()
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+                toWake?.complete(Unit)
+            }
+        }
+    }
+
     private data class TrimmedSegmentSelection(
         val segments: List<HlsSegmentInfo>,
         val windowStartSec: Double,
@@ -1369,5 +1668,37 @@ class HlsDownloadEngine(
         private const val IO_BUFFER_SIZE = 16 * 1024 // 16 KB
         private const val RETRY_BASE_DELAY_MS = 1000L
         private const val AES_128_KEY_BYTES = 16
+
+        private const val STAGGER_WORKER_THRESHOLD = 4
+        private const val WORKER_START_STAGGER_MS = 50L
+        internal const val MAX_RATE_LIMIT_RETRIES = 8
+        internal const val RETRY_AFTER_MIN_MS = 1_000L
+        internal const val RETRY_AFTER_MAX_MS = 30_000L
+        internal const val MAX_EXPONENTIAL_BACKOFF_MS = 15_000L
+        internal const val RECOVERY_CLEAN_STREAK = 40
+
+        internal fun parseRetryAfterMs(headerValue: String?): Long? {
+            val raw = headerValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val seconds = raw.toLongOrNull() ?: return null
+            return (seconds * 1_000L).coerceIn(RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS)
+        }
+
+        internal fun computeRateLimitBackoffMs(
+            step: Int,
+            jitterProvider: (maxJitterExclusiveMs: Long) -> Long = { bound ->
+                if (bound <= 0L) 0L else ThreadLocalRandom.current().nextLong(0L, bound)
+            }
+        ): Long {
+            val baseMs = when (step.coerceAtLeast(1)) {
+                1 -> 1_500L
+                2 -> 3_000L
+                3 -> 6_000L
+                4 -> 10_000L
+                else -> MAX_EXPONENTIAL_BACKOFF_MS
+            }
+            val maxJitter = (baseMs / 5L).coerceAtLeast(1L)
+            val jitter = jitterProvider(maxJitter).coerceAtLeast(0L)
+            return (baseMs + jitter).coerceAtMost(MAX_EXPONENTIAL_BACKOFF_MS)
+        }
     }
 }

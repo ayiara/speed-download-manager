@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.net.http.SslError
@@ -14,6 +15,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
@@ -28,9 +30,12 @@ import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.UiThread
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -197,7 +202,71 @@ fun InAppBrowserScreen(
     val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
     val tabUserAgentByTab = remember { ConcurrentHashMap<String, String>() }
     val temporarilyAllowedUrlByTab = remember { ConcurrentHashMap<String, String>() }
+    val documentStartAntiPopunderController = remember {
+        AntiPopunderScript.createWebViewDocumentStartController()
+    }
     val lastExecutedLoadCommandId = remember { mutableLongStateOf(-1L) }
+    val thumbnailCaptureHandler = remember { Handler(Looper.getMainLooper()) }
+    val pendingThumbnailRunnables = remember { HashMap<String, Runnable>() }
+
+    fun cancelPendingThumbnailCapture(tabId: String) {
+        pendingThumbnailRunnables.remove(tabId)?.let(thumbnailCaptureHandler::removeCallbacks)
+    }
+
+    fun captureTabThumbnail(tab: BrowserTabState) {
+        if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return
+        val webView = webViewsByTabId[tab.tabId] ?: return
+        val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return
+        viewModel.tabPreviewCache.putThumbnail(
+            tabId = tab.tabId,
+            bitmap = snapshot,
+            isPrivate = tab.isPrivate
+        )
+    }
+
+    fun scheduleDebouncedThumbnailCapture(tabId: String, webView: WebView) {
+        cancelPendingThumbnailCapture(tabId)
+        val runnable = Runnable {
+            pendingThumbnailRunnables.remove(tabId)
+            val tab = viewModel.uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return@Runnable
+            if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return@Runnable
+            if (webViewsByTabId[tabId] !== webView) return@Runnable
+            val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return@Runnable
+            viewModel.tabPreviewCache.putThumbnail(
+                tabId = tabId,
+                bitmap = snapshot,
+                isPrivate = tab.isPrivate
+            )
+        }
+        pendingThumbnailRunnables[tabId] = runnable
+        thumbnailCaptureHandler.postDelayed(runnable, TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS)
+    }
+
+    fun openTabSwitcherWithCapture() {
+        captureTabThumbnail(activeTab)
+        viewModel.openTabSwitcher()
+    }
+
+    fun syncDocumentStartAntiPopunder(tabId: String, webView: WebView?, targetUrl: String?) {
+        if (webView == null) return
+        val effectiveUrl = targetUrl?.takeIf { it.isNotBlank() }
+            ?: webView.url?.takeIf { it.isNotBlank() }
+            ?: viewModel.pageUrlSnapshot(tabId)
+        val shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, effectiveUrl) &&
+            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(effectiveUrl)
+        documentStartAntiPopunderController.syncTab(
+            tabId = tabId,
+            target = webView,
+            shouldAttach = shouldAttach
+        )
+    }
+
+    fun syncAllDocumentStartAntiPopunder() {
+        for (tab in uiState.tabs) {
+            val wv = webViewsByTabId[tab.tabId] ?: continue
+            syncDocumentStartAntiPopunder(tab.tabId, wv, tab.url)
+        }
+    }
 
     // Focused Address Overlay state
     var isAddressOverlayOpen by remember { mutableStateOf(false) }
@@ -270,12 +339,19 @@ fun InAppBrowserScreen(
             !currentIsNewTabPage &&
             !currentIsRendererCrashed
         val activeId = currentActiveTabId
+        var pausedNormalWebView = false
         for ((id, wv) in webViewsByTabId) {
             if (shouldResumeActive && id == activeId) {
                 runCatching { wv.onResume() }
             } else {
                 runCatching { wv.onPause() }
+                if (webViewIsPrivateByTab[id] == false) {
+                    pausedNormalWebView = true
+                }
             }
+        }
+        if (pausedNormalWebView) {
+            runCatching { CookieManager.getInstance().flush() }
         }
     }
 
@@ -283,15 +359,18 @@ fun InAppBrowserScreen(
         // 1. Detach & destroy all private WebViews before deleting their Multi-Profile
         val privateTabIds = webViewIsPrivateByTab.filterValues { it }.keys.toList()
         for (pid in privateTabIds) {
+            cancelPendingThumbnailCapture(pid)
             webViewIsPrivateByTab.remove(pid)
             appliedDesktopModeByTab.remove(pid)
             appliedWebDarkModeByTab.remove(pid)
             tabUserAgentByTab.remove(pid)
             temporarilyAllowedUrlByTab.remove(pid)
+            documentStartAntiPopunderController.detachTab(pid)
             webViewsByTabId.remove(pid)?.let { wv ->
                 destroyWebViewSafely(wv)
             }
         }
+        viewModel.tabPreviewCache.clearPrivateTabs(privateTabIds)
 
         // 2. Wipe only the isolated private profile (NEVER touch default CookieManager/normal tabs)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -339,9 +418,16 @@ fun InAppBrowserScreen(
         }
     }
 
-    // Initialize feature-guarded ServiceWorkerControllerCompat once for Speed Browser
+    // Initialize feature-guarded ServiceWorkerControllerCompat and WebView DoH proxy once for Speed Browser
     LaunchedEffect(Unit) {
         SpeedBrowserServiceWorkerManager.ensureInitialized(context)
+        val appInstance = context.applicationContext as? com.sdm.speeddownloadmanager.SpeedDownloadApp
+        appInstance?.webViewDohProxyCoordinator?.syncNow()
+    }
+
+    // Sync document_start AntiPopunder ScriptHandlers whenever global AdBlock or site whitelist changes
+    LaunchedEffect(uiState.isAdBlockerEnabled, uiState.whitelistedDomains) {
+        syncAllDocumentStartAntiPopunder()
     }
 
     // Pause inactive WebViews when switching main tabs (Downloads/Settings) or switching browser tabs
@@ -450,12 +536,15 @@ fun InAppBrowserScreen(
             val hadNormalWebView = webViewIsPrivateByTab.values.any { !it }
             val hadPrivateWebView = webViewIsPrivateByTab.values.any { it }
             val allWebViews = webViewsByTabId.values.toList()
+            pendingThumbnailRunnables.values.forEach(thumbnailCaptureHandler::removeCallbacks)
+            pendingThumbnailRunnables.clear()
             webViewsByTabId.clear()
             webViewIsPrivateByTab.clear()
             appliedDesktopModeByTab.clear()
             appliedWebDarkModeByTab.clear()
             tabUserAgentByTab.clear()
             temporarilyAllowedUrlByTab.clear()
+            documentStartAntiPopunderController.detachAll()
             allWebViews.forEach { destroyWebViewSafely(it) }
             if (hadNormalWebView) {
                 runCatching { CookieManager.getInstance().flush() }
@@ -530,7 +619,7 @@ fun InAppBrowserScreen(
                             }
                         },
                         onMediaGrabberClick = viewModel::openDetectedSheet,
-                        onOpenTabSwitcher = viewModel::openTabSwitcher,
+                        onOpenTabSwitcher = ::openTabSwitcherWithCapture,
                         onOpenGridMenu = viewModel::openGridMenu
                     )
                 }
@@ -657,12 +746,14 @@ fun InAppBrowserScreen(
                                 container.post { exitFullscreenVideo(notifyCallback = true) }
                             }
                             for (removedId in removedIds) {
+                                cancelPendingThumbnailCapture(removedId)
                                 val removedWebView = webViewsByTabId.remove(removedId)
                                 webViewIsPrivateByTab.remove(removedId)
                                 appliedDesktopModeByTab.remove(removedId)
                                 appliedWebDarkModeByTab.remove(removedId)
                                 tabUserAgentByTab.remove(removedId)
                                 temporarilyAllowedUrlByTab.remove(removedId)
+                                documentStartAntiPopunderController.detachTab(removedId)
                                 if (removedWebView != null) {
                                     container.removeView(removedWebView)
                                     destroyWebViewSafely(removedWebView)
@@ -680,6 +771,7 @@ fun InAppBrowserScreen(
                                         viewModel = viewModel,
                                         tabUserAgentByTab = tabUserAgentByTab,
                                         temporarilyAllowedUrlByTab = temporarilyAllowedUrlByTab,
+                                        documentStartAntiPopunderController = documentStartAntiPopunderController,
                                         onDownloadIntercepted = { req ->
                                             if (currentReAuthTarget != null) {
                                                 currentOnReAuthCaptured(
@@ -701,7 +793,21 @@ fun InAppBrowserScreen(
                                         onHideFullscreen = {
                                             exitFullscreenVideo(notifyCallback = false)
                                         },
+                                        onPageFinishedForThumbnail = { finishedTabId, finishedWebView ->
+                                            scheduleDebouncedThumbnailCapture(finishedTabId, finishedWebView)
+                                        },
+                                        onFaviconReceived = { favTabId, icon ->
+                                            val scaled = TabPreviewCache.downscaleFavicon(icon)
+                                            if (scaled != null) {
+                                                viewModel.tabPreviewCache.putFavicon(
+                                                    tabId = favTabId,
+                                                    bitmap = scaled,
+                                                    isPrivate = tab.isPrivate
+                                                )
+                                            }
+                                        },
                                         onRenderProcessCrashed = { crashedTabId, crashedView ->
+                                            cancelPendingThumbnailCapture(crashedTabId)
                                             if (fullscreenCustomView != null &&
                                                 (fullscreenTabId == null || fullscreenTabId == crashedTabId)
                                             ) {
@@ -713,6 +819,7 @@ fun InAppBrowserScreen(
                                             appliedWebDarkModeByTab.remove(crashedTabId)
                                             tabUserAgentByTab.remove(crashedTabId)
                                             temporarilyAllowedUrlByTab.remove(crashedTabId)
+                                            documentStartAntiPopunderController.detachTab(crashedTabId)
                                             crashedView?.let { destroyWebViewSafely(it) }
                                             viewModel.onTabRenderProcessGone(crashedTabId)
                                         }
@@ -720,6 +827,7 @@ fun InAppBrowserScreen(
                                         webViewIsPrivateByTab[tab.tabId] = tab.isPrivate
                                         appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
                                         appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
+                                        syncDocumentStartAntiPopunder(tab.tabId, created, tab.url)
                                         applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
                                         container.addView(
                                             created,
@@ -743,6 +851,7 @@ fun InAppBrowserScreen(
                                     activeTab.url.isNotBlank() &&
                                     !hasMatchingPendingCommand
                                 ) {
+                                    syncDocumentStartAntiPopunder(activeTab.tabId, activeWebView, activeTab.url)
                                     activeWebView.loadUrl(activeTab.url)
                                 }
                             }
@@ -758,6 +867,11 @@ fun InAppBrowserScreen(
                                     if (pendingCommand.bypassAdBlockOnce) {
                                         temporarilyAllowedUrlByTab[pendingCommand.tabId] = pendingCommand.url
                                     }
+                                    syncDocumentStartAntiPopunder(
+                                        pendingCommand.tabId,
+                                        targetWebView,
+                                        pendingCommand.url
+                                    )
                                     targetWebView.loadUrl(pendingCommand.url)
                                 }
                                 val cmdId = pendingCommand.commandId
@@ -886,7 +1000,7 @@ fun InAppBrowserScreen(
                         onBackLongClick = { returnActiveTabToNewTab() },
                         onForwardClick = { webViewsByTabId[activeTab.tabId]?.goForward() },
                         onDownloadsClick = onOpenDownloadsTab,
-                        onTabsClick = viewModel::openTabSwitcher,
+                        onTabsClick = ::openTabSwitcherWithCapture,
                         onMenuClick = viewModel::openGridMenu
                     )
                 }
@@ -1010,6 +1124,46 @@ fun InAppBrowserScreen(
                     }
                 }
             }
+
+            // Full-Screen 2-Column Visual Tab Switcher Overlay
+            AnimatedVisibility(
+                visible = isVisible && uiState.isTabSwitcherVisible,
+                enter = fadeIn(animationSpec = tween(durationMillis = 200)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(durationMillis = 200)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 180)) +
+                    scaleOut(targetScale = 0.96f, animationSpec = tween(durationMillis = 180))
+            ) {
+                BrowserTabSwitcherOverlay(
+                    tabs = uiState.tabs,
+                    activeTabId = uiState.activeTabId,
+                    previewCache = viewModel.tabPreviewCache,
+                    initialShowPrivate = activeTab.isPrivate,
+                    onSelectTab = { targetTabId ->
+                        if (targetTabId != activeTab.tabId) {
+                            captureTabThumbnail(activeTab)
+                        }
+                        viewModel.selectTab(targetTabId)
+                    },
+                    onCloseTab = { tabIdToClose ->
+                        if (fullscreenCustomView != null) {
+                            exitFullscreenVideo(notifyCallback = true)
+                        }
+                        viewModel.closeTab(tabIdToClose)
+                    },
+                    onCreateNewTab = { isPrivate ->
+                        captureTabThumbnail(activeTab)
+                        viewModel.createNewTab(isPrivate = isPrivate)
+                    },
+                    onCloseAllTabsInSegment = { onlyPrivate ->
+                        if (fullscreenCustomView != null) {
+                            exitFullscreenVideo(notifyCallback = true)
+                        }
+                        viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
+                    },
+                    onReorderTab = viewModel::reorderTab,
+                    onDismiss = viewModel::closeTabSwitcher
+                )
+            }
         }
     }
 
@@ -1090,6 +1244,7 @@ fun InAppBrowserScreen(
             },
             onOpenInNewTab = { mediaUrl ->
                 viewModel.closeDetectedSheet()
+                captureTabThumbnail(activeTab)
                 viewModel.createNewTab(
                     initialUrl = mediaUrl,
                     switchToTab = true,
@@ -1100,7 +1255,10 @@ fun InAppBrowserScreen(
             onSheetOpened = {
                 val activeWebView = webViewsByTabId[activeTab.tabId]
                 val currentPageUrl = activeTab.url.takeIf { !activeTab.isNewTabPage && it.isNotBlank() }
-                if (activeWebView != null && !currentPageUrl.isNullOrBlank()) {
+                if (activeWebView != null &&
+                    !currentPageUrl.isNullOrBlank() &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(currentPageUrl)
+                ) {
                     val cookie = getCookieForTabUi(currentPageUrl, activeTab.isPrivate)
                     val ua = tabUserAgentByTab[activeTab.tabId]
                         ?: BrowserUserAgentProvider.getUserAgent(context, activeTab.isDesktopMode)
@@ -1129,6 +1287,7 @@ fun InAppBrowserScreen(
             blockedAdsCount = activeTab.blockedAdsCount,
             onToggleAdBlocker = {
                 viewModel.toggleAdBlocker()
+                syncAllDocumentStartAntiPopunder()
                 if (activeTab.pageError != null) {
                     viewModel.retryTabError(activeTab.tabId)
                 } else {
@@ -1139,6 +1298,11 @@ fun InAppBrowserScreen(
             onToggleWhitelist = {
                 viewModel.closeSiteShield()
                 viewModel.toggleCurrentSiteWhitelist {
+                    syncDocumentStartAntiPopunder(
+                        activeTab.tabId,
+                        webViewsByTabId[activeTab.tabId],
+                        activeTab.url
+                    )
                     if (activeTab.pageError != null) {
                         viewModel.retryTabError(activeTab.tabId)
                     } else {
@@ -1174,6 +1338,7 @@ fun InAppBrowserScreen(
                     onPeekZip(req.url, req.cookie, req.referer, req.userAgent, req.sourcePageUrl)
                 },
                 onOpenInNewTab = { url ->
+                    captureTabThumbnail(activeTab)
                     viewModel.createNewTab(
                         initialUrl = url,
                         switchToTab = true,
@@ -1217,9 +1382,15 @@ fun InAppBrowserScreen(
             isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
             isDesktopMode = activeTab.isDesktopMode,
             isWebDarkModeEnabled = uiState.isWebDarkModeEnabled,
-            onNewTab = { viewModel.createNewTab(isPrivate = false) },
+            onNewTab = {
+                captureTabThumbnail(activeTab)
+                viewModel.createNewTab(isPrivate = false)
+            },
             onGoHome = { returnActiveTabToNewTab() },
-            onNewPrivateTab = { viewModel.createNewTab(isPrivate = true) },
+            onNewPrivateTab = {
+                captureTabThumbnail(activeTab)
+                viewModel.createNewTab(isPrivate = true)
+            },
             onToggleBookmark = viewModel::toggleCurrentPageBookmark,
             onSharePage = {
                 if (!activeTab.isNewTabPage && activeTab.url.isNotBlank()) {
@@ -1228,6 +1399,7 @@ fun InAppBrowserScreen(
             },
             onToggleAdBlocker = {
                 viewModel.toggleAdBlocker()
+                syncAllDocumentStartAntiPopunder()
                 if (!activeTab.isNewTabPage) {
                     if (activeTab.pageError != null) {
                         viewModel.retryTabError(activeTab.tabId)
@@ -1239,6 +1411,11 @@ fun InAppBrowserScreen(
             },
             onToggleWhitelist = {
                 viewModel.toggleCurrentSiteWhitelist {
+                    syncDocumentStartAntiPopunder(
+                        activeTab.tabId,
+                        webViewsByTabId[activeTab.tabId],
+                        activeTab.url
+                    )
                     if (activeTab.pageError != null) {
                         viewModel.retryTabError(activeTab.tabId)
                     } else {
@@ -1258,30 +1435,6 @@ fun InAppBrowserScreen(
             onOpenHistory = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.HISTORY) },
             onOpenSettings = onOpenSettingsTab,
             onDismiss = viewModel::closeGridMenu
-        )
-    }
-
-    // Visual Card Tab Switcher BottomSheet
-    if (isVisible && uiState.isTabSwitcherVisible) {
-        VisualTabSwitcherBottomSheet(
-            tabs = uiState.tabs,
-            activeTabId = uiState.activeTabId,
-            initialShowPrivate = activeTab.isPrivate,
-            onSelectTab = viewModel::selectTab,
-            onCloseTab = { tabIdToClose ->
-                if (fullscreenCustomView != null) {
-                    exitFullscreenVideo(notifyCallback = true)
-                }
-                viewModel.closeTab(tabIdToClose)
-            },
-            onCreateNewTab = { isPrivate -> viewModel.createNewTab(isPrivate = isPrivate) },
-            onCloseAllTabsInSegment = { onlyPrivate ->
-                if (fullscreenCustomView != null) {
-                    exitFullscreenVideo(notifyCallback = true)
-                }
-                viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
-            },
-            onDismiss = viewModel::closeTabSwitcher
         )
     }
 
@@ -1314,10 +1467,13 @@ private fun createConfiguredWebView(
     viewModel: BrowserViewModel,
     tabUserAgentByTab: ConcurrentHashMap<String, String>,
     temporarilyAllowedUrlByTab: ConcurrentHashMap<String, String>,
+    documentStartAntiPopunderController: DocumentStartAntiPopunderController<WebView>,
     onDownloadIntercepted: (PrefilledDownloadRequest) -> Unit,
     onLongPressHitTest: (BrowserHitTestTarget) -> Unit,
     onShowFullscreen: (View, WebChromeClient.CustomViewCallback?) -> Unit,
     onHideFullscreen: () -> Unit,
+    onPageFinishedForThumbnail: (String, WebView) -> Unit,
+    onFaviconReceived: (String, Bitmap?) -> Unit,
     onRenderProcessCrashed: (String, WebView?) -> Unit
 ): WebView {
     return WebView(context).apply {
@@ -1368,6 +1524,7 @@ private fun createConfiguredWebView(
                     databaseEnabled = false
                 }
             }
+            BrowserUserAgentProvider.stripRequestedWithHeader(this)
         }
         tabUserAgentByTab[tabId] = applyDesktopModeSettings(this, isDesktopMode)
 
@@ -1387,6 +1544,12 @@ private fun createConfiguredWebView(
             defaultCookieManager.setAcceptCookie(true)
             defaultCookieManager.setAcceptThirdPartyCookies(this, true)
         }
+
+        // Counter-only JS bridge for in-page Anti-Popunder & Overlay Defuser shield badge updates
+        addJavascriptInterface(
+            AdBlockJsBridge(tabId = tabId, viewModel = viewModel),
+            AntiPopunderScript.JS_BRIDGE_NAME
+        )
 
         // Long-Press HitTestResult listener for 1DM+-style Link/Image Context BottomSheet
         setOnLongClickListener { view ->
@@ -1452,6 +1615,11 @@ private fun createConfiguredWebView(
                 viewModel.onTitleReceived(tabId, title)
             }
 
+            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
+                super.onReceivedIcon(view, icon)
+                onFaviconReceived(tabId, icon)
+            }
+
             override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                 if (view != null) {
                     onShowFullscreen(view, callback)
@@ -1499,14 +1667,16 @@ private fun createConfiguredWebView(
                 ) {
                     if (isAdBlockerEffective) {
                         viewModel.onAdBlocked(tabId)
+                        val initiatorHost = AdBlocker.extractHost(currentPageUrl) ?: currentPageUrl.ifBlank { "<unknown>" }
                         AppLog.d(
-                            DEBUG_TAG,
-                            "Smart Popup Blocker menolak popup pada tab $tabId " +
-                                "(gesture=$isUserGesture, hitType=$hitType, blockedAds=$tabBlockedAdsCount, burstDelta=${millisSinceLastPopup}ms)"
+                            ADBLOCK_DEBUG_TAG,
+                            "Blocked popup window [tab=$tabId, initiator=$initiatorHost, gesture=$isUserGesture, hitType=$hitType, hitExtra=${hitExtra ?: "<none>"}, blockedAds=$tabBlockedAdsCount, burstDelta=${millisSinceLastPopup}ms]"
                         )
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_popup_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                     }
                     return false
@@ -1536,6 +1706,7 @@ private fun createConfiguredWebView(
                         @Suppress("DEPRECATION")
                         allowUniversalAccessFromFileURLs = false
                         javaScriptCanOpenWindowsAutomatically = false
+                        BrowserUserAgentProvider.stripRequestedWithHeader(this)
                     }
                 }
                 val mainHandler = Handler(Looper.getMainLooper())
@@ -1692,9 +1863,35 @@ private fun createConfiguredWebView(
                     }
                 }
 
+                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+                val initiatorHost = AdBlocker.extractHost(currentPageUrl) ?: currentPageUrl.ifBlank { "<unknown>" }
+                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
+
+                fun notifyPageNativeRedirectBlocked() {
+                    if (isMainFrame && !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(currentPageUrl)) {
+                        view?.evaluateJavascript(AntiPopunderScript.NATIVE_REDIRECT_BLOCKED_CALLBACK_JS, null)
+                    }
+                }
+
                 if (scheme == "intent") {
+                    val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
+                    if (!isAdBlockerEffective) {
+                        if (safeFallback != null) {
+                            view?.loadUrl(safeFallback)
+                            return true
+                        }
+                        runCatching {
+                            val parsed = Intent.parseUri(targetUrl, Intent.URI_INTENT_SCHEME).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                                component = null
+                                selector = null
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(parsed)
+                        }
+                        return true
+                    }
                     if (hasGesture) {
-                        val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
                         if (safeFallback != null &&
                             !AdBlocker.isAdUrl(safeFallback) &&
                             !AdBlocker.isSpamRedirectUrl(safeFallback)
@@ -1706,22 +1903,51 @@ private fun createConfiguredWebView(
                     }
                     viewModel.onAdBlocked(tabId)
                     handleBlockedMainFrameNavigation()
-                    AppLog.d(DEBUG_TAG, "Redirect eksternal (intent) diblokir pada tab $tabId")
+                    notifyPageNativeRedirectBlocked()
+                    AppLog.d(
+                        ADBLOCK_DEBUG_TAG,
+                        "Blocked external intent redirect [tab=$tabId, initiator=$initiatorHost, target=$targetUrl, gesture=$hasGesture, mainFrame=$isMainFrame]"
+                    )
                     viewModel.showSnackbar(
                         message = context.getString(R.string.browser_external_redirect_blocked),
-                        isAdBlockNotice = true
+                        isAdBlockNotice = true,
+                        tabId = tabId,
+                        hostOrUrl = currentPageUrl
                     )
                     return true
                 }
 
                 if (scheme != "http" && scheme != "https") {
+                    if (!isAdBlockerEffective) {
+                        val isUnsafeLocalScheme = scheme == "javascript" ||
+                            scheme == "file" ||
+                            scheme == "content" ||
+                            scheme == "data" ||
+                            scheme == "blob"
+                        if (!isUnsafeLocalScheme) {
+                            runCatching {
+                                val externalIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(externalIntent)
+                            }
+                        }
+                        return true
+                    }
                     viewModel.onAdBlocked(tabId)
                     handleBlockedMainFrameNavigation()
-                    AppLog.d(DEBUG_TAG, "Skema non-HTTP(S) ($scheme) diblokir pada tab $tabId")
+                    notifyPageNativeRedirectBlocked()
+                    AppLog.d(
+                        ADBLOCK_DEBUG_TAG,
+                        "Blocked non-http(s) scheme redirect [tab=$tabId, scheme=$scheme, initiator=$initiatorHost, target=$targetUrl, gesture=$hasGesture, mainFrame=$isMainFrame]"
+                    )
                     if (isMainFrame) {
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_external_redirect_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                     }
                     return true
@@ -1730,17 +1956,28 @@ private fun createConfiguredWebView(
                 val allowedOnce = temporarilyAllowedUrlByTab[tabId]
                 if (allowedOnce != null && allowedOnce == targetUrl) {
                     temporarilyAllowedUrlByTab.remove(tabId)
+                    if (isMainFrame && view != null) {
+                        documentStartAntiPopunderController.syncTab(
+                            tabId = tabId,
+                            target = view,
+                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                                !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
+                        )
+                    }
                     return false
                 }
 
-                val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
                 val isProtectedMedia = AdBlocker.isProtectedMediaUrl(targetUrl)
-                val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(targetUrl)
+                val isSameSiteMainFrameNav = isMainFrame &&
+                    (currentPageUrl.isBlank() || !AdBlocker.isCrossDomainRedirect(currentPageUrl, targetUrl))
+                val isKnownAd = !isProtectedMedia && AdBlocker.isAdUrl(
+                    url = targetUrl,
+                    includeSubscribedLists = !isSameSiteMainFrameNav
+                )
                 val isSpamRedirect = !isProtectedMedia && AdBlocker.isSpamRedirectUrl(targetUrl)
                 val isSuspiciousPopunderRedirect = !isProtectedMedia &&
                     isRedirect &&
                     AdBlocker.isSuspiciousPopunderUrl(targetUrl, currentPageUrl)
-                val isAdBlockerEffective = viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)
 
                 // 1. Blokir URL iklan/spam/popunder SEBELUM memeriksa hasGesture (termasuk 302 redirect
                 //    ber-gestur maupun tautan iklan yang menyamar di balik google.*/url).
@@ -1751,22 +1988,33 @@ private fun createConfiguredWebView(
                     if (isAdBlockerEffective) {
                         viewModel.onAdBlocked(tabId)
                         handleBlockedMainFrameNavigation()
+                        notifyPageNativeRedirectBlocked()
                         AppLog.d(
-                            DEBUG_TAG,
-                            "Pengalihan iklan diblokir [$tabId] (ad=$isKnownAd, spam=$isSpamRedirect, popunder=$isSuspiciousPopunderRedirect, redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
+                            ADBLOCK_DEBUG_TAG,
+                            "Blocked ad/popunder redirect [tab=$tabId, initiator=$initiatorHost, target=$targetUrl, ad=$isKnownAd, spam=$isSpamRedirect, popunder=$isSuspiciousPopunderRedirect, redirect=$isRedirect, gesture=$hasGesture, mainFrame=$isMainFrame]"
                         )
                         viewModel.showSnackbar(
                             message = context.getString(R.string.browser_ad_redirect_blocked),
-                            isAdBlockNotice = true
+                            isAdBlockNotice = true,
+                            tabId = tabId,
+                            hostOrUrl = currentPageUrl
                         )
                         return true
+                    }
+                    if (isMainFrame && view != null) {
+                        documentStartAntiPopunderController.syncTab(
+                            tabId = tabId,
+                            target = view,
+                            shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                                !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
+                        )
                     }
                     return false
                 }
 
-                // 2. Evaluasi redirect lintas domain otomatis (tetap meloloskan klik ber-gestur,
-                //    mesin pencari tepercaya, pasangan domain sah, serta HTTP redirect awal dari
-                //    navigasi eksplisit pengguna seperti halaman blokir ISP atau portal jaringan).
+                // 2. Evaluasi redirect lintas domain otomatis + hijacked gesture cross-origin redirect
+                //    (tetap meloloskan klik tautan eksternal yang terlihat, mesin pencari tepercaya,
+                //    pasangan domain sah, OAuth, media terproteksi, serta HTTP redirect eksplisit).
                 val isUserInitiatedPendingRedirect = isMainFrame &&
                     isRedirect &&
                     viewModel.isUserInitiatedNavigationPending(tabId)
@@ -1779,15 +2027,28 @@ private fun createConfiguredWebView(
                     isForMainFrame = isMainFrame,
                     isRedirect = isRedirect
                 )
-
-                if (isMainFrame) {
-                    val shouldSuppressHistory = AdBlocker.shouldMarkGesturelessRedirect(
+                val hitResult = if (isMainFrame && hasGesture && !isRedirect) view?.hitTestResult else null
+                val isHijackedGestureRedirect = !isProtectedMedia &&
+                    AdBlocker.isHijackedGestureCrossDomainRedirect(
                         currentPageUrl = currentPageUrl,
                         targetUrl = targetUrl,
-                        hasGesture = effectiveHasGesture,
-                        isForMainFrame = true,
-                        isRedirect = isRedirect
+                        isForMainFrame = isMainFrame,
+                        hasGesture = hasGesture,
+                        isRedirect = isRedirect,
+                        hitTestType = hitResult?.type ?: WebView.HitTestResult.UNKNOWN_TYPE,
+                        hitTestExtra = hitResult?.extra,
+                        tabBlockedAdsCount = viewModel.blockedAdsCountSnapshot(tabId)
                     )
+
+                if (isMainFrame) {
+                    val shouldSuppressHistory = isHijackedGestureRedirect ||
+                        AdBlocker.shouldMarkGesturelessRedirect(
+                            currentPageUrl = currentPageUrl,
+                            targetUrl = targetUrl,
+                            hasGesture = effectiveHasGesture,
+                            isForMainFrame = true,
+                            isRedirect = isRedirect
+                        )
                     if (shouldSuppressHistory) {
                         viewModel.markGesturelessRedirect(tabId, targetUrl)
                     } else if (
@@ -1800,20 +2061,33 @@ private fun createConfiguredWebView(
                     }
                 }
 
-                if (isAdBlockerEffective && shouldBlock) {
+                if (isAdBlockerEffective && (shouldBlock || isHijackedGestureRedirect)) {
                     viewModel.onAdBlocked(tabId)
                     handleBlockedMainFrameNavigation()
+                    notifyPageNativeRedirectBlocked()
+                    val reason = if (isHijackedGestureRedirect) "hijacked_gesture" else "auto_cross_origin"
                     AppLog.d(
-                        DEBUG_TAG,
-                        "Pengalihan otomatis lintas domain diblokir [$tabId] (redirect=$isRedirect, gesture=$hasGesture): $targetUrl"
+                        ADBLOCK_DEBUG_TAG,
+                        "Blocked cross-origin redirect [tab=$tabId, reason=$reason, initiator=$initiatorHost, target=$targetUrl, redirect=$isRedirect, gesture=$hasGesture, hitType=${hitResult?.type ?: -1}]"
                     )
                     viewModel.showSnackbar(
                         message = context.getString(R.string.browser_ad_redirect_blocked),
                         actionLabel = context.getString(R.string.action_open),
                         actionUrl = targetUrl,
-                        isAdBlockNotice = true
+                        isAdBlockNotice = true,
+                        tabId = tabId,
+                        hostOrUrl = currentPageUrl
                     )
                     return true
+                }
+
+                if (isMainFrame && view != null) {
+                    documentStartAntiPopunderController.syncTab(
+                        tabId = tabId,
+                        target = view,
+                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, targetUrl) &&
+                            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(targetUrl)
+                    )
                 }
 
                 return false
@@ -1826,8 +2100,15 @@ private fun createConfiguredWebView(
             ) {
                 if (url.isNullOrBlank() || url.equals("about:blank", ignoreCase = true)) return
                 if (!viewModel.isAdBlockerEffectiveForTab(tabId, url)) return
+                if (AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)) return
                 if (AdBlocker.isCosmeticCleanerExcludedUrl(url)) return
 
+                // Fallback only when WebViewFeature.DOCUMENT_START_SCRIPT is unsupported or not attached.
+                if (!documentStartAntiPopunderController.isAttached(tabId, view) &&
+                    !AntiPopunderScript.shouldSkipForHost(url)
+                ) {
+                    view?.evaluateJavascript(AntiPopunderScript.getInjectionJs(), null)
+                }
                 view?.evaluateJavascript(AdBlocker.getCosmeticCssInjectionJs(), null)
                 if (includeHeuristicCleaner) {
                     view?.evaluateJavascript(AdBlocker.getCosmeticCleanerJs(), null)
@@ -1836,6 +2117,14 @@ private fun createConfiguredWebView(
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                if (view != null && !url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    documentStartAntiPopunderController.syncTab(
+                        tabId = tabId,
+                        target = view,
+                        shouldAttach = viewModel.isAdBlockerEffectiveForTab(tabId, url) &&
+                            !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
+                    )
+                }
                 viewModel.onPageStarted(
                     tabId = tabId,
                     url = url,
@@ -1858,7 +2147,8 @@ private fun createConfiguredWebView(
                     includeHeuristicCleaner = true
                 )
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true)
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
                 ) {
                     val pageCookie = getCookieForTabUi(url, isPrivate)
                     val pageUa = tabUserAgentByTab[tabId]
@@ -1878,6 +2168,12 @@ private fun createConfiguredWebView(
                     isWebDarkModeProvider()
                 ) {
                     view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+                if (view != null &&
+                    !url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    onPageFinishedForThumbnail(tabId, view)
                 }
             }
 
@@ -1899,7 +2195,8 @@ private fun createConfiguredWebView(
                     runCatching { CookieManager.getInstance().flush() }
                 }
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true)
+                    !url.equals("about:blank", ignoreCase = true) &&
+                    !AntiPopunderScript.isTrustedSearchOrCaptchaUrl(url)
                 ) {
                     val pageCookie = getCookieForTabUi(url, isPrivate)
                     val pageUa = tabUserAgentByTab[tabId]
@@ -1919,6 +2216,12 @@ private fun createConfiguredWebView(
                     isWebDarkModeProvider()
                 ) {
                     view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                }
+                if (view != null &&
+                    !url.isNullOrBlank() &&
+                    !url.equals("about:blank", ignoreCase = true)
+                ) {
+                    onPageFinishedForThumbnail(tabId, view)
                 }
             }
 
@@ -2011,7 +2314,11 @@ private fun createConfiguredWebView(
                     isMainFrame && temporarilyAllowedUrlByTab[tabId] == reqUrl
                 if (!isTemporarilyAllowedMainFrame &&
                     viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl) &&
-                    AdBlocker.shouldBlockResource(reqUrl, currentPageUrl)
+                    AdBlocker.shouldBlockResource(
+                        url = reqUrl,
+                        pageUrl = currentPageUrl,
+                        isMainFrame = isMainFrame
+                    )
                 ) {
                     viewModel.onAdBlocked(tabId)
                     AppLog.d(DEBUG_TAG, "AdBlocker blokir resource [$tabId] (mainFrame=$isMainFrame): $reqUrl")
@@ -2185,13 +2492,15 @@ private fun handleCapturedPopupUrl(
     silentBlock: Boolean = false
 ) {
     val lowerScheme = scheme?.lowercase(Locale.US)
+    val isAdBlockEffective = viewModel.isAdBlockerEffectiveForTab(parentTabId, parentPageUrl)
     if (AdBlocker.isBlockedExternalScheme(lowerScheme)) {
         if (lowerScheme == "intent") {
             val safeFallback = AdBlocker.extractSafeIntentFallbackUrl(targetUrl)
             if (safeFallback != null &&
-                !AdBlocker.isAdUrl(safeFallback) &&
-                !AdBlocker.isSpamRedirectUrl(safeFallback) &&
-                !AdBlocker.isSuspiciousPopunderUrl(safeFallback, parentPageUrl)
+                (!isAdBlockEffective ||
+                    (!AdBlocker.isAdUrl(safeFallback) &&
+                        !AdBlocker.isSpamRedirectUrl(safeFallback) &&
+                        !AdBlocker.isSuspiciousPopunderUrl(safeFallback, parentPageUrl)))
             ) {
                 viewModel.createNewTab(
                     initialUrl = safeFallback,
@@ -2201,28 +2510,42 @@ private fun handleCapturedPopupUrl(
                 return
             }
         }
-        viewModel.onAdBlocked(parentTabId)
-        AppLog.d(DEBUG_TAG, "Pop-up skema eksternal ($lowerScheme) diblokir dari tab $parentTabId")
-        if (!silentBlock) {
-            viewModel.showSnackbar(
-                message = context.getString(R.string.browser_popup_blocked),
-                isAdBlockNotice = true
+        if (isAdBlockEffective) {
+            viewModel.onAdBlocked(parentTabId)
+            val initiatorHost = AdBlocker.extractHost(parentPageUrl) ?: parentPageUrl.ifBlank { "<unknown>" }
+            AppLog.d(
+                ADBLOCK_DEBUG_TAG,
+                "Blocked popup external scheme [tab=$parentTabId, scheme=$lowerScheme, initiator=$initiatorHost, target=$targetUrl]"
             )
+            if (!silentBlock) {
+                viewModel.showSnackbar(
+                    message = context.getString(R.string.browser_popup_blocked),
+                    isAdBlockNotice = true,
+                    tabId = parentTabId,
+                    hostOrUrl = parentPageUrl
+                )
+            }
         }
         return
     }
 
-    if (viewModel.isAdBlockerEffectiveForTab(parentTabId, parentPageUrl) &&
+    if (isAdBlockEffective &&
         (AdBlocker.isAdUrl(targetUrl) ||
             AdBlocker.isSpamRedirectUrl(targetUrl) ||
             AdBlocker.isSuspiciousPopunderUrl(targetUrl, parentPageUrl))
     ) {
         viewModel.onAdBlocked(parentTabId)
-        AppLog.d(DEBUG_TAG, "Pop-up domain iklan/popunder diblokir dari tab $parentTabId: $targetUrl")
+        val initiatorHost = AdBlocker.extractHost(parentPageUrl) ?: parentPageUrl.ifBlank { "<unknown>" }
+        AppLog.d(
+            ADBLOCK_DEBUG_TAG,
+            "Blocked popup ad/popunder URL [tab=$parentTabId, initiator=$initiatorHost, target=$targetUrl]"
+        )
         if (!silentBlock) {
             viewModel.showSnackbar(
                 message = context.getString(R.string.browser_popup_blocked),
-                isAdBlockNotice = true
+                isAdBlockNotice = true,
+                tabId = parentTabId,
+                hostOrUrl = parentPageUrl
             )
         }
         return
@@ -2287,10 +2610,37 @@ private object DetachedWebViewClient : WebViewClient() {
     }
 }
 
+private class AdBlockJsBridge(
+    private val tabId: String,
+    private val viewModel: BrowserViewModel
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Suppress("unused")
+    @JavascriptInterface
+    fun notifyBlocked(kind: String?) {
+        val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
+        if (viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)) {
+            mainHandler.post {
+                val latestPageUrl = viewModel.pageUrlSnapshot(tabId)
+                if (viewModel.isAdBlockerEffectiveForTab(tabId, latestPageUrl)) {
+                    viewModel.onAdBlocked(tabId)
+                    val initiatorHost = AdBlocker.extractHost(latestPageUrl) ?: latestPageUrl.ifBlank { "<unknown>" }
+                    AppLog.d(
+                        ADBLOCK_DEBUG_TAG,
+                        "AntiPopunder JS blocked [tab=$tabId, kind=${kind ?: "popunder"}, initiator=$initiatorHost]"
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun destroyWebViewSafely(webView: WebView) {
     runCatching {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
+        webView.removeJavascriptInterface(AntiPopunderScript.JS_BRIDGE_NAME)
         webView.setOnLongClickListener(null)
         webView.setFindListener(null)
         webView.setDownloadListener(null)
@@ -2386,13 +2736,21 @@ private fun RendererCrashedOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = onGoHome) {
+                        OutlinedButton(
+                            onClick = onGoHome,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
                             Text(text = stringResource(R.string.browser_grid_home))
                         }
-                        Button(onClick = onReload) {
+                        Button(
+                            onClick = onReload,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
                                 contentDescription = null,
@@ -2532,7 +2890,7 @@ internal fun BrowserPageErrorOverlay(
                         Text(
                             text = stringResource(R.string.browser_error_code_label, diagnosticCode),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
@@ -2542,13 +2900,16 @@ internal fun BrowserPageErrorOverlay(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = onGoBack,
                             enabled = canGoBack,
-                            modifier = Modifier.testTag(BROWSER_ERROR_BACK_BUTTON_TEST_TAG)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BROWSER_ERROR_BACK_BUTTON_TEST_TAG),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -2560,7 +2921,10 @@ internal fun BrowserPageErrorOverlay(
                         }
                         Button(
                             onClick = onRetry,
-                            modifier = Modifier.testTag(BROWSER_ERROR_RETRY_BUTTON_TEST_TAG)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(BROWSER_ERROR_RETRY_BUTTON_TEST_TAG),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -2798,7 +3162,7 @@ private fun QuickShortcutPill(
         onClick = onClick,
         shape = RoundedCornerShape(999.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.heightIn(min = 44.dp)
+        modifier = Modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -2890,15 +3254,15 @@ private fun BrowserCompactSnackbar(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = SdmTheme.cardBorder,
-        shadowElevation = 4.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier.widthIn(max = 360.dp)
     ) {
         Row(
             modifier = Modifier.padding(
-                start = 14.dp,
-                end = if (actionLabel != null) 6.dp else 14.dp,
-                top = if (actionLabel != null) 4.dp else 9.dp,
-                bottom = if (actionLabel != null) 4.dp else 9.dp
+                start = 16.dp,
+                end = if (actionLabel != null) 8.dp else 16.dp,
+                top = if (actionLabel != null) 4.dp else 12.dp,
+                bottom = if (actionLabel != null) 4.dp else 12.dp
             ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -2914,8 +3278,8 @@ private fun BrowserCompactSnackbar(
             if (actionLabel != null) {
                 TextButton(
                     onClick = onActionClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier.heightIn(min = 32.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
                     Text(
                         text = actionLabel,
@@ -2934,7 +3298,9 @@ internal const val BROWSER_ERROR_RETRY_BUTTON_TEST_TAG = "browser_page_error_ret
 internal const val BROWSER_ERROR_BACK_BUTTON_TEST_TAG = "browser_page_error_go_back"
 
 private const val DEBUG_TAG = "SDM_BROWSER"
+private const val ADBLOCK_DEBUG_TAG = "SDM_ADBLOCK"
 private const val TEMP_POPUP_WEBVIEW_TIMEOUT_MS = 4_000L
 private const val MAX_HEADLESS_POPUP_REDIRECT_HOPS = 3
 private const val AD_BLOCK_SNACKBAR_DURATION_MS = 1_800L
 private const val DEFAULT_SNACKBAR_DURATION_MS = 2_400L
+private const val TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS = 250L

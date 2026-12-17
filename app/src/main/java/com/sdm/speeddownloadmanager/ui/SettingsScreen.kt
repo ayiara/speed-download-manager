@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +106,7 @@ import com.sdm.speeddownloadmanager.ui.settings.SettingsGroupDivider
 import com.sdm.speeddownloadmanager.ui.settings.SettingsHubRow
 import com.sdm.speeddownloadmanager.ui.settings.SettingsSearchEntry
 import com.sdm.speeddownloadmanager.ui.settings.StorageDataSettingsScreen
+import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.settings.appLanguageLabel
 import com.sdm.speeddownloadmanager.ui.settings.formatSpeedLimit
 import com.sdm.speeddownloadmanager.ui.settings.openBatteryOptimizationSettings
@@ -392,6 +392,9 @@ fun SettingsRoute(
                                     onWifiOnlyChange = viewModel::setWifiOnly,
                                     onAutoResumeNetworkChange = viewModel::setAutoResumeOnNetworkRestore,
                                     onPauseLowBatteryChange = viewModel::setPauseOnLowBattery,
+                                    onSaveDohConfig = { config ->
+                                        viewModel.saveDohConfig(config, onShowMessage)
+                                    },
                                     onOpenBatteryOptimizationSettings = {
                                         openBatteryOptimizationSettings(context, onShowMessage)
                                     }
@@ -416,12 +419,18 @@ fun SettingsRoute(
                             SettingsDestination.BROWSER_PRIVACY -> {
                                 BrowserPrivacySettingsScreen(
                                     settings = uiState.settings,
+                                    subscribedBlockedDomainCount = uiState.subscribedBlockedDomainCount,
+                                    isFilterListsSyncing = uiState.isFilterListsSyncing,
                                     highlightKey = highlightKey,
                                     onClearHighlight = onClearHighlight,
                                     onNavigateBack = handleNavigateBack,
                                     onAdBlockerDefaultChange = viewModel::setAdBlockerDefaultEnabled,
                                     onOpenAdBlockManagement = {
                                         handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
+                                    },
+                                    onToggleFilterList = viewModel::setFilterListEnabled,
+                                    onUpdateFilterLists = {
+                                        viewModel.updateEnabledFilterLists(onShowMessage)
                                     },
                                     onRemoveWhitelistDomain = { domain ->
                                         viewModel.removeAdBlockerWhitelistDomain(domain, onShowMessage)
@@ -452,6 +461,10 @@ fun SettingsRoute(
                                     },
                                     onDeleteSubscription = { id ->
                                         viewModel.deleteAdBlockSubscription(id, onShowMessage)
+                                    },
+                                    onToggleFilterList = viewModel::setFilterListEnabled,
+                                    onUpdateFilterLists = {
+                                        viewModel.updateEnabledFilterLists(onShowMessage)
                                     },
                                     onAddManualRule = { input ->
                                         viewModel.addAdBlockManualRule(input, onShowMessage)
@@ -766,7 +779,7 @@ fun SettingsHubScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -864,10 +877,7 @@ private fun SettingsSearchBar(
             .height(50.dp),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        )
+        border = SdmTheme.cardBorder
     ) {
         Row(
             modifier = Modifier

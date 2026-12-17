@@ -18,8 +18,8 @@ val DarkSurfaceVariant = Color(0xFF1E293B)
 
 val DarkOnBackground = Color(0xFFF1F5F9)
 val DarkOnSurface = Color(0xFFF1F5F9)
-val DarkOnSurfaceVariant = Color(0xFF94A3B8)
-val DarkOutline = Color(0xFF475569)
+val DarkOnSurfaceVariant = Color(0xFFA3B3C6)
+val DarkOutline = Color(0xFF64748B)
 val DarkOutlineVariant = Color(0xFF334155)
 
 val DarkPrimary = Color(0xFF38BDF8)
@@ -32,10 +32,10 @@ val DarkOnSecondary = Color(0xFF0F172A)
 val DarkSecondaryContainer = Color(0xFF1E293B)
 val DarkOnSecondaryContainer = Color(0xFFE2E8F0)
 
-val DarkTertiary = Color(0xFF22D3EE)
-val DarkOnTertiary = Color(0xFF042F2E)
-val DarkTertiaryContainer = Color(0xFF113C40)
-val DarkOnTertiaryContainer = Color(0xFFA5F3FC)
+val DarkTertiary = DarkPrimary
+val DarkOnTertiary = DarkOnPrimary
+val DarkTertiaryContainer = DarkPrimaryContainer
+val DarkOnTertiaryContainer = DarkOnPrimaryContainer
 
 val DarkError = Color(0xFFF87171)
 val DarkOnError = Color(0xFF450A0A)
@@ -71,7 +71,7 @@ val AmoledOutlineVariant = Color(0xFF262626)
 val AmoledSegmentTrack = Color(0xFF181818)
 val AmoledSwitchUncheckedTrack = Color(0xFF161616)
 val AmoledSwitchUncheckedThumb = Color(0xFFCBD5E1)
-val AmoledSwitchUncheckedBorder = Color(0xFF525252)
+val AmoledSwitchUncheckedBorder = Color(0xFF6E6E6E)
 
 // Light Theme Tokens
 val LightBackground = Color(0xFFF8FAFC)
@@ -86,7 +86,7 @@ val LightSurfaceVariant = Color(0xFFE2E8F0)
 val LightOnBackground = Color(0xFF0F172A)
 val LightOnSurface = Color(0xFF0F172A)
 val LightOnSurfaceVariant = Color(0xFF475569)
-val LightOutline = Color(0xFF94A3B8)
+val LightOutline = Color(0xFF64748B)
 val LightOutlineVariant = Color(0xFFCBD5E1)
 
 val LightPrimary = Color(0xFF0369A1)
@@ -99,10 +99,10 @@ val LightOnSecondary = Color(0xFFFFFFFF)
 val LightSecondaryContainer = Color(0xFFE2E8F0)
 val LightOnSecondaryContainer = Color(0xFF1E293B)
 
-val LightTertiary = Color(0xFF0F766E)
-val LightOnTertiary = Color(0xFFFFFFFF)
-val LightTertiaryContainer = Color(0xFFCCFBF1)
-val LightOnTertiaryContainer = Color(0xFF115E59)
+val LightTertiary = LightPrimary
+val LightOnTertiary = LightOnPrimary
+val LightTertiaryContainer = LightPrimaryContainer
+val LightOnTertiaryContainer = LightOnPrimaryContainer
 
 val LightError = Color(0xFFDC2626)
 val LightOnError = Color(0xFFFFFFFF)

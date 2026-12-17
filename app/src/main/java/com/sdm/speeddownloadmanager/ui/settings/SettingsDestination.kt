@@ -31,6 +31,7 @@ object SettingsHighlightKeys {
     const val WIFI_ONLY = "wifi_only"
     const val AUTO_RESUME = "auto_resume"
     const val LOW_BATTERY = "low_battery"
+    const val DOH = "doh"
     const val BATTERY_OPTIMIZATION = "battery_optimization"
     const val THEME = "theme"
     const val AMOLED_BLACK = "amoled_black"
@@ -114,6 +115,16 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf("battery", "baterai", "low", "lemah", "15%", "power", "daya", "pause", "jeda")
     ),
     SettingsSearchEntry(
+        key = SettingsHighlightKeys.DOH,
+        titleRes = R.string.settings_doh_section,
+        categoryTitleRes = R.string.settings_hub_network_title,
+        destination = SettingsDestination.NETWORK_POWER,
+        keywords = listOf(
+            "dns", "doh", "https", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
+            "adguard", "quad9", "isp", "block", "blokir", "unblock", "privacy", "privasi", "encrypted"
+        )
+    ),
+    SettingsSearchEntry(
         key = SettingsHighlightKeys.BATTERY_OPTIMIZATION,
         titleRes = R.string.settings_battery_opt_title,
         categoryTitleRes = R.string.settings_hub_network_title,
@@ -164,7 +175,7 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_adblock_manage_title,
         categoryTitleRes = R.string.settings_hub_browser_title,
         destination = SettingsDestination.ADBLOCK_FILTERS,
-        keywords = listOf("adblock", "filter", "list", "lists", "subscription", "easylist", "hosts", "rules", "aturan", "daftar", "blokir", "iklan")
+        keywords = listOf("adblock", "adguard", "oisd", "dns", "filter", "list", "lists", "subscription", "easylist", "hosts", "rules", "aturan", "daftar", "blokir", "iklan")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.ADBLOCK_WHITELIST,

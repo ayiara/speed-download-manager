@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,18 +46,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.text.format.DateUtils
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
+import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.delay
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
 
 @Composable
@@ -69,6 +76,8 @@ fun AdBlockManagementScreen(
     onRefreshSubscription: (id: String) -> Unit,
     onRefreshAllSubscriptions: () -> Unit,
     onDeleteSubscription: (id: String) -> Unit,
+    onToggleFilterList: (id: String, enabled: Boolean) -> Unit,
+    onUpdateFilterLists: () -> Unit,
     onAddManualRule: (String) -> Unit,
     onRemoveManualRule: (String) -> Unit,
     onAddWhitelistDomain: (String) -> Unit,
@@ -88,7 +97,7 @@ fun AdBlockManagementScreen(
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.ADBLOCK_FILTERS -> 1
-                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 3
+                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 4
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -177,7 +186,19 @@ fun AdBlockManagementScreen(
                 }
             }
 
-            // 2. Custom Filter Subscriptions Card
+            // 2. Curated Updatable Filter Lists Card (AdGuard DNS & OISD Small)
+            item(key = "adblock_curated_filter_lists") {
+                AdBlockFilterListsCard(
+                    settings = settings,
+                    activeDomainCount = uiState.subscribedBlockedDomainCount,
+                    isSyncing = uiState.isFilterListsSyncing,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_FILTERS,
+                    onToggleList = onToggleFilterList,
+                    onUpdateLists = onUpdateFilterLists
+                )
+            }
+
+            // 3. Custom Filter Subscriptions Card
             item(key = SettingsHighlightKeys.ADBLOCK_FILTERS) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSectionLabel(text = stringResource(R.string.settings_adblock_subscriptions_section))
@@ -194,7 +215,10 @@ fun AdBlockManagementScreen(
                             FilledTonalButton(
                                 onClick = { showAddSubDialog = true },
                                 enabled = !uiState.isAdBlockBusy,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Add,
@@ -212,7 +236,10 @@ fun AdBlockManagementScreen(
                             OutlinedButton(
                                 onClick = onRefreshAllSubscriptions,
                                 enabled = !uiState.isAdBlockBusy && settings.adBlockerSubscriptions.isNotEmpty(),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 if (uiState.isAdBlockBusy) {
                                     CircularProgressIndicator(
@@ -684,4 +711,215 @@ private fun AddFilterSubscriptionDialog(
             }
         }
     )
+}
+
+@Composable
+internal fun AdBlockFilterListsCard(
+    settings: AppSettings,
+    activeDomainCount: Int,
+    isSyncing: Boolean,
+    isHighlighted: Boolean,
+    onToggleList: (id: String, enabled: Boolean) -> Unit,
+    onUpdateLists: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val numberFormatter = remember { NumberFormat.getIntegerInstance() }
+    val enabledCachedCount = remember(settings.enabledFilterLists, settings.filterListMetadata) {
+        settings.enabledFilterLists.sumOf { id ->
+            settings.filterListMetadata[id]?.ruleCount ?: 0
+        }
+    }
+    val displayedDomainCount = if (activeDomainCount > 0) activeDomainCount else enabledCachedCount
+    val latestUpdatedMs = remember(settings.enabledFilterLists, settings.filterListMetadata) {
+        val enabledLatest = settings.enabledFilterLists
+            .mapNotNull { settings.filterListMetadata[it]?.lastUpdatedEpochMs }
+            .filter { it > 0L }
+            .maxOrNull()
+        enabledLatest
+            ?: settings.filterListMetadata.values
+                .map { it.lastUpdatedEpochMs }
+                .filter { it > 0L }
+                .maxOrNull()
+            ?: 0L
+    }
+
+    val summaryText = if (displayedDomainCount > 0) {
+        val domainsLabel = stringResource(
+            R.string.settings_adblock_filter_lists_active_domains,
+            numberFormatter.format(displayedDomainCount)
+        )
+        if (latestUpdatedMs > 0L) {
+            val relativeTime = remember(latestUpdatedMs) {
+                DateUtils.getRelativeTimeSpanString(
+                    latestUpdatedMs,
+                    System.currentTimeMillis(),
+                    DateUtils.MINUTE_IN_MILLIS,
+                    DateUtils.FORMAT_ABBREV_RELATIVE
+                ).toString()
+            }
+            stringResource(
+                R.string.settings_adblock_filter_lists_summary_with_time,
+                domainsLabel,
+                relativeTime
+            )
+        } else {
+            domainsLabel
+        }
+    } else {
+        stringResource(R.string.settings_adblock_filter_lists_not_downloaded)
+    }
+
+    SettingsGroupCard(
+        modifier = modifier,
+        isHighlighted = isHighlighted
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_adblock_filter_lists_title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        SettingsGroupDivider()
+
+        AdBlockFilterListCatalog.ALL.forEachIndexed { index, preset ->
+            if (index > 0) {
+                SettingsGroupDivider()
+            }
+            val isEnabled = preset.id in settings.enabledFilterLists
+            val meta = settings.filterListMetadata[preset.id]
+            val descriptionRes = when (preset.id) {
+                AdBlockFilterListCatalog.ID_ADGUARD_DNS ->
+                    R.string.settings_adblock_filter_lists_adguard_desc
+                AdBlockFilterListCatalog.ID_OISD_SMALL ->
+                    R.string.settings_adblock_filter_lists_oisd_desc
+                else -> R.string.settings_adblock_filter_lists_adguard_desc
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(
+                        role = Role.Switch,
+                        onClick = { onToggleList(preset.id, !isEnabled) }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = preset.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (meta != null && meta.ruleCount > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_adblock_filter_lists_active_domains,
+                                    numberFormatter.format(meta.ruleCount)
+                                ),
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(descriptionRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(4.dp))
+
+                Switch(
+                    checked = isEnabled,
+                    onCheckedChange = { checked -> onToggleList(preset.id, checked) },
+                    colors = SdmTheme.switchColors()
+                )
+            }
+        }
+
+        SettingsGroupDivider()
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilledTonalButton(
+                onClick = onUpdateLists,
+                enabled = !isSyncing && settings.enabledFilterLists.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (isSyncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_adblock_filter_lists_updating),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_adblock_filter_lists_update_button),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
 }

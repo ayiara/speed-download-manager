@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -34,8 +35,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -63,9 +64,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -419,38 +422,61 @@ private fun ProjectCreatorCard(
     onOpenReleases: () -> Unit
 ) {
     val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLow
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val coverResId = if (isDarkTheme) {
+        R.drawable.cover_ayiara_dark
+    } else {
+        R.drawable.cover_ayiara_light
+    }
 
-    SettingsGroupCard {
+    SettingsGroupCard(modifier = Modifier.testTag("about_creator_card")) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Creator cover banner with subtle bottom gradient scrim for Light & Dark mode contrast
+            // Creator cover banner: selects distinct unqualified resources based on SDM's active
+            // theme so in-app Light/Dark/AMOLED overrides never collide in Compose's resource cache.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(104.dp)
+                    .testTag("about_creator_cover")
             ) {
                 Image(
-                    painter = painterResource(R.drawable.cover_ayiara),
+                    painter = painterResource(coverResId),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(
+                            if (isDarkTheme) "about_creator_cover_dark" else "about_creator_cover_light"
+                        )
                 )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.55f to Color.Black.copy(alpha = 0.14f),
-                                    0.85f to Color.Black.copy(alpha = 0.32f),
-                                    1.0f to surfaceBg.copy(alpha = 0.92f)
+                            if (isDarkTheme) {
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.55f to Color.Black.copy(alpha = 0.14f),
+                                        0.85f to Color.Black.copy(alpha = 0.32f),
+                                        1.0f to surfaceBg.copy(alpha = 0.92f)
+                                    )
                                 )
-                            )
+                            } else {
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.62f to Color.Transparent,
+                                        0.88f to surfaceBg.copy(alpha = 0.45f),
+                                        1.0f to surfaceBg.copy(alpha = 0.92f)
+                                    )
+                                )
+                            }
                         )
                 )
             }
 
-            // Creator avatar anchored at bottom-left overlapping cover
+            // Creator avatar anchored at bottom-left overlapping cover with crisp 1.dp contrast border
             Box(
                 modifier = Modifier
                     .padding(start = 16.dp, top = 74.dp)
@@ -462,7 +488,8 @@ private fun ProjectCreatorCard(
                         color = surfaceBg,
                         shape = RoundedCornerShape(16.dp)
                     )
-                    .padding(3.dp),
+                    .padding(3.dp)
+                    .testTag("about_creator_avatar"),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -473,8 +500,7 @@ private fun ProjectCreatorCard(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(13.dp))
                         .border(
-                            width = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            border = SdmTheme.cardBorder,
                             shape = RoundedCornerShape(13.dp)
                         )
                 )
@@ -508,19 +534,22 @@ private fun ProjectCreatorCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CreatorQuickActionButton(
-                    icon = Icons.Rounded.Code,
-                    label = stringResource(R.string.settings_about_action_github),
-                    onClick = onOpenGithub
+                    icon = Icons.Rounded.Person,
+                    label = stringResource(R.string.settings_about_action_profile),
+                    onClick = onOpenGithub,
+                    modifier = Modifier.testTag("about_action_profile")
                 )
                 CreatorQuickActionButton(
                     icon = Icons.Rounded.BugReport,
                     label = stringResource(R.string.settings_about_action_issues),
-                    onClick = onOpenIssues
+                    onClick = onOpenIssues,
+                    modifier = Modifier.testTag("about_action_issues")
                 )
                 CreatorQuickActionButton(
-                    icon = Icons.Rounded.NewReleases,
+                    icon = Icons.AutoMirrored.Outlined.Label,
                     label = stringResource(R.string.settings_about_action_releases),
-                    onClick = onOpenReleases
+                    onClick = onOpenReleases,
+                    modifier = Modifier.testTag("about_action_releases")
                 )
             }
         }
@@ -531,12 +560,13 @@ private fun ProjectCreatorCard(
 private fun CreatorQuickActionButton(
     icon: ImageVector,
     label: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp)

@@ -1,0 +1,278 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="192dp"
+    android:height="80dp"
+    android:viewportWidth="480"
+    android:viewportHeight="200">
+
+    <!-- Soft cool ice-blue gradient backdrop (#E8F2FC -> #F5F9FD) -->
+    <path android:pathData="M0,0 L480,0 L480,200 L0,200 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="480"
+                android:endY="200"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FFE8F2FC"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFEFF6FD"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FFF5F9FD"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle ambient cool cyan glow behind right-side circuit cluster -->
+    <path android:pathData="M180,0 L480,0 L480,200 L180,200 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="365"
+                android:centerY="98"
+                android:gradientRadius="185"
+                android:type="radial">
+                <item
+                    android:color="#160EA5E9"
+                    android:offset="0.0" />
+                <item
+                    android:color="#080284C7"
+                    android:offset="0.55" />
+                <item
+                    android:color="#000EA5E9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle dot-matrix grid (#0284C7 at ~10% alpha), kept compact per row for fast vector rendering -->
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,17h2v2h-2zM40,17h2v2h-2zM64,17h2v2h-2zM88,17h2v2h-2zM112,17h2v2h-2zM136,17h2v2h-2zM160,17h2v2h-2zM184,17h2v2h-2zM208,17h2v2h-2zM232,17h2v2h-2zM256,17h2v2h-2zM280,17h2v2h-2zM304,17h2v2h-2zM328,17h2v2h-2zM352,17h2v2h-2zM376,17h2v2h-2zM400,17h2v2h-2zM424,17h2v2h-2zM448,17h2v2h-2zM472,17h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,41h2v2h-2zM40,41h2v2h-2zM64,41h2v2h-2zM88,41h2v2h-2zM112,41h2v2h-2zM136,41h2v2h-2zM160,41h2v2h-2zM184,41h2v2h-2zM208,41h2v2h-2zM232,41h2v2h-2zM256,41h2v2h-2zM280,41h2v2h-2zM304,41h2v2h-2zM328,41h2v2h-2zM352,41h2v2h-2zM376,41h2v2h-2zM400,41h2v2h-2zM424,41h2v2h-2zM448,41h2v2h-2zM472,41h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,65h2v2h-2zM40,65h2v2h-2zM64,65h2v2h-2zM88,65h2v2h-2zM112,65h2v2h-2zM136,65h2v2h-2zM160,65h2v2h-2zM184,65h2v2h-2zM208,65h2v2h-2zM232,65h2v2h-2zM256,65h2v2h-2zM280,65h2v2h-2zM304,65h2v2h-2zM328,65h2v2h-2zM352,65h2v2h-2zM376,65h2v2h-2zM400,65h2v2h-2zM424,65h2v2h-2zM448,65h2v2h-2zM472,65h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,89h2v2h-2zM40,89h2v2h-2zM64,89h2v2h-2zM88,89h2v2h-2zM112,89h2v2h-2zM136,89h2v2h-2zM160,89h2v2h-2zM184,89h2v2h-2zM208,89h2v2h-2zM232,89h2v2h-2zM256,89h2v2h-2zM280,89h2v2h-2zM304,89h2v2h-2zM328,89h2v2h-2zM352,89h2v2h-2zM376,89h2v2h-2zM400,89h2v2h-2zM424,89h2v2h-2zM448,89h2v2h-2zM472,89h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,113h2v2h-2zM40,113h2v2h-2zM64,113h2v2h-2zM88,113h2v2h-2zM112,113h2v2h-2zM136,113h2v2h-2zM160,113h2v2h-2zM184,113h2v2h-2zM208,113h2v2h-2zM232,113h2v2h-2zM256,113h2v2h-2zM280,113h2v2h-2zM304,113h2v2h-2zM328,113h2v2h-2zM352,113h2v2h-2zM376,113h2v2h-2zM400,113h2v2h-2zM424,113h2v2h-2zM448,113h2v2h-2zM472,113h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,137h2v2h-2zM40,137h2v2h-2zM64,137h2v2h-2zM88,137h2v2h-2zM112,137h2v2h-2zM136,137h2v2h-2zM160,137h2v2h-2zM184,137h2v2h-2zM208,137h2v2h-2zM232,137h2v2h-2zM256,137h2v2h-2zM280,137h2v2h-2zM304,137h2v2h-2zM328,137h2v2h-2zM352,137h2v2h-2zM376,137h2v2h-2zM400,137h2v2h-2zM424,137h2v2h-2zM448,137h2v2h-2zM472,137h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,161h2v2h-2zM40,161h2v2h-2zM64,161h2v2h-2zM88,161h2v2h-2zM112,161h2v2h-2zM136,161h2v2h-2zM160,161h2v2h-2zM184,161h2v2h-2zM208,161h2v2h-2zM232,161h2v2h-2zM256,161h2v2h-2zM280,161h2v2h-2zM304,161h2v2h-2zM328,161h2v2h-2zM352,161h2v2h-2zM376,161h2v2h-2zM400,161h2v2h-2zM424,161h2v2h-2zM448,161h2v2h-2zM472,161h2v2h-2z" />
+    <path
+        android:fillColor="#1A0284C7"
+        android:pathData="M16,185h2v2h-2zM40,185h2v2h-2zM64,185h2v2h-2zM88,185h2v2h-2zM112,185h2v2h-2zM136,185h2v2h-2zM160,185h2v2h-2zM184,185h2v2h-2zM208,185h2v2h-2zM232,185h2v2h-2zM256,185h2v2h-2zM280,185h2v2h-2zM304,185h2v2h-2zM328,185h2v2h-2zM352,185h2v2h-2zM376,185h2v2h-2zM400,185h2v2h-2zM424,185h2v2h-2zM448,185h2v2h-2zM472,185h2v2h-2z" />
+
+    <!-- Fine outer parallel circuit hairlines matching dark cover geometry -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M196,0 L270,74 L302,74 L302,126"
+        android:strokeColor="#590284C7"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M292,0 L316,24 L344,24"
+        android:strokeColor="#660EA5E9"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M214,48 L244,48 L272,76 L300,76 L300,124"
+        android:strokeColor="#400284C7"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="1.2" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M334,132 L334,94 L350,78 L398,78 L450,26"
+        android:strokeColor="#660284C7"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="1.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M378,120 L422,120 L480,178"
+        android:strokeColor="#590EA5E9"
+        android:strokeLineCap="square"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="1.4" />
+
+    <!-- Primary geometric ribbon 1: Upper-left diagonal entering top -> cobalt horizontal shelf -->
+    <path android:pathData="M230,0 L248,0 L278,30 L348,30 L386,68 L386,86 L372,72 L342,42 L272,42 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="386"
+                android:endY="82"
+                android:startX="230"
+                android:startY="4"
+                android:type="linear">
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="0.65" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary geometric ribbon 2: Vertical central spine descending to bottom-right -->
+    <path android:pathData="M266,0 L282,0 L322,40 L322,126 L368,172 L418,172 L446,200 L426,200 L410,184 L360,184 L308,132 L308,46 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="430"
+                android:endY="200"
+                android:startX="272"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF0369A1"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.45" />
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Primary geometric ribbon 3: Mid-left angular bend weaving across spine into lower-right -->
+    <path android:pathData="M198,0 L214,0 L274,60 L330,60 L402,132 L384,132 L322,70 L266,70 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="400"
+                android:endY="132"
+                android:startX="204"
+                android:startY="0"
+                android:type="linear">
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.52" />
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Interlocking accent bridge: Bright cyan fold on right-middle -->
+    <path android:pathData="M286,44 L346,44 L394,92 L376,92 L338,54 L276,54 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="394"
+                android:endY="92"
+                android:startX="280"
+                android:startY="44"
+                android:type="linear">
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="0.58" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right-side diagonal X-chevron ribbon -->
+    <path android:pathData="M480,36 L480,54 L412,122 L352,122 L366,108 L406,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="352"
+                android:endY="122"
+                android:startX="480"
+                android:startY="38"
+                android:type="linear">
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="0.55" />
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower-right parallel cyan ribbon sweep -->
+    <path android:pathData="M348,106 L362,106 L362,118 L394,150 L432,150 L480,198 L462,198 L424,160 L386,160 L348,122 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="480"
+                android:endY="198"
+                android:startX="348"
+                android:startY="106"
+                android:type="linear">
+                <item
+                    android:color="#FF38BDF8"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="0.5" />
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Far-right secondary fold into bottom edge -->
+    <path android:pathData="M480,76 L480,94 L444,130 L480,166 L480,184 L426,130 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="480"
+                android:endY="184"
+                android:startX="426"
+                android:startY="76"
+                android:type="linear">
+                <item
+                    android:color="#FF0EA5E9"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FF0284C7"
+                    android:offset="0.6" />
+                <item
+                    android:color="#FF0369A1"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle highlight facet at the vertical-diagonal weave -->
+    <path
+        android:fillColor="#4DFFFFFF"
+        android:pathData="M308,118 L322,132 L322,144 L308,130 Z" />
+
+    <!-- Crisp terminal circuit nodes -->
+    <path
+        android:fillColor="#990284C7"
+        android:pathData="M344,24 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M302,126 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M450,26 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0" />
+</vector>

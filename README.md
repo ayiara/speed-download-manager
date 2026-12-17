@@ -11,23 +11,33 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ---
 
+## What's New in v1.2.0
+
+- **Refined AMOLED & Light Mode UI:** Unified AMOLED hierarchy, human-friendly error messages, and a floating **`3 + 1` bottom navigation dock** (`Downloads`, `Browser`, `Settings` + detached `+` action button).
+- **2-Column Visual Tab Switcher:** Chrome/Firefox-style visual tab grid with downscaled page thumbnails, Normal vs Private tab separation, tab search, swipe-to-close, and long-press drag-and-drop tab reordering.
+- **Improved Speed Browser Reliability:** Aligned WebView headers/client hints and search-page script exemptions to prevent false-positive Google Search CAPTCHAs while keeping strict ad/popunder blocking, overlay defusing, 1st-tap link recovery, and updatable **AdGuard DNS** & **OISD Small** domain filter lists on streaming sites.
+- **Zero-Merge Engine & Built-in DoH:** Direct positional write multi-thread HTTP downloads, built-in **DNS-over-HTTPS (DoH)** for the download engine and Speed Browser, and adaptive HTTP 429 backoff in the HLS engine.
+- **Theme-Aware About Screen:** Dedicated Light Mode & Dark/AMOLED geometric cover visuals.
+
+---
+
 ## Key Features
 
 - **High-Speed Multi-Thread Engine**
-  - Dynamic chunk work-stealing across concurrent threads with automatic pause/resume, **Auto-Categorize**, and **Batch URL Import**.
-  - **Custom Proxy & Headers** configuration, global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
+  - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, automatic pause/resume, **Auto-Categorize**, and **Batch URL Import**.
+  - Built-in **DNS-over-HTTPS (DoH)**, **Custom Proxy & Headers** configuration, global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
   - **Storage Access Framework (SAF)** custom download folder support and built-in SHA-256/MD5 checksum verification.
 - **HLS, MPEG-DASH & Subtitle Downloader**
-  - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, and Smart Trim.
+  - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, adaptive HTTP 429 backoff, and Smart Trim.
   - **Subtitle** grabber and automatic `.vtt -> .srt` converter alongside media downloads.
 - **Remote ZIP Peek**
   - Inspect directory listings and extract individual files from remote ZIP/ZIP64 archives over HTTP Range requests without downloading the entire archive.
 - **Built-in Speed Browser**
-  - 4-layer AdBlocker with **Custom AdBlock** rules, **ServiceWorkerControllerCompat** request interception, and smart popup blocking.
-  - Upgraded **iframe Media Grabber** (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, subtitles, HLS & MPEG-DASH streams) and Multi-Profile Private Mode.
-  - Dynamic native WebView User-Agent handling and one-tap **Smart Re-Auth** to refresh expired download links.
+  - 4-layer AdBlocker with **Custom AdBlock** rules, updatable **AdGuard DNS / OISD Small** filter lists, **ServiceWorkerControllerCompat** interception, cross-origin anti-popunder, overlay defuser, and 1st-tap link recovery.
+  - Chrome/Firefox-style **2-column Visual Tab Switcher** with page thumbnails, Normal vs Private tab separation, tab search, swipe-to-close, and drag-and-drop reordering.
+  - Upgraded **iframe Media Grabber** (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, subtitles, HLS & MPEG-DASH streams), Multi-Profile Private Mode, aligned native WebView headers/hints, and one-tap **Smart Re-Auth**.
 - **Modern Android Experience**
-  - Material 3 design with Light, Dark, and **AMOLED Black** themes, Floating Pill Navigation Bar, and Predictive Back gestures.
+  - Material 3 design with Light, Dark, and **AMOLED Black** themes, floating **`3 + 1` bottom navigation dock**, theme-aware **About** screen, and Predictive Back gestures.
   - System **Share Sheet** integration for instant link capture, **JSON Backup/Restore** for settings and bookmarks, and full English & Indonesian localization.
   - Built-in **In-App Update** via GitHub Releases with release notes and direct APK download.
 

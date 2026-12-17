@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.util
 
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
@@ -7,6 +8,8 @@ import com.sdm.speeddownloadmanager.data.local.BrowserDao
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
@@ -45,6 +48,7 @@ data class BackupSettings(
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
     val adBlockerManualRules: List<String> = emptyList(),
     val adBlockerSubscriptions: List<BackupAdBlockSubscription> = emptyList(),
+    val enabledFilterLists: Set<String> = AdBlockFilterListCatalog.DEFAULT_ENABLED_IDS,
     val webDarkModeEnabled: Boolean = false,
     val soundOnComplete: Boolean = true,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -55,10 +59,12 @@ data class BackupSettings(
     val proxyType: ProxyType = ProxyType.NONE,
     val proxyHost: String = "",
     val proxyPort: Int = 0,
-    val proxyUsername: String = ""
+    val proxyUsername: String = "",
+    val dohMode: DohMode = DohMode.OFF,
+    val customDohUrl: String = ""
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 25
+        const val EXPORTED_SETTINGS_COUNT = 28
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -88,6 +94,8 @@ data class BackupSettings(
                         enabled = sub.enabled
                     )
                 },
+            enabledFilterLists = settings.enabledFilterLists
+                .filterTo(linkedSetOf()) { it in AdBlockFilterListCatalog.VALID_IDS },
             webDarkModeEnabled = settings.webDarkModeEnabled,
             soundOnComplete = settings.soundOnComplete,
             themeMode = settings.themeMode,
@@ -98,7 +106,9 @@ data class BackupSettings(
             proxyType = settings.proxyType,
             proxyHost = settings.proxyHost.trim(),
             proxyPort = settings.proxyPort.coerceIn(0, ProxyConfig.MAX_PORT),
-            proxyUsername = settings.proxyUsername.trim()
+            proxyUsername = settings.proxyUsername.trim(),
+            dohMode = settings.dohMode,
+            customDohUrl = settings.customDohUrl.trim()
         )
     }
 }
@@ -161,6 +171,7 @@ object BackupManager {
     private const val KEY_ADBLOCK_SUB_NAME = "name"
     private const val KEY_ADBLOCK_SUB_URL = "url"
     private const val KEY_ADBLOCK_SUB_ENABLED = "enabled"
+    private const val KEY_ADBLOCK_ENABLED_FILTER_LISTS = "enabledFilterLists"
     private const val KEY_WEB_DARK_MODE = "webDarkModeEnabled"
     private const val KEY_SOUND_ON_COMPLETE = "soundOnComplete"
     private const val KEY_THEME_MODE = "themeMode"
@@ -172,6 +183,8 @@ object BackupManager {
     private const val KEY_PROXY_HOST = "proxyHost"
     private const val KEY_PROXY_PORT = "proxyPort"
     private const val KEY_PROXY_USERNAME = "proxyUsername"
+    private const val KEY_DOH_MODE = "dohMode"
+    private const val KEY_CUSTOM_DOH_URL = "customDohUrl"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
@@ -245,6 +258,15 @@ object BackupManager {
                     }
                 }
             )
+            put(
+                KEY_ADBLOCK_ENABLED_FILTER_LISTS,
+                JSONArray().apply {
+                    AdBlockFilterListCatalog.ALL
+                        .map { it.id }
+                        .filter { it in backupSettings.enabledFilterLists }
+                        .forEach { put(it) }
+                }
+            )
             put(KEY_WEB_DARK_MODE, backupSettings.webDarkModeEnabled)
             put(KEY_SOUND_ON_COMPLETE, backupSettings.soundOnComplete)
             put(KEY_THEME_MODE, backupSettings.themeMode.name)
@@ -257,6 +279,9 @@ object BackupManager {
             put(KEY_PROXY_HOST, backupSettings.proxyHost)
             put(KEY_PROXY_PORT, backupSettings.proxyPort)
             put(KEY_PROXY_USERNAME, backupSettings.proxyUsername)
+            // DNS-over-HTTPS (DoH) configuration
+            put(KEY_DOH_MODE, backupSettings.dohMode.name)
+            put(KEY_CUSTOM_DOH_URL, backupSettings.customDohUrl)
         }
 
         val bookmarksJson = JSONArray().apply {
@@ -511,6 +536,21 @@ object BackupManager {
             defaults.adBlockerSubscriptions
         }
 
+        val enabledFilterListsRaw = obj.opt(KEY_ADBLOCK_ENABLED_FILTER_LISTS)
+        val enabledFilterLists = if (enabledFilterListsRaw is JSONArray) {
+            presentCount++
+            linkedSetOf<String>().apply {
+                for (i in 0 until enabledFilterListsRaw.length()) {
+                    val id = (enabledFilterListsRaw.opt(i) as? String)?.trim().orEmpty()
+                    if (id in AdBlockFilterListCatalog.VALID_IDS) {
+                        add(id)
+                    }
+                }
+            }
+        } else {
+            defaults.enabledFilterLists
+        }
+
         val themeModeRaw = obj.opt(KEY_THEME_MODE) as? String
         val themeMode = if (themeModeRaw != null) {
             presentCount++
@@ -557,6 +597,30 @@ object BackupManager {
             defaults.proxyUsername
         }
 
+        val dohModeRaw = obj.opt(KEY_DOH_MODE) as? String
+        val parsedDohMode = if (dohModeRaw != null) {
+            presentCount++
+            DohMode.entries.firstOrNull { it.name.equals(dohModeRaw.trim(), ignoreCase = true) }
+                ?: defaults.dohMode
+        } else {
+            defaults.dohMode
+        }
+
+        val customDohUrlRaw = obj.opt(KEY_CUSTOM_DOH_URL) as? String
+        val customDohUrl = if (customDohUrlRaw != null) {
+            presentCount++
+            val trimmed = customDohUrlRaw.trim()
+            if (trimmed.isEmpty() || DohConfig.isValidCustomDohUrl(trimmed)) trimmed else ""
+        } else {
+            defaults.customDohUrl
+        }
+
+        val dohMode = if (parsedDohMode == DohMode.CUSTOM && !DohConfig.isValidCustomDohUrl(customDohUrl)) {
+            DohMode.OFF
+        } else {
+            parsedDohMode
+        }
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -572,6 +636,7 @@ object BackupManager {
             adBlockerWhitelistedDomains = whitelist,
             adBlockerManualRules = manualRules,
             adBlockerSubscriptions = subscriptions,
+            enabledFilterLists = enabledFilterLists,
             webDarkModeEnabled = webDarkMode,
             soundOnComplete = soundOnComplete,
             themeMode = themeMode,
@@ -582,7 +647,9 @@ object BackupManager {
             proxyType = proxyType,
             proxyHost = proxyHost,
             proxyPort = proxyPort,
-            proxyUsername = proxyUsername
+            proxyUsername = proxyUsername,
+            dohMode = dohMode,
+            customDohUrl = customDohUrl
         ) to presentCount
     }
 

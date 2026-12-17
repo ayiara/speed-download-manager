@@ -19,6 +19,8 @@ class AdBlockerTest {
     @After
     fun tearDown() {
         AdBlocker.updateWhitelistedDomains(emptySet())
+        AdBlocker.clearCustomFilterRules()
+        AdBlocker.clearSubscribedSnapshot()
     }
 
     @Test
@@ -1013,5 +1015,327 @@ class AdBlockerTest {
         assertTrue(cleanerJs.contains("pagehide"))
         assertTrue(cleanerJs.contains("beforeunload"))
         assertTrue(cleanerJs.contains("IDLE_SCAN_DELAY_MS = 500"))
+    }
+
+    @Test
+    fun expandedPopunderNetworksAndRotatingScripts_blockedWithoutFalsePositivesAndRespectPause() {
+        val pageUrl = "https://oppadrama.io/series/drama-terbaru"
+
+        // 1. Newly expanded popunder / clickunder ad-network domains
+        val popunderDomainUrls = listOf(
+            "https://c1.popadscdn.net/pop.js",
+            "https://cdn.popcashjs.com/show.js",
+            "https://pl12345.highrevenuegate.com/script.js",
+            "https://cdn.profitablecpmrate.com/banner.js",
+            "https://go.propellerclick.com/click",
+            "https://s.alwingulla.com/tag.js",
+            "https://cdn.hilltopads.org/v1/loader.js",
+            "https://r.clksite.com/adServe/banners",
+            "https://syndication.exosrv.com/ads.php",
+            "https://poweredby.jads.co/js/jads.js",
+            "https://s.gksn.net/tag.js",
+            "https://cdn.richads.com/push.js",
+            "https://cdn.ts-srv.com/pop.js",
+            "https://media.tjstatic.com/ad.js",
+            "https://js.onclicka.com/loader.js",
+            "https://d123.admaven.net/script.js",
+            "https://bdv.bidvertiser.com/BidVertiser.dbm",
+            "https://jsc.mgid.io/site/123.js",
+            "https://cdn.taboolasyndication.com/libtrc/loader.js",
+            "https://widgets.outbrainimg.com/outbrain.js",
+            "https://cdn.aclib.com/lib.js"
+        )
+        for (url in popunderDomainUrls) {
+            assertTrue("Expected popunder domain URL to be blocked: $url", AdBlocker.shouldBlockResource(url, pageUrl))
+        }
+
+        // 2. Rotating popunder script signatures on arbitrary third-party hosts
+        val rotatingScriptUrls = listOf(
+            "https://random-rotating-cdn.xyz/a1b2c3d4e5f60123456789abcdef0123/invoke.js",
+            "https://pl9911.unknown-cdn.top/ab/cd/ef/abcdef0123456789abcdef0123456789.js",
+            "https://unknown-monetag-mirror.net/pfe/current/tag.min.js",
+            "https://unknown-monetag-mirror.net/pfe/current/micro.tag.min.js",
+            "https://unknown-mirror.click/assets/aclib.min.js",
+            "https://unknown-mirror.click/js/popunder.js",
+            "https://unknown-mirror.click/js/clickunder.js",
+            "https://third-party-ad-host.biz/loader/invoke.js",
+            "https://third-party-ad-host.biz/400/7654321"
+        )
+        for (url in rotatingScriptUrls) {
+            assertTrue("Expected rotating popunder script to be blocked: $url", AdBlocker.shouldBlockResource(url, pageUrl))
+        }
+
+        // 3. First-party same-site navigation & first-party scripts are NOT false-positived
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/episode-27", pageUrl))
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/assets/invoke.js", pageUrl))
+        assertFalse(AdBlocker.shouldBlockResource("https://oppadrama.io/wp-content/themes/drama/app.js", pageUrl))
+
+        // 4. Legitimate video CDNs, HLS/DASH manifests, segments, MP4, and subtitles are NEVER blocked
+        val legitimateMediaUrls = listOf(
+            "https://cdn-video-01.dramacdn.net/hls/ep27/master.m3u8",
+            "https://cdn-video-01.dramacdn.net/dash/ep27/manifest.mpd",
+            "https://cdn-video-01.dramacdn.net/hls/ep27/seg_001.ts",
+            "https://cdn-video-01.dramacdn.net/dash/ep27/chunk_001.m4s",
+            "https://cdn-video-01.dramacdn.net/files/episode-27-1080p.mp4",
+            "https://cdn-video-01.dramacdn.net/subs/episode-27-id.vtt",
+            "https://cdn-video-01.dramacdn.net/subs/episode-27-en.srt",
+            // Even if a media path contains words like "popunder" on a video file extension, protected media wins
+            "https://cdn-video-01.dramacdn.net/stream/popunder_documentary.m3u8"
+        )
+        for (mediaUrl in legitimateMediaUrls) {
+            assertFalse("Protected media URL must NOT be blocked: $mediaUrl", AdBlocker.shouldBlockResource(mediaUrl, pageUrl))
+        }
+
+        // 5. Pausing AdBlock on oppadrama.io bypasses network blocking for that host only
+        AdBlocker.updateWhitelistedDomains(setOf("oppadrama.io"))
+        assertFalse(
+            "Paused site must bypass popunder domain blocking",
+            AdBlocker.shouldBlockResource("https://c1.popadscdn.net/pop.js", pageUrl)
+        )
+        assertFalse(
+            "Paused site must bypass third-party invoke.js blocking",
+            AdBlocker.shouldBlockResource("https://third-party-ad-host.biz/loader/invoke.js", pageUrl)
+        )
+        assertTrue(
+            "Non-paused site must still block popunder domains",
+            AdBlocker.shouldBlockResource("https://c1.popadscdn.net/pop.js", "https://other-streaming.example/watch")
+        )
+    }
+
+    @Test
+    fun antiPopunderScript_containsRequiredGuardsAndSafetyProtections() {
+        val js = AntiPopunderScript.getInjectionJs()
+        assertTrue(js.contains("__sdmAntiPopunderInstalled"))
+        assertTrue(js.contains("window.open"))
+        assertTrue(js.contains("HTMLAnchorElement.prototype.click"))
+        assertTrue(js.contains("EventTarget.prototype.dispatchEvent"))
+        assertTrue(js.contains("isInvisibleClickOverlay"))
+        assertTrue(js.contains("pointerdown"))
+        assertTrue(js.contains("touchstart"))
+        assertTrue(js.contains("defaultPrevented"))
+        assertTrue(js.contains("window.location.assign"))
+        assertTrue(js.contains("observer.disconnect()"))
+        assertTrue(js.contains("video, audio, iframe, input"))
+    }
+
+    @Test
+    fun subscribedFilterSnapshot_blocksSubdomainsHonorsAllowlistWhitelistAndProtectedMedia() {
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf("pop-network.xyz", "tracker-suite.example.net"),
+                allowedHosts = setOf("safe.pop-network.xyz")
+            )
+        )
+
+        val browsingPage = "https://news-site.example.org/article/42"
+
+        // 1. Subscribed blocklist blocks exact host and subdomains
+        assertTrue(AdBlocker.shouldBlockResource("https://pop-network.xyz/loader.js", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://a.b.tracker-suite.example.net/collect", browsingPage))
+
+        // 2. Subscribed allowedHosts (@@||) overrides subscribed blockedHosts (including subdomains)
+        assertFalse(AdBlocker.shouldBlockResource("https://safe.pop-network.xyz/widget.js", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.safe.pop-network.xyz/widget.js", browsingPage))
+
+        // 3. Protected media streams (.m3u8, .mpd, .ts, .m4s, .mp4, subtitles) are NEVER blocked
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/master.m3u8", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/manifest.mpd", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/seg01.ts", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/chunk01.m4s", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/video/clip.mp4", browsingPage))
+        assertFalse(AdBlocker.shouldBlockResource("https://cdn.pop-network.xyz/subs/en.vtt", browsingPage))
+
+        // 4. Intentional top-level main-frame navigation to a domain in subscribedSnapshot is NOT blocked,
+        //    whereas a cross-domain main-frame redirect from another site IS blocked
+        assertFalse(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/dashboard",
+                pageUrl = "",
+                isMainFrame = true
+            )
+        )
+        assertFalse(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/settings",
+                pageUrl = "https://pop-network.xyz/dashboard",
+                isMainFrame = true
+            )
+        )
+        assertTrue(
+            AdBlocker.shouldBlockResource(
+                url = "https://pop-network.xyz/offer",
+                pageUrl = browsingPage,
+                isMainFrame = true
+            )
+        )
+
+        // 5. User manual @@|| exception overrides subscribed blocklist
+        AdBlocker.updateCustomFilterRules(
+            blockedDomains = emptySet(),
+            exceptionDomains = setOf("tracker-suite.example.net")
+        )
+        assertFalse(AdBlocker.shouldBlockResource("https://api.tracker-suite.example.net/v1", browsingPage))
+        assertTrue(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+
+        // 6. "Pause AdBlock on this site" (per-site whitelist) overrides subscribed blocklists completely
+        AdBlocker.updateWhitelistedDomains(setOf("news-site.example.org"))
+        assertFalse(AdBlocker.shouldBlockResource("https://sub.pop-network.xyz/pixel.gif", browsingPage))
+        assertTrue(
+            AdBlocker.shouldBlockResource(
+                "https://sub.pop-network.xyz/pixel.gif",
+                "https://other-site.example.com/"
+            )
+        )
+    }
+
+    @Test
+    fun captchaVerificationResources_areProtectedEvenWithSubscribedFilterLists_whileGoogleAdsStayBlocked() {
+        // Simulate overly aggressive subscribed filter lists (AdGuard DNS / OISD Small)
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf(
+                    "recaptcha.net",
+                    "www.gstatic.com",
+                    "gstatic.com",
+                    "challenges.cloudflare.com",
+                    "hcaptcha.com",
+                    "js.hcaptcha.com",
+                    "newassets.hcaptcha.com",
+                    "arkoselabs.com",
+                    "funcaptcha.com",
+                    "www.google.com",
+                    "ad-tracker-subscribed.example"
+                )
+            )
+        )
+
+        val browsingPage = "https://www.google.com/sorry/index"
+        val captchaUrls = listOf(
+            "https://www.recaptcha.net/recaptcha/api.js",
+            "https://recaptcha.net/recaptcha/api2/anchor?k=abc",
+            "https://www.gstatic.com/recaptcha/releases/v1/recaptcha__en.js",
+            "https://challenges.cloudflare.com/turnstile/v0/api.js",
+            "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/orchestrate/chl_page/v1",
+            "https://hcaptcha.com/1/api.js",
+            "https://js.hcaptcha.com/1/api.js",
+            "https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html",
+            "https://www.google.com/recaptcha/api.js",
+            "https://www.google.com/recaptcha/api2/bframe?hl=en&v=123",
+            "https://client-api.arkoselabs.com/v2/api.js",
+            "https://cdn.funcaptcha.com/fc/api/"
+        )
+        captchaUrls.forEach { url ->
+            assertFalse("Expected CAPTCHA resource allowed by isAdUrl: $url", AdBlocker.isAdUrl(url))
+            assertFalse(
+                "Expected CAPTCHA resource allowed by shouldBlockResource: $url",
+                AdBlocker.shouldBlockResource(url, browsingPage)
+            )
+            assertFalse(
+                "Expected CAPTCHA resource allowed by isSpamRedirectUrl: $url",
+                AdBlocker.isSpamRedirectUrl(url)
+            )
+        }
+
+        // Direct isAdHost check also protects CAPTCHA infrastructure against subscribed lists
+        assertFalse(AdBlocker.isAdHost("www.recaptcha.net"))
+        assertFalse(AdBlocker.isAdHost("www.gstatic.com"))
+        assertFalse(AdBlocker.isAdHost("challenges.cloudflare.com"))
+        assertFalse(AdBlocker.isAdHost("js.hcaptcha.com"))
+        assertFalse(AdBlocker.isAdHost("newassets.hcaptcha.com"))
+
+        // Cosmetic cleaner must not touch CAPTCHA challenge frames
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://challenges.cloudflare.com/turnstile/v0/api.js"))
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://newassets.hcaptcha.com/captcha/v1/test"))
+        assertTrue(AdBlocker.isCosmeticCleanerExcludedUrl("https://www.recaptcha.net/recaptcha/api2/anchor"))
+
+        // Google ad networks and subscribed ad domains remain strictly blocked
+        val blockedAdUrls = listOf(
+            "https://doubleclick.net/pixel.gif",
+            "https://googleads.g.doubleclick.net/pagead/ads",
+            "https://googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://www.googleadservices.com/pagead/conversion.js",
+            "https://adservice.google.com/adsid/integrator.js",
+            "https://sub.ad-tracker-subscribed.example/banner.js"
+        )
+        blockedAdUrls.forEach { url ->
+            assertTrue("Expected ad URL strictly blocked by isAdUrl: $url", AdBlocker.isAdUrl(url))
+            assertTrue(
+                "Expected ad URL strictly blocked by shouldBlockResource: $url",
+                AdBlocker.shouldBlockResource(url, browsingPage)
+            )
+        }
+        assertFalse(AdBlocker.isCosmeticCleanerExcludedUrl("https://adservice.google.com/adsid/integrator.js"))
+    }
+
+    @Test
+    fun googleSearchVerificationSubresources_areAllowedOnGoogleSearchWithSubscribedDnsLists_whileAdNetworksStayBlocked() {
+        // Simulate aggressive subscribed DNS lists (AdGuard DNS / OISD Small) blocking Google telemetry/widget hosts
+        AdBlocker.updateSubscribedSnapshot(
+            SubscribedFilterSnapshot(
+                blockedHosts = setOf(
+                    "ogs.google.com",
+                    "apis.google.com",
+                    "gstatic.com",
+                    "www.gstatic.com",
+                    "googleusercontent.com",
+                    "lh3.googleusercontent.com",
+                    "www.google.com",
+                    "www.google.co.id"
+                )
+            )
+        )
+
+        val googleSearchPages = listOf(
+            "https://www.google.com/search?q=speed+download+manager",
+            "https://www.google.co.id/search?q=android+studio"
+        )
+
+        val allowedVerificationSubresources = listOf(
+            "https://www.google.com/gen_204?atyp=i&ct=slh",
+            "https://www.google.co.id/client_204?atyp=i&ct=search",
+            "https://www.google.com/async/bgasy?yv=3",
+            "https://www.google.co.id/complete/search?q=speed&cp=5",
+            "https://www.google.com/recaptcha/api2/anchor?k=abc",
+            "https://ogs.google.com/u/0/widget/app?origin=https://www.google.com",
+            "https://apis.google.com/js/api.js",
+            "https://www.gstatic.com/og/_/js/k=og.qtm.en_US.js",
+            "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcTest",
+            "https://lh3.googleusercontent.com/ogw/ADea4I5TestAvatar=s64-c-mo"
+        )
+
+        val strictlyBlockedAdNetworks = listOf(
+            "https://doubleclick.net/pixel.gif",
+            "https://googleads.g.doubleclick.net/pagead/ads",
+            "https://googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js",
+            "https://www.googleadservices.com/pagead/conversion.js",
+            "https://adservice.google.com/adsid/integrator.js",
+            "https://adservice.google.co.id/adsid/integrator.js"
+        )
+
+        for (pageUrl in googleSearchPages) {
+            for (subresource in allowedVerificationSubresources) {
+                assertFalse(
+                    "Expected non-ad Google Search subresource allowed on $pageUrl: $subresource",
+                    AdBlocker.shouldBlockResource(url = subresource, pageUrl = pageUrl)
+                )
+            }
+            for (adUrl in strictlyBlockedAdNetworks) {
+                assertTrue(
+                    "Expected ad network strictly blocked on $pageUrl: $adUrl",
+                    AdBlocker.shouldBlockResource(url = adUrl, pageUrl = pageUrl)
+                )
+            }
+        }
+
+        // Google ad subdomains must never be treated as trusted Google Search hosts
+        assertTrue(AdBlocker.isTrustedGoogleSearchHost("www.google.com"))
+        assertTrue(AdBlocker.isTrustedGoogleSearchHost("www.google.co.id"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("adservice.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("pagead2.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("googleads.google.com"))
+        assertFalse(AdBlocker.isTrustedGoogleSearchHost("tpc.google.com"))
     }
 }

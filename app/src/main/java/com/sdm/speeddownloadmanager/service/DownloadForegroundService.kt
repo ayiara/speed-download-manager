@@ -22,6 +22,7 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DirectPositionalWriter
 import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
 import com.sdm.speeddownloadmanager.engine.DownloadQueueCoordinator
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
@@ -1630,6 +1631,17 @@ class DownloadForegroundService : Service() {
                     }
                 }
             }
+            runCatching {
+                val staging = app.fileExporter.createDirectStagingFile(app, taskId)
+                if (staging.exists()) {
+                    staging.delete()
+                }
+            }
+            DirectPositionalWriter.cleanupLegacyPartFiles(
+                stagingDir = app.fileExporter.getTempDownloadsDir(app),
+                taskId = taskId,
+                tempFilePath = tempFilePath
+            )
             runCatching {
                 val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
                 if (hlsDir.exists()) {

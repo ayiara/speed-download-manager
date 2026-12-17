@@ -190,7 +190,7 @@ fun DetectedMediaBottomSheet(
                 if (items.isNotEmpty()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (!isReAuthMode) {
                             TextButton(
@@ -200,7 +200,8 @@ fun DetectedMediaBottomSheet(
                                         selectedUrls = emptySet()
                                     }
                                 },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Checklist,
@@ -224,7 +225,8 @@ fun DetectedMediaBottomSheet(
                                 selectedUrls = emptySet()
                                 onClearAll()
                             },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(stringResource(R.string.action_clear))
                         }
@@ -504,23 +506,14 @@ private fun DetectedMediaRow(
                 } else {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = when {
-                            item.isAudioHls -> MaterialTheme.colorScheme.tertiaryContainer
-                            isSubtitle -> MaterialTheme.colorScheme.tertiaryContainer
-                            isHls || isDash -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.secondaryContainer
-                        }
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
                         Icon(
                             imageVector = categoryIcon(item.category),
                             contentDescription = null,
-                            tint = when {
-                                item.isAudioHls || isSubtitle -> MaterialTheme.colorScheme.onTertiaryContainer
-                                isHls || isDash -> MaterialTheme.colorScheme.onPrimaryContainer
-                                else -> MaterialTheme.colorScheme.onSecondaryContainer
-                            },
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .padding(9.dp)
+                                .padding(10.dp)
                                 .size(20.dp)
                         )
                     }
@@ -549,6 +542,8 @@ private fun DetectedMediaRow(
                 if (!isMultiSelectMode) {
                     FilledTonalButton(
                         onClick = onDownloadClick,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(
@@ -556,7 +551,7 @@ private fun DetectedMediaRow(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = stringResource(R.string.action_download),
                             maxLines = 1
@@ -581,13 +576,13 @@ private fun DetectedMediaRow(
                         item.isAudioHls -> {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
                             ) {
                                 Text(
                                     text = stringResource(R.string.detected_hls_audio_badge),
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
@@ -640,13 +635,13 @@ private fun DetectedMediaRow(
                         isSubtitle -> {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                color = MaterialTheme.colorScheme.surfaceContainerHighest
                             ) {
                                 Text(
                                     text = item.extension.uppercase(Locale.US),
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
@@ -863,8 +858,11 @@ private fun DetectedMediaRow(
                 ) {
                     OutlinedButton(
                         onClick = onDownloadClick,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
@@ -880,8 +878,11 @@ private fun DetectedMediaRow(
                     }
                     FilledTonalButton(
                         onClick = onDownloadSubtitleAsSrtClick,
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Subtitles,
@@ -901,8 +902,11 @@ private fun DetectedMediaRow(
             if (!isMultiSelectMode && onPeekZipClick != null) {
                 OutlinedButton(
                     onClick = onPeekZipClick,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.FolderZip,

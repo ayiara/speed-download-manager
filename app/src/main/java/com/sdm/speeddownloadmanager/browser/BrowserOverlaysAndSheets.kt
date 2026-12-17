@@ -17,7 +17,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -214,17 +213,17 @@ fun BrowserTopAddressBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Spacious Address Pill: [AdBlock Shield] [Domain / URL] [Reload/Stop]
                 Surface(
                     onClick = onAddressBarClick,
                     modifier = Modifier
                         .weight(1f)
-                        .height(42.dp),
-                    shape = RoundedCornerShape(21.dp),
+                        .height(48.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = if (isPrivate) {
                         SdmTheme.colors.warningContainer.copy(alpha = 0.45f)
                     } else {
@@ -233,21 +232,21 @@ fun BrowserTopAddressBar(
                     border = if (isPrivate) {
                         BorderStroke(1.dp, privateAccent.copy(alpha = 0.55f))
                     } else {
-                        BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        SdmTheme.cardBorder
                     }
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 4.dp, end = 4.dp),
+                            .padding(horizontal = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (!isNewTabPage) {
-                            // Compact HTTPS / AdBlock Shield Button (Tap for Quick Site Shield & Whitelist)
+                            // HTTPS / AdBlock Shield Button (44dp+ touch target for Quick Site Shield & Whitelist)
                             IconButton(
                                 onClick = onShieldClick,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     val shieldIcon = when {
@@ -325,7 +324,7 @@ fun BrowserTopAddressBar(
                         if (!isNewTabPage) {
                             IconButton(
                                 onClick = onReloadOrStopClick,
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -345,12 +344,12 @@ fun BrowserTopAddressBar(
                 }
 
                 if (!isNewTabPage) {
-                    // Dedicated Media & Files Grabber Button (CloudDownload icon + Electric Cyan badge + pulse)
+                    // Dedicated Media & Files Grabber Button (48dp touch target + primary badge + subtle pulse)
                     val hasDetectedMedia = detectedMediaCount > 0
                     Surface(
                         onClick = onMediaGrabberClick,
                         modifier = Modifier
-                            .size(42.dp)
+                            .size(48.dp)
                             .graphicsLayer {
                                 scaleX = mediaPulseScale.value
                                 scaleY = mediaPulseScale.value
@@ -408,7 +407,7 @@ fun BrowserTopAddressBar(
                     )
                     IconButton(
                         onClick = onOpenGridMenu,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
@@ -431,8 +430,8 @@ fun BrowserTopAddressBar(
                 )
             } else {
                 HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    thickness = 1.dp,
+                    color = SdmTheme.dividerColor
                 )
             }
         }
@@ -451,11 +450,13 @@ private fun TabCounterChip(
     } else {
         Color.Transparent
     }
+    val tabsDescription = stringResource(R.string.cd_browser_tabs, tabCount)
     Box(
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = tabsDescription },
         contentAlignment = Alignment.Center
     ) {
         Surface(
@@ -928,7 +929,7 @@ fun BrowserBottomToolbar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                color = SdmTheme.dividerColor
             )
             Row(
                 modifier = Modifier
@@ -1177,7 +1178,7 @@ fun FindInPageBar(
                 IconButton(
                     onClick = onFindPrev,
                     enabled = totalMatches > 0,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowUp,
@@ -1189,7 +1190,7 @@ fun FindInPageBar(
                 IconButton(
                     onClick = onFindNext,
                     enabled = totalMatches > 0,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -1200,7 +1201,7 @@ fun FindInPageBar(
 
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1209,7 +1210,7 @@ fun FindInPageBar(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp)
+            HorizontalDivider(thickness = 1.dp, color = SdmTheme.dividerColor)
         }
     }
 }
@@ -1970,392 +1971,6 @@ private fun GridFeatureTile(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-        }
-    }
-}
-
-// =============================================================================
-// 8. Visual Card Tab Switcher BottomSheet (Normal | Private Segments + Rich Cards)
-// =============================================================================
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-fun VisualTabSwitcherBottomSheet(
-    tabs: List<BrowserTabState>,
-    activeTabId: String,
-    initialShowPrivate: Boolean = tabs.firstOrNull { it.tabId == activeTabId }?.isPrivate == true,
-    onSelectTab: (String) -> Unit,
-    onCloseTab: (String) -> Unit,
-    onCreateNewTab: (isPrivate: Boolean) -> Unit,
-    onCloseAllTabsInSegment: (onlyPrivate: Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var showingPrivateTabs by remember {
-        mutableStateOf(initialShowPrivate)
-    }
-
-    val normalTabs = remember(tabs) { tabs.filter { !it.isPrivate } }
-    val privateTabs = remember(tabs) { tabs.filter { it.isPrivate } }
-    val displayedTabs = if (showingPrivateTabs) privateTabs else normalTabs
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.browser_tabs_title, tabs.size, BrowserViewModel.MAX_TABS),
-                    style = MaterialTheme.typography.titleMedium.tabular(),
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Normal (N) | Private (P) Segment Control
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = !showingPrivateTabs,
-                    onClick = { showingPrivateTabs = false },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                    colors = SdmTheme.segmentedButtonColors(),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.browser_tabs_segment_normal, normalTabs.size),
-                        style = MaterialTheme.typography.labelMedium.tabular(),
-                        maxLines = 1
-                    )
-                }
-
-                SegmentedButton(
-                    selected = showingPrivateTabs,
-                    onClick = { showingPrivateTabs = true },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                    colors = SdmTheme.segmentedButtonColors(),
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.VisibilityOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.browser_tabs_segment_private, privateTabs.size),
-                        style = MaterialTheme.typography.labelMedium.tabular(),
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (displayedTabs.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (showingPrivateTabs) {
-                            Icon(
-                                imageVector = Icons.Rounded.VisibilityOff,
-                                contentDescription = null,
-                                modifier = Modifier.size(40.dp),
-                                tint = SdmTheme.colors.warning.copy(alpha = 0.85f)
-                            )
-                            Text(
-                                text = stringResource(R.string.browser_no_private_tabs),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = stringResource(R.string.browser_tabs_private_empty_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Public,
-                                contentDescription = null,
-                                modifier = Modifier.size(40.dp),
-                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                            )
-                            Text(
-                                text = stringResource(R.string.browser_no_normal_tabs),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = stringResource(R.string.browser_tabs_normal_empty_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 370.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 8.dp)
-                ) {
-                    items(items = displayedTabs, key = { it.tabId }) { tab ->
-                        val isActive = tab.tabId == activeTabId
-                        val accentColor = if (tab.isPrivate) {
-                            SdmTheme.colors.warning
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        }
-                        val iconContainer = when {
-                            tab.isPrivate -> SdmTheme.colors.warningContainer
-                            isActive -> MaterialTheme.colorScheme.primaryContainer
-                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                        val title = if (tab.isNewTabPage) {
-                            if (tab.isPrivate) {
-                                stringResource(R.string.browser_private_new_tab_title)
-                            } else {
-                                stringResource(R.string.browser_new_tab_title)
-                            }
-                        } else {
-                            tab.title.ifBlank { AdBlocker.extractHost(tab.url) ?: tab.url }
-                        }
-                        val domain = if (tab.isNewTabPage) {
-                            stringResource(R.string.browser_tabs_new_page)
-                        } else {
-                            AdBlocker.extractHost(tab.url) ?: tab.url
-                        }
-
-                        OutlinedCard(
-                            onClick = { onSelectTab(tab.tabId) },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            border = if (isActive) {
-                                BorderStroke(1.6.dp, accentColor)
-                            } else {
-                                SdmTheme.cardBorder
-                            }
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        modifier = Modifier.size(36.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = iconContainer
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = when {
-                                                    tab.isPrivate -> Icons.Rounded.VisibilityOff
-                                                    tab.isNewTabPage -> Icons.Rounded.Public
-                                                    else -> Icons.Rounded.Language
-                                                },
-                                                contentDescription = null,
-                                                modifier = Modifier.size(19.dp),
-                                                tint = if (isActive || tab.isPrivate) {
-                                                    accentColor
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
-                                            )
-                                        }
-                                    }
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = title,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = domain,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isActive) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    IconButton(
-                                        onClick = { onCloseTab(tab.tabId) },
-                                        modifier = Modifier.size(48.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = stringResource(R.string.cd_close_tab),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-
-                                if (tab.detectedLinks.isNotEmpty() || tab.blockedAdsCount > 0 || tab.isDesktopMode) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        if (tab.detectedLinks.isNotEmpty()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.primaryContainer
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Download,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(13.dp),
-                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                                    )
-                                                    Text(
-                                                        text = stringResource(
-                                                            R.string.browser_tabs_media_count,
-                                                            tab.detectedLinks.size
-                                                        ),
-                                                        style = MaterialTheme.typography.labelSmall.tabular(),
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (tab.blockedAdsCount > 0) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            ) {
-                                                Text(
-                                                    text = stringResource(
-                                                        R.string.browser_tabs_ads_blocked,
-                                                        tab.blockedAdsCount
-                                                    ),
-                                                    style = MaterialTheme.typography.labelSmall.tabular(),
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                        if (tab.isDesktopMode) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerHigh
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.browser_tabs_desktop_chip),
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Bottom Action Bar: + New Tab / + New Private Tab & Close All
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = { onCreateNewTab(showingPrivateTabs) },
-                    enabled = tabs.size < BrowserViewModel.MAX_TABS,
-                    colors = if (showingPrivateTabs) {
-                        ButtonDefaults.filledTonalButtonColors(
-                            containerColor = SdmTheme.colors.warningContainer,
-                            contentColor = SdmTheme.colors.onWarningContainer
-                        )
-                    } else {
-                        ButtonDefaults.filledTonalButtonColors()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (showingPrivateTabs) {
-                            stringResource(R.string.browser_tabs_new_private)
-                        } else {
-                            stringResource(R.string.browser_menu_new_tab)
-                        },
-                        maxLines = 1
-                    )
-                }
-
-                if (displayedTabs.isNotEmpty()) {
-                    TextButton(
-                        onClick = { onCloseAllTabsInSegment(showingPrivateTabs) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.browser_tabs_close_all),
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
                 }
             }
         }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,12 +30,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
@@ -46,6 +50,11 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -83,6 +92,8 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.DohConfig
+import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
 import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.ui.FormatUtils
@@ -290,7 +301,7 @@ fun ConnectionsSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                color = SdmTheme.dividerColor
                             )
 
                             FlowRow(
@@ -412,7 +423,7 @@ fun ConnectionsSettingsScreen(
                             )
 
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                color = SdmTheme.dividerColor
                             )
 
                             NumericStepperRow(
@@ -745,6 +756,7 @@ fun NetworkPowerSettingsScreen(
     onWifiOnlyChange: (Boolean) -> Unit,
     onAutoResumeNetworkChange: (Boolean) -> Unit,
     onPauseLowBatteryChange: (Boolean) -> Unit,
+    onSaveDohConfig: (DohConfig) -> Unit,
     onOpenBatteryOptimizationSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -759,7 +771,8 @@ fun NetworkPowerSettingsScreen(
                 SettingsHighlightKeys.WIFI_ONLY,
                 SettingsHighlightKeys.AUTO_RESUME,
                 SettingsHighlightKeys.LOW_BATTERY -> 0
-                SettingsHighlightKeys.BATTERY_OPTIMIZATION -> 1
+                SettingsHighlightKeys.DOH -> 1
+                SettingsHighlightKeys.BATTERY_OPTIMIZATION -> 2
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -814,6 +827,15 @@ fun NetworkPowerSettingsScreen(
                         isHighlighted = activeHighlight == SettingsHighlightKeys.LOW_BATTERY
                     )
                 }
+            }
+
+            item(key = SettingsHighlightKeys.DOH) {
+                DohSettingsCard(
+                    savedConfig = settings.dohConfig,
+                    isCustomProxyActive = settings.proxyConfig.isEnabled,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.DOH,
+                    onSaveDohConfig = onSaveDohConfig
+                )
             }
 
             item(key = SettingsHighlightKeys.BATTERY_OPTIMIZATION) {
@@ -903,6 +925,226 @@ fun NetworkPowerSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DohSettingsCard(
+    savedConfig: DohConfig,
+    isCustomProxyActive: Boolean,
+    isHighlighted: Boolean,
+    onSaveDohConfig: (DohConfig) -> Unit
+) {
+    var selectedMode by remember(savedConfig.mode) { mutableStateOf(savedConfig.mode) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var customUrlInput by remember(savedConfig.customUrl) { mutableStateOf(savedConfig.customUrl) }
+    var customUrlError by remember { mutableStateOf<String?>(null) }
+    val invalidUrlMsg = stringResource(R.string.settings_doh_error_url)
+
+    @Composable
+    fun dohModeLabel(mode: DohMode): String = when (mode) {
+        DohMode.OFF -> stringResource(R.string.settings_doh_mode_off)
+        DohMode.CLOUDFLARE -> stringResource(R.string.settings_doh_mode_cloudflare)
+        DohMode.GOOGLE -> stringResource(R.string.settings_doh_mode_google)
+        DohMode.ADGUARD -> stringResource(R.string.settings_doh_mode_adguard)
+        DohMode.QUAD9 -> stringResource(R.string.settings_doh_mode_quad9)
+        DohMode.CUSTOM -> stringResource(R.string.settings_doh_mode_custom)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel(text = stringResource(R.string.settings_doh_section))
+        SettingsGroupCard(
+            isHighlighted = isHighlighted,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dns,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_doh_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_doh_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = dohModeLabel(selectedMode),
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded)
+                        },
+                        colors = SdmTheme.outlinedTextFieldColors(),
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        shape = RoundedCornerShape(12.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = SdmTheme.cardBorder
+                    ) {
+                        DohMode.entries.forEach { mode ->
+                            val isSelected = selectedMode == mode
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = dohModeLabel(mode),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                modifier = if (isSelected) {
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                                onClick = {
+                                    selectedMode = mode
+                                    customUrlError = null
+                                    menuExpanded = false
+                                    if (mode != DohMode.CUSTOM) {
+                                        onSaveDohConfig(
+                                            DohConfig(
+                                                mode = mode,
+                                                customUrl = customUrlInput.trim()
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = selectedMode == DohMode.CUSTOM) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customUrlInput,
+                            onValueChange = {
+                                customUrlInput = it
+                                customUrlError = null
+                            },
+                            label = { Text(stringResource(R.string.settings_doh_custom_url_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_doh_custom_url_placeholder)) },
+                            singleLine = true,
+                            isError = customUrlError != null,
+                            supportingText = customUrlError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                val candidate = DohConfig(
+                                    mode = DohMode.CUSTOM,
+                                    customUrl = customUrlInput.trim()
+                                )
+                                if (!candidate.isValid) {
+                                    customUrlError = invalidUrlMsg
+                                } else {
+                                    customUrlError = null
+                                    onSaveDohConfig(candidate)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(stringResource(R.string.settings_doh_save_button))
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isCustomProxyActive) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HorizontalDivider(color = SdmTheme.dividerColor)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_doh_proxy_note),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1078,11 +1320,15 @@ fun AppearanceLanguageSettingsScreen(
 @Composable
 fun BrowserPrivacySettingsScreen(
     settings: AppSettings,
+    subscribedBlockedDomainCount: Int,
+    isFilterListsSyncing: Boolean,
     highlightKey: String?,
     onClearHighlight: () -> Unit,
     onNavigateBack: () -> Unit,
     onAdBlockerDefaultChange: (Boolean) -> Unit,
     onOpenAdBlockManagement: () -> Unit,
+    onToggleFilterList: (id: String, enabled: Boolean) -> Unit,
+    onUpdateFilterLists: () -> Unit,
     onRemoveWhitelistDomain: (String) -> Unit,
     onClearWhitelist: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
@@ -1099,7 +1345,8 @@ fun BrowserPrivacySettingsScreen(
                 SettingsHighlightKeys.ADBLOCK_DEFAULT,
                 SettingsHighlightKeys.CLIPBOARD,
                 SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
-                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 1
+                SettingsHighlightKeys.ADBLOCK_FILTERS -> 1
+                SettingsHighlightKeys.ADBLOCK_WHITELIST -> 2
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1143,6 +1390,7 @@ fun BrowserPrivacySettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 56.dp)
                             .clickable(onClick = onOpenAdBlockManagement)
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1151,7 +1399,7 @@ fun BrowserPrivacySettingsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(
@@ -1203,6 +1451,18 @@ fun BrowserPrivacySettingsScreen(
                 }
             }
 
+            // Curated Updatable AdBlock Filter Lists Card
+            item(key = "browser_adblock_filter_lists") {
+                AdBlockFilterListsCard(
+                    settings = settings,
+                    activeDomainCount = subscribedBlockedDomainCount,
+                    isSyncing = isFilterListsSyncing,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.ADBLOCK_FILTERS,
+                    onToggleList = onToggleFilterList,
+                    onUpdateLists = onUpdateFilterLists
+                )
+            }
+
             // AdBlock Whitelist Management Card
             item(key = SettingsHighlightKeys.ADBLOCK_WHITELIST) {
                 SettingsGroupCard(
@@ -1213,12 +1473,12 @@ fun BrowserPrivacySettingsScreen(
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shield,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -1239,7 +1499,10 @@ fun BrowserPrivacySettingsScreen(
                             }
                         }
                         if (sortedWhitelist.isNotEmpty()) {
-                            TextButton(onClick = onClearWhitelist) {
+                            TextButton(
+                                onClick = onClearWhitelist,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
                                 Text(stringResource(R.string.settings_whitelist_clear_all))
                             }
                         }
@@ -1253,14 +1516,8 @@ fun BrowserPrivacySettingsScreen(
                             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
                         )
                     } else {
-                        sortedWhitelist.forEachIndexed { index, domain ->
-                            if (index > 0) {
-                                SettingsGroupDivider()
-                            } else {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                                )
-                            }
+                        sortedWhitelist.forEach { domain ->
+                            SettingsGroupDivider()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

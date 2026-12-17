@@ -99,6 +99,15 @@ class FileExporter(
         return File(dir, "task_${taskId}_${safeName}.part")
     }
 
+    /**
+     * Returns the single staging file (`<taskId>.sdm.part`) used by the Direct Positional Write
+     * HTTP multi-thread engine inside app-private staging storage.
+     */
+    fun createDirectStagingFile(context: Context, taskId: Long): File {
+        val dir = getTempDownloadsDir(context)
+        return File(dir, "${taskId}.sdm.part")
+    }
+
     fun getHlsTaskDir(context: Context, taskId: Long, createIfMissing: Boolean = true): File {
         val dir = File(getTempDownloadsDir(context), "hls_task_$taskId")
         if (createIfMissing && !dir.exists()) {

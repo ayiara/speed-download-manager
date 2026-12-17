@@ -2,7 +2,9 @@ package com.sdm.speeddownloadmanager
 
 import android.app.Application
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
+import com.sdm.speeddownloadmanager.browser.WebViewDohProxyCoordinator
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterManager
+import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterRepository
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
@@ -14,6 +16,7 @@ import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.dash.DashDownloadEngine
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer
+import com.sdm.speeddownloadmanager.engine.dns.DohDnsResolver
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer
@@ -44,6 +47,12 @@ class SpeedDownloadApp : Application() {
         private set
 
     lateinit var okHttpClient: OkHttpClient
+        private set
+
+    lateinit var dohDnsResolver: DohDnsResolver
+        private set
+
+    lateinit var webViewDohProxyCoordinator: WebViewDohProxyCoordinator
         private set
 
     lateinit var okHttpClientProvider: DynamicOkHttpClientProvider
@@ -79,6 +88,9 @@ class SpeedDownloadApp : Application() {
     lateinit var adBlockFilterManager: AdBlockFilterManager
         private set
 
+    lateinit var adBlockFilterRepository: AdBlockFilterRepository
+        private set
+
     lateinit var startupRecoveryJob: Job
         private set
 
@@ -92,12 +104,17 @@ class SpeedDownloadApp : Application() {
         settingsRepository = SettingsRepository(applicationContext)
         bandwidthLimiter = BandwidthLimiter(settingsRepository)
 
+        dohDnsResolver = DohDnsResolver(
+            configProvider = { settingsRepository.currentSettings.dohConfig }
+        )
+
         val okHttpDispatcher = Dispatcher().apply {
             maxRequests = 64
             maxRequestsPerHost = 32
         }
         okHttpClient = OkHttpClient.Builder()
             .dispatcher(okHttpDispatcher)
+            .dns(dohDnsResolver)
             .protocols(listOf(Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(32, 1, TimeUnit.MINUTES))
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -111,8 +128,15 @@ class SpeedDownloadApp : Application() {
 
         okHttpClientProvider = DynamicOkHttpClientProvider(
             baseClient = okHttpClient,
+            settingsRepository = settingsRepository,
+            dohResolver = dohDnsResolver
+        )
+
+        webViewDohProxyCoordinator = WebViewDohProxyCoordinator(
+            dohDnsResolver = dohDnsResolver,
             settingsRepository = settingsRepository
         )
+        webViewDohProxyCoordinator.startObserving(appScope)
 
         fileExporter = FileExporter(settingsRepository)
         repository = DownloadRepository(
@@ -178,8 +202,14 @@ class SpeedDownloadApp : Application() {
             settingsRepository = settingsRepository,
             clientProvider = okHttpClientProvider::resolveClient
         )
+        adBlockFilterRepository = AdBlockFilterRepository(
+            context = applicationContext,
+            settingsRepository = settingsRepository,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
         appScope.launch(Dispatchers.IO) {
             runCatching { adBlockFilterManager.reloadFromStorage() }
+            runCatching { adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
         }
 
         // Ensure tasks interrupted by previous process death are marked PAUSED so they can be resumed cleanly.

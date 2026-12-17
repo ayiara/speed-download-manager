@@ -104,7 +104,7 @@
     <string name="dialog_add_session_hint">Browser session headers (Cookie/Referer) are active for this link.</string>
     <string name="dialog_add_url_label">Download URL</string>
     <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
-    <string name="dialog_add_hls_detected">HLS playlist (.m3u8) detected — quality options will load when you tap Download.</string>
+    <string name="dialog_add_hls_detected">HLS playlist (.m3u8) detected. Quality options will load when you tap Download.</string>
     <string name="dialog_add_clipboard_detected">URL detected automatically from clipboard</string>
     <string name="dialog_add_filename_label">File name (optional)</string>
     <string name="dialog_add_filename_auto">Automatic from URL or server</string>
@@ -273,7 +273,7 @@
     <!-- Smart Re-Auth Banner -->
     <string name="reauth_banner_title">Link refresh mode for %1$s</string>
     <string name="reauth_banner_subtitle">Tap the fresh download link on this page to resume automatically.</string>
-    <string name="reauth_success_snackbar">Link &amp; session refreshed for %1$s — resuming download</string>
+    <string name="reauth_success_snackbar">Link &amp; session refreshed for %1$s. Resuming download.</string>
     <string name="reauth_cancelled_snackbar">Link refresh mode cancelled</string>
 
     <!-- Tab Switcher & Bookmarks/History -->
@@ -312,7 +312,7 @@
     <string name="browser_popup_blocked">Pop-up blocked</string>
     <string name="browser_external_redirect_blocked">External redirect blocked</string>
     <string name="browser_ad_redirect_blocked">Ad redirect blocked</string>
-    <string name="browser_max_tabs_opened_active">Max %1$d tabs — opened link in active tab</string>
+    <string name="browser_max_tabs_opened_active">Max %1$d tabs reached. Opened link in active tab.</string>
     <string name="browser_max_tabs_reached">Maximum of %1$d tabs reached</string>
     <string name="browser_desktop_on">Desktop site enabled</string>
     <string name="browser_desktop_off">Mobile site enabled</string>
@@ -408,7 +408,7 @@
     <string name="browser_renderer_crashed_title">Page stopped unexpectedly</string>
     <string name="browser_renderer_crashed_subtitle">The web renderer stopped or ran out of memory. Your active downloads remain safe and unaffected.</string>
     <string name="browser_renderer_crashed_reload">Reload page</string>
-    <string name="browser_renderer_crashed_snackbar">Tab renderer stopped — tap Reload to recover</string>
+    <string name="browser_renderer_crashed_snackbar">Tab renderer stopped. Tap Reload to recover.</string>
     <string name="browser_tabs_segment_normal">Normal (%1$d)</string>
     <string name="browser_tabs_segment_private">Private (%1$d)</string>
     <string name="browser_no_normal_tabs">No normal tabs open</string>
@@ -416,6 +416,16 @@
     <string name="browser_no_private_tabs">No private tabs open</string>
     <string name="browser_tabs_private_empty_subtitle">Open a private tab to browse without recording history.</string>
     <string name="browser_tabs_new_private">New private tab</string>
+    <string name="browser_tabs_new_normal">New normal tab</string>
+    <string name="browser_tabs_close_all_tabs">Close all tabs</string>
+    <string name="browser_tabs_search_hint">Search your tabs</string>
+    <string name="browser_tabs_search_empty_title">No matching tabs</string>
+    <string name="browser_tabs_search_empty_subtitle">No tabs matched “%1$s”.</string>
+    <string name="cd_browser_tabs_back">Close tab switcher</string>
+    <string name="cd_browser_tabs_search">Search tabs</string>
+    <string name="cd_browser_tabs_clear_search">Clear search</string>
+    <string name="cd_browser_tabs_new_tab">New tab</string>
+    <string name="cd_browser_tabs_new_private_tab">New private tab</string>
     <string name="browser_tabs_desktop_chip">Desktop</string>
     <string name="browser_share_chooser_title">Share link via</string>
 
@@ -428,7 +438,7 @@
     <string name="settings_max_concurrent_desc">Extra tasks stay queued and start automatically as slots free up.</string>
     <string name="settings_speed_limit">Global speed limit</string>
     <string name="settings_speed_limit_active">Active: %1$s (applies live)</string>
-    <string name="settings_speed_limit_unlimited">Unlimited — full speed</string>
+    <string name="settings_speed_limit_unlimited">Unlimited (full speed)</string>
     <string name="settings_speed_custom_label">Custom (KB/s)</string>
     <string name="settings_speed_custom_placeholder">e.g. 1500</string>
     <string name="settings_speed_custom_error">Minimum 16 KB/s</string>
@@ -449,8 +459,8 @@
     <string name="settings_low_battery_desc" formatted="false">Pause active downloads when battery is ≤15% and unplugged.</string>
 
     <string name="settings_battery_opt_title">Android battery optimization</string>
-    <string name="settings_battery_opt_unrestricted">Unrestricted — background downloads stay reliable.</string>
-    <string name="settings_battery_opt_restricted">Restricted by system — set to “Unrestricted” to keep large downloads running.</string>
+    <string name="settings_battery_opt_unrestricted">Unrestricted. Background downloads stay reliable.</string>
+    <string name="settings_battery_opt_restricted">Restricted by system. Set to “Unrestricted” to keep large downloads running.</string>
     <string name="settings_battery_opt_action">Open battery settings</string>
     <string name="settings_battery_opt_error">Cannot open battery optimization settings on this device.</string>
 
@@ -464,7 +474,7 @@
     <string name="settings_clean_cache_subtitle">Current cache &amp; unused temp files: %1$s</string>
     <string name="settings_cleaning_cache">Cleaning…</string>
     <string name="settings_clean_result_freed">Freed %1$s of cache &amp; temp files</string>
-    <string name="settings_clean_result_empty">Storage is already clean — no unused cache or temp files found</string>
+    <string name="settings_clean_result_empty">Storage is already clean. No unused cache or temp files found.</string>
 
     <string name="settings_theme_label">App theme</string>
     <string name="theme_system">System</string>
@@ -545,7 +555,7 @@
     <string name="settings_about_title">About</string>
     <string name="settings_about_creator_subtitle">Creator of Speed Download Manager</string>
     <string name="settings_about_version_open_source">v%1$s • Open-source</string>
-    <string name="settings_about_action_github">GitHub</string>
+    <string name="settings_about_action_profile">Profile</string>
     <string name="settings_about_action_issues">Issues</string>
     <string name="settings_about_action_releases">Releases</string>
     <string name="settings_about_group_updates">Updates</string>
@@ -559,7 +569,7 @@
     <string name="settings_about_licenses">Open-source licenses</string>
     <string name="settings_about_licenses_subtitle">Libraries &amp; third-party notices</string>
     <string name="settings_about_github_host">github.com</string>
-    <string name="settings_about_foss_footer">Free &amp; open source under the MIT License. Don\'t pay anyone for this app — download it only from GitHub.</string>
+    <string name="settings_about_foss_footer">Free &amp; open source under the MIT License. Don\'t pay anyone for this app; download it only from GitHub.</string>
 
     <!-- GitHub Releases Update Checker -->
     <string name="update_up_to_date">You\'re on the latest version (v%1$s)</string>
@@ -627,7 +637,7 @@
     <string name="notif_completed_body">%1$s (%2$s) saved to Downloads</string>
     <string name="notif_failed_title">Download failed: %1$s</string>
     <string name="notif_failed_generic">Download failed</string>
-    <string name="notif_timeout_paused">Paused by system time limit — auto-resuming shortly</string>
+    <string name="notif_timeout_paused">Paused by system time limit. Auto-resuming shortly.</string>
 
     <!-- Engine & Storage Safety Errors -->
     <string name="error_storage_full">Storage is full (no space left). Free up space and retry.</string>
@@ -896,6 +906,24 @@
     <string name="settings_proxy_test_failed">Connection failed: %1$s</string>
     <string name="cd_toggle_password_visibility">Toggle password visibility</string>
 
+    <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
+    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_title">Encrypted DNS</string>
+    <string name="settings_doh_desc">Resolve domains via HTTPS for downloads and Speed Browser to bypass ISP DNS blocks</string>
+    <string name="settings_doh_mode_off">Off</string>
+    <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
+    <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
+    <string name="settings_doh_mode_adguard">AdGuard DNS (Ad-blocking)</string>
+    <string name="settings_doh_mode_quad9">Quad9</string>
+    <string name="settings_doh_mode_custom">Custom</string>
+    <string name="settings_doh_custom_url_label">Custom DoH URL</string>
+    <string name="settings_doh_custom_url_placeholder">https://dns.example.com/dns-query</string>
+    <string name="settings_doh_error_url">Enter a valid https:// DoH URL</string>
+    <string name="settings_doh_save_button">Save DoH</string>
+    <string name="settings_doh_saved">DNS-over-HTTPS updated</string>
+    <string name="settings_doh_disabled">DNS-over-HTTPS disabled</string>
+    <string name="settings_doh_proxy_note">Custom proxy is active and takes priority over DoH for Speed Browser.</string>
+
     <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
     <string name="action_add">Add</string>
     <string name="browser_pause_adblock_site">Pause AdBlock on this site</string>
@@ -904,10 +932,10 @@
     <string name="browser_adblock_paused_site_desc">AdBlock is paused on %1$s. Tap to resume.</string>
     <string name="browser_adblock_active_site_desc">Tap to pause AdBlock on this site and reload.</string>
 
-    <string name="settings_adblock_manage_title">Manage Filter Lists &amp; Whitelist</string>
+    <string name="settings_adblock_manage_title">Manage filter lists &amp; whitelist</string>
     <string name="settings_adblock_manage_desc">%1$d filter lists · %2$d custom rules · %3$d whitelisted</string>
-    <string name="settings_adblock_builtin_section">Built-in Protection</string>
-    <string name="settings_adblock_builtin_title">SDM Built-in Filter List</string>
+    <string name="settings_adblock_builtin_section">Built-in protection</string>
+    <string name="settings_adblock_builtin_title">Built-in filter list</string>
     <string name="settings_adblock_builtin_status_active">Active · %1$d built-in rules</string>
     <string name="settings_adblock_builtin_status_paused">Disabled · %1$d built-in rules</string>
     <string name="settings_adblock_custom_active_summary">Custom active rules: %1$d blocked · %2$d allowed</string>
@@ -949,7 +977,7 @@
     <string name="media_category_dash">DASH</string>
     <string name="media_category_subtitle">Subtitle</string>
     <string name="detected_filter_subtitles">Subtitles</string>
-    <string name="detected_subtitle_download_original">Download Original</string>
+    <string name="detected_subtitle_download_original">Download original</string>
     <string name="detected_subtitle_download_srt">Download as .srt</string>
     <string name="detected_subtitle_download_short">Original</string>
     <string name="detected_subtitle_srt_short">As .srt</string>
@@ -959,20 +987,20 @@
     <string name="msg_subtitle_srt_failed">Failed to convert subtitle: %1$s</string>
     <string name="msg_subtitle_empty_cues">No valid subtitle cues found in file.</string>
 
-    <string name="dialog_add_dash_detected">MPEG-DASH stream (.mpd) detected — quality &amp; track picker will open</string>
-    <string name="detail_type_dash">MPEG-DASH Stream</string>
+    <string name="dialog_add_dash_detected">MPEG-DASH stream (.mpd) detected. Quality &amp; track picker will open.</string>
+    <string name="detail_type_dash">MPEG-DASH stream</string>
     <string name="detail_resume_dash">Supported (segment-based resume)</string>
     <string name="msg_dash_added_to_queue">DASH stream added to download queue</string>
 
-    <string name="dash_loading_title">Inspecting DASH Stream</string>
+    <string name="dash_loading_title">Inspecting DASH stream</string>
     <string name="dash_loading_body">Reading MPD manifest, video qualities, audio tracks, and DRM status…</string>
-    <string name="dash_error_title">Unable to Read DASH Stream</string>
-    <string name="dash_drm_unsupported_title">DRM-Protected Stream</string>
+    <string name="dash_error_title">Unable to read DASH stream</string>
+    <string name="dash_drm_unsupported_title">DRM-protected stream</string>
     <string name="dash_live_unsupported_title">Live DASH streams are not supported</string>
-    <string name="dash_choose_quality_title">Choose DASH Quality</string>
-    <string name="dash_video_section">Video Quality (%1$d)</string>
-    <string name="dash_audio_section">Audio Track (%1$d)</string>
-    <string name="dash_audio_only_title">Audio Only</string>
+    <string name="dash_choose_quality_title">Choose DASH quality</string>
+    <string name="dash_video_section">Video quality (%1$d)</string>
+    <string name="dash_audio_section">Audio track (%1$d)</string>
+    <string name="dash_audio_only_title">Audio only</string>
     <string name="dash_audio_only_subtitle">Download selected audio track without video (.m4a)</string>
     <string name="dash_subtitles_available">%1$d subtitle track(s) detected in manifest</string>
     <string name="dash_download_button">Download DASH</string>
@@ -1001,4 +1029,55 @@
     <string name="browser_error_retry">Retry</string>
     <string name="browser_error_go_back">Go back</string>
     <string name="browser_error_code_label">Code: %1$s</string>
+
+    <!-- Curated Updatable AdBlock Domain Filter Lists -->
+    <string name="settings_adblock_filter_lists_title">AdBlock filter lists</string>
+    <string name="settings_adblock_filter_lists_active_domains">%1$s domains</string>
+    <string name="settings_adblock_filter_lists_not_downloaded">Not downloaded yet</string>
+    <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Updated %2$s</string>
+    <string name="settings_adblock_filter_lists_update_button">Update lists</string>
+    <string name="settings_adblock_filter_lists_updating">Updating…</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Official AdGuard DNS filter including mobile ads, trackers &amp; ABPindo</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Compact ad-focused domain blocklist with minimal false positives</string>
+    <string name="settings_adblock_filter_lists_update_success">Updated filter lists (%1$s domains active)</string>
+    <string name="settings_adblock_filter_lists_update_partial">Updated %1$d list(s), %2$d failed</string>
+    <string name="settings_adblock_filter_lists_update_failed">Filter list update failed: %1$s</string>
+    <string name="settings_adblock_filter_lists_none_enabled">Enable at least one filter list to update</string>
+
+    <!-- v1.2.0 UI/UX Polish: Human-Friendly Errors & Consolidated Details -->
+    <string name="action_retry_download">Retry download</string>
+    <string name="action_view_details">View details</string>
+    <string name="cd_task_more_actions">More options</string>
+
+    <string name="detail_connections_and_resume">Connections &amp; resume</string>
+    <string name="detail_resume_supported_short">Resumable</string>
+    <string name="detail_resume_single_short">Single stream</string>
+    <string name="detail_resume_segment_short">Segment resume</string>
+    <string name="detail_resume_unknown_short">Resume unknown</string>
+    <string name="detail_file_type">File type</string>
+    <string name="detail_raw_mime">MIME type</string>
+    <string name="detail_technical_details">Technical details</string>
+    <string name="detail_copy_error">Copy details</string>
+    <string name="detail_error_copied">Technical details copied</string>
+
+    <string name="file_type_video">Video</string>
+    <string name="file_type_audio">Audio</string>
+    <string name="file_type_archive">Archive</string>
+    <string name="file_type_apk">Android package</string>
+    <string name="file_type_document">Document</string>
+    <string name="file_type_image">Image</string>
+    <string name="file_type_subtitle">Subtitle</string>
+    <string name="file_type_binary">Binary</string>
+    <string name="file_type_file">File</string>
+
+    <string name="download_error_timeout">Connection timed out. Wait a few seconds and tap Retry download.</string>
+    <string name="download_error_network">Could not reach server. Check your internet or DNS settings.</string>
+    <string name="download_error_auth_expired">Download link expired or access denied. Tap Refresh link.</string>
+    <string name="download_error_not_found">File not found on server. Check or refresh the source link.</string>
+    <string name="download_error_range_rejected">Server rejected resume range. Restart or refresh the link.</string>
+    <string name="download_error_rate_limited">Server rate-limited requests. Wait a moment or lower thread count.</string>
+    <string name="download_error_server">Server error. Try again shortly.</string>
+    <string name="download_error_storage">Not enough storage space available on device.</string>
+    <string name="download_error_ssl">Secure connection failed. Check your network or DNS settings.</string>
+    <string name="download_error_generic">Download interrupted. Tap Retry download or Refresh link.</string>
 </resources>

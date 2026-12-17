@@ -153,6 +153,20 @@ class SegmentWorkStealingScheduler<T>(
         partition.inFlightCount = (partition.inFlightCount - 1).coerceAtLeast(0)
     }
 
+    /**
+     * Returns an in-flight item back to its partition queue (for example, after an HTTP 429/503
+     * rate-limit response) so it can be cleanly retried after a shared cooldown.
+     */
+    fun requeue(claimed: ClaimedWorkItem<T>) = synchronized(lock) {
+        val partition = partitions.getOrNull(claimed.partitionIndex) ?: return@synchronized
+        partition.inFlightCount = (partition.inFlightCount - 1).coerceAtLeast(0)
+        if (claimed.stolenFromOtherPartition) {
+            partition.pending.addLast(claimed.item)
+        } else {
+            partition.pending.addFirst(claimed.item)
+        }
+    }
+
     fun snapshotThreadBlocks(): List<ThreadBlockProgress> = synchronized(lock) {
         partitions.map { partition ->
             val total = partition.totalCount

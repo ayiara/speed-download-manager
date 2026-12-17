@@ -5,7 +5,7 @@
     <!-- Navigation & Tabs -->
     <string name="nav_downloads">Unduhan</string>
     <string name="nav_browser">Browser</string>
-    <string name="nav_settings">Pengaturan</string>
+    <string name="nav_settings">Setelan</string>
 
     <string name="filter_all">Semua</string>
     <string name="filter_active">Aktif</string>
@@ -104,7 +104,7 @@
     <string name="dialog_add_session_hint">Header sesi browser (Cookie/Referer) aktif untuk tautan ini.</string>
     <string name="dialog_add_url_label">URL unduhan</string>
     <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
-    <string name="dialog_add_hls_detected">Playlist HLS (.m3u8) terdeteksi — pilihan kualitas akan dimuat saat Anda menekan Unduh.</string>
+    <string name="dialog_add_hls_detected">Playlist HLS (.m3u8) terdeteksi. Pilihan kualitas akan dimuat saat Anda menekan Unduh.</string>
     <string name="dialog_add_clipboard_detected">URL terdeteksi otomatis dari papan klip</string>
     <string name="dialog_add_filename_label">Nama file (opsional)</string>
     <string name="dialog_add_filename_auto">Otomatis dari URL atau server</string>
@@ -273,7 +273,7 @@
     <!-- Smart Re-Auth Banner -->
     <string name="reauth_banner_title">Mode perbarui tautan untuk %1$s</string>
     <string name="reauth_banner_subtitle">Ketuk tautan unduh baru di halaman ini untuk melanjutkan otomatis.</string>
-    <string name="reauth_success_snackbar">Tautan &amp; sesi diperbarui untuk %1$s — melanjutkan unduhan</string>
+    <string name="reauth_success_snackbar">Tautan &amp; sesi diperbarui untuk %1$s. Melanjutkan unduhan.</string>
     <string name="reauth_cancelled_snackbar">Mode perbarui tautan dibatalkan</string>
 
     <!-- Tab Switcher & Bookmarks/History -->
@@ -312,7 +312,7 @@
     <string name="browser_popup_blocked">Pop-up diblokir</string>
     <string name="browser_external_redirect_blocked">Redirect eksternal diblokir</string>
     <string name="browser_ad_redirect_blocked">Pengalihan iklan diblokir</string>
-    <string name="browser_max_tabs_opened_active">Maksimal %1$d tab — tautan dibuka di tab aktif</string>
+    <string name="browser_max_tabs_opened_active">Maksimal %1$d tab tercapai. Tautan dibuka di tab aktif.</string>
     <string name="browser_max_tabs_reached">Maksimal %1$d tab sudah terbuka</string>
     <string name="browser_desktop_on">Mode situs desktop diaktifkan</string>
     <string name="browser_desktop_off">Mode mobile diaktifkan</string>
@@ -408,14 +408,24 @@
     <string name="browser_renderer_crashed_title">Halaman terhenti tak terduga</string>
     <string name="browser_renderer_crashed_subtitle">Renderer halaman web terhenti atau kehabisan memori. Unduhan aktif Anda tetap berjalan aman.</string>
     <string name="browser_renderer_crashed_reload">Muat ulang halaman</string>
-    <string name="browser_renderer_crashed_snackbar">Renderer tab terhenti — ketuk Muat ulang untuk memulihkan</string>
-    <string name="browser_tabs_segment_normal">Tab Normal (%1$d)</string>
-    <string name="browser_tabs_segment_private">Tab Privat (%1$d)</string>
+    <string name="browser_renderer_crashed_snackbar">Renderer tab terhenti. Ketuk Muat ulang untuk memulihkan.</string>
+    <string name="browser_tabs_segment_normal">Tab normal (%1$d)</string>
+    <string name="browser_tabs_segment_private">Tab privat (%1$d)</string>
     <string name="browser_no_normal_tabs">Tidak ada tab normal terbuka</string>
     <string name="browser_tabs_normal_empty_subtitle">Buka tab baru untuk menjelajah web dan menangkap media.</string>
     <string name="browser_no_private_tabs">Tidak ada tab privat terbuka</string>
     <string name="browser_tabs_private_empty_subtitle">Buka tab privat untuk menjelajah tanpa mencatat riwayat.</string>
     <string name="browser_tabs_new_private">Tab privat baru</string>
+    <string name="browser_tabs_new_normal">Tab biasa baru</string>
+    <string name="browser_tabs_close_all_tabs">Tutup semua tab</string>
+    <string name="browser_tabs_search_hint">Cari tab Anda</string>
+    <string name="browser_tabs_search_empty_title">Tab tidak ditemukan</string>
+    <string name="browser_tabs_search_empty_subtitle">Tidak ada tab yang cocok dengan “%1$s”.</string>
+    <string name="cd_browser_tabs_back">Tutup pengalih tab</string>
+    <string name="cd_browser_tabs_search">Cari tab</string>
+    <string name="cd_browser_tabs_clear_search">Hapus pencarian</string>
+    <string name="cd_browser_tabs_new_tab">Tab baru</string>
+    <string name="cd_browser_tabs_new_private_tab">Tab privat baru</string>
     <string name="browser_tabs_desktop_chip">Desktop</string>
     <string name="browser_share_chooser_title">Bagikan tautan lewat</string>
 
@@ -428,7 +438,7 @@
     <string name="settings_max_concurrent_desc">Tugas tambahan tetap berada di Antrean dan mulai otomatis saat slot kosong.</string>
     <string name="settings_speed_limit">Batas kecepatan global</string>
     <string name="settings_speed_limit_active">Aktif: %1$s (berlaku real-time)</string>
-    <string name="settings_speed_limit_unlimited">Tanpa batas — kecepatan penuh</string>
+    <string name="settings_speed_limit_unlimited">Tanpa batas (kecepatan penuh)</string>
     <string name="settings_speed_custom_label">Kustom (KB/s)</string>
     <string name="settings_speed_custom_placeholder">Contoh: 1500</string>
     <string name="settings_speed_custom_error">Minimal 16 KB/s</string>
@@ -449,8 +459,8 @@
     <string name="settings_low_battery_desc" formatted="false">Hentikan sementara unduhan aktif bila baterai ≤15% dan tidak diisi daya.</string>
 
     <string name="settings_battery_opt_title">Optimasi baterai Android</string>
-    <string name="settings_battery_opt_unrestricted">Tidak dibatasi — unduhan latar belakang tetap stabil.</string>
-    <string name="settings_battery_opt_restricted">Dibatasi sistem — pilih “Tidak Dibatasi” agar unduhan besar tidak terhenti.</string>
+    <string name="settings_battery_opt_unrestricted">Tidak dibatasi. Unduhan latar belakang tetap stabil.</string>
+    <string name="settings_battery_opt_restricted">Dibatasi sistem. Pilih “Tidak Dibatasi” agar unduhan besar tidak terhenti.</string>
     <string name="settings_battery_opt_action">Buka pengaturan baterai</string>
     <string name="settings_battery_opt_error">Tidak dapat membuka pengaturan optimasi baterai pada perangkat ini.</string>
 
@@ -464,7 +474,7 @@
     <string name="settings_clean_cache_subtitle">Ukuran cache &amp; file sementara saat ini: %1$s</string>
     <string name="settings_cleaning_cache">Membersihkan…</string>
     <string name="settings_clean_result_freed">Berhasil membebaskan %1$s cache &amp; file sementara</string>
-    <string name="settings_clean_result_empty">Penyimpanan sudah bersih — tidak ada cache atau file sementara yang tersisa</string>
+    <string name="settings_clean_result_empty">Penyimpanan sudah bersih. Tidak ada cache atau file sementara yang tersisa.</string>
 
     <string name="settings_theme_label">Tema aplikasi</string>
     <string name="theme_system">Sistem</string>
@@ -545,7 +555,7 @@
     <string name="settings_about_title">Tentang</string>
     <string name="settings_about_creator_subtitle">Pembuat Speed Download Manager</string>
     <string name="settings_about_version_open_source">v%1$s • Open-source</string>
-    <string name="settings_about_action_github">GitHub</string>
+    <string name="settings_about_action_profile">Profil</string>
     <string name="settings_about_action_issues">Masalah</string>
     <string name="settings_about_action_releases">Rilis</string>
     <string name="settings_about_group_updates">Pembaruan</string>
@@ -559,7 +569,7 @@
     <string name="settings_about_licenses">Lisensi open source</string>
     <string name="settings_about_licenses_subtitle">Pustaka &amp; lisensi pihak ketiga</string>
     <string name="settings_about_github_host">github.com</string>
-    <string name="settings_about_foss_footer">Gratis &amp; open source berlisensi MIT. Jangan bayar siapa pun untuk aplikasi ini — unduh hanya melalui GitHub resmi.</string>
+    <string name="settings_about_foss_footer">Gratis &amp; open source berlisensi MIT. Jangan bayar siapa pun untuk aplikasi ini; unduh hanya melalui GitHub resmi.</string>
 
     <!-- GitHub Releases Update Checker -->
     <string name="update_up_to_date">Anda sudah menggunakan versi terbaru (v%1$s)</string>
@@ -627,7 +637,7 @@
     <string name="notif_completed_body">%1$s (%2$s) tersimpan di Downloads</string>
     <string name="notif_failed_title">Unduhan gagal: %1$s</string>
     <string name="notif_failed_generic">Unduhan gagal</string>
-    <string name="notif_timeout_paused">Dijeda batas waktu sistem — akan dilanjutkan otomatis</string>
+    <string name="notif_timeout_paused">Dijeda batas waktu sistem. Akan dilanjutkan otomatis.</string>
 
     <!-- Engine & Storage Safety Errors -->
     <string name="error_storage_full">Ruang penyimpanan penuh. Kosongkan ruang lalu coba lagi.</string>
@@ -896,6 +906,24 @@
     <string name="settings_proxy_test_failed">Koneksi gagal: %1$s</string>
     <string name="cd_toggle_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
 
+    <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
+    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_title">DNS terenkripsi</string>
+    <string name="settings_doh_desc">Resolusi domain melalui HTTPS untuk unduhan dan Speed Browser guna melewati pemblokiran DNS ISP</string>
+    <string name="settings_doh_mode_off">Mati</string>
+    <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
+    <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
+    <string name="settings_doh_mode_adguard">AdGuard DNS (Blokir iklan)</string>
+    <string name="settings_doh_mode_quad9">Quad9</string>
+    <string name="settings_doh_mode_custom">Kustom</string>
+    <string name="settings_doh_custom_url_label">URL DoH kustom</string>
+    <string name="settings_doh_custom_url_placeholder">https://dns.example.com/dns-query</string>
+    <string name="settings_doh_error_url">Masukkan URL DoH https:// yang valid</string>
+    <string name="settings_doh_save_button">Simpan DoH</string>
+    <string name="settings_doh_saved">DNS-over-HTTPS diperbarui</string>
+    <string name="settings_doh_disabled">DNS-over-HTTPS dinonaktifkan</string>
+    <string name="settings_doh_proxy_note">Proxy kustom sedang aktif dan menjadi prioritas utama dibanding DoH untuk Speed Browser.</string>
+
     <!-- v1.1.0 Batch 2: Custom AdBlock Filter Lists & Per-Site Whitelist -->
     <string name="action_add">Tambah</string>
     <string name="browser_pause_adblock_site">Jeda AdBlock di situs ini</string>
@@ -904,10 +932,10 @@
     <string name="browser_adblock_paused_site_desc">AdBlock dijeda di %1$s. Ketuk untuk melanjutkan.</string>
     <string name="browser_adblock_active_site_desc">Ketuk untuk menjeda AdBlock di situs ini dan muat ulang.</string>
 
-    <string name="settings_adblock_manage_title">Kelola Daftar Filter &amp; Whitelist</string>
+    <string name="settings_adblock_manage_title">Kelola daftar filter &amp; whitelist</string>
     <string name="settings_adblock_manage_desc">%1$d daftar filter · %2$d aturan kustom · %3$d di-whitelist</string>
-    <string name="settings_adblock_builtin_section">Perlindungan Bawaan</string>
-    <string name="settings_adblock_builtin_title">Daftar Filter Bawaan SDM</string>
+    <string name="settings_adblock_builtin_section">Perlindungan bawaan</string>
+    <string name="settings_adblock_builtin_title">Daftar filter bawaan</string>
     <string name="settings_adblock_builtin_status_active">Aktif · %1$d aturan bawaan</string>
     <string name="settings_adblock_builtin_status_paused">Nonaktif · %1$d aturan bawaan</string>
     <string name="settings_adblock_custom_active_summary">Aturan kustom aktif: %1$d diblokir · %2$d diizinkan</string>
@@ -949,7 +977,7 @@
     <string name="media_category_dash">DASH</string>
     <string name="media_category_subtitle">Subtitel</string>
     <string name="detected_filter_subtitles">Subtitel</string>
-    <string name="detected_subtitle_download_original">Unduh Asli</string>
+    <string name="detected_subtitle_download_original">Unduh asli</string>
     <string name="detected_subtitle_download_srt">Unduh sebagai .srt</string>
     <string name="detected_subtitle_download_short">Asli</string>
     <string name="detected_subtitle_srt_short">Ke .srt</string>
@@ -959,20 +987,20 @@
     <string name="msg_subtitle_srt_failed">Gagal mengonversi subtitel: %1$s</string>
     <string name="msg_subtitle_empty_cues">Tidak ditemukan teks subtitel valid di file.</string>
 
-    <string name="dialog_add_dash_detected">Stream MPEG-DASH (.mpd) terdeteksi — pemilih kualitas &amp; trek akan dibuka</string>
+    <string name="dialog_add_dash_detected">Stream MPEG-DASH (.mpd) terdeteksi. Pemilih kualitas &amp; trek akan dibuka.</string>
     <string name="detail_type_dash">Stream MPEG-DASH</string>
     <string name="detail_resume_dash">Didukung (lanjut per segmen)</string>
     <string name="msg_dash_added_to_queue">Stream DASH ditambahkan ke antrean unduhan</string>
 
-    <string name="dash_loading_title">Memeriksa Stream DASH</string>
+    <string name="dash_loading_title">Memeriksa stream DASH</string>
     <string name="dash_loading_body">Membaca manifes MPD, kualitas video, trek audio, dan status DRM…</string>
-    <string name="dash_error_title">Gagal Membaca Stream DASH</string>
-    <string name="dash_drm_unsupported_title">Stream Dilindungi DRM</string>
+    <string name="dash_error_title">Gagal membaca stream DASH</string>
+    <string name="dash_drm_unsupported_title">Stream dilindungi DRM</string>
     <string name="dash_live_unsupported_title">Stream DASH langsung tidak didukung</string>
-    <string name="dash_choose_quality_title">Pilih Kualitas DASH</string>
-    <string name="dash_video_section">Kualitas Video (%1$d)</string>
-    <string name="dash_audio_section">Trek Audio (%1$d)</string>
-    <string name="dash_audio_only_title">Audio Saja</string>
+    <string name="dash_choose_quality_title">Pilih kualitas DASH</string>
+    <string name="dash_video_section">Kualitas video (%1$d)</string>
+    <string name="dash_audio_section">Trek audio (%1$d)</string>
+    <string name="dash_audio_only_title">Audio saja</string>
     <string name="dash_audio_only_subtitle">Unduh trek audio terpilih tanpa video (.m4a)</string>
     <string name="dash_subtitles_available">%1$d trek subtitel terdeteksi di manifes</string>
     <string name="dash_download_button">Unduh DASH</string>
@@ -1001,4 +1029,55 @@
     <string name="browser_error_retry">Coba lagi</string>
     <string name="browser_error_go_back">Kembali</string>
     <string name="browser_error_code_label">Kode: %1$s</string>
+
+    <!-- Curated Updatable AdBlock Domain Filter Lists -->
+    <string name="settings_adblock_filter_lists_title">Daftar filter AdBlock</string>
+    <string name="settings_adblock_filter_lists_active_domains">%1$s domain</string>
+    <string name="settings_adblock_filter_lists_not_downloaded">Belum diunduh</string>
+    <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Diperbarui %2$s</string>
+    <string name="settings_adblock_filter_lists_update_button">Perbarui daftar</string>
+    <string name="settings_adblock_filter_lists_updating">Memperbarui…</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Filter resmi AdGuard DNS termasuk iklan seluler, pelacak &amp; ABPindo</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Daftar blokir domain iklan ringkas dengan minim salah blokir</string>
+    <string name="settings_adblock_filter_lists_update_success">Daftar filter diperbarui (%1$s domain aktif)</string>
+    <string name="settings_adblock_filter_lists_update_partial">%1$d daftar diperbarui, %2$d gagal</string>
+    <string name="settings_adblock_filter_lists_update_failed">Pembaruan daftar filter gagal: %1$s</string>
+    <string name="settings_adblock_filter_lists_none_enabled">Aktifkan minimal satu daftar filter untuk memperbarui</string>
+
+    <!-- v1.2.0 UI/UX Polish: Human-Friendly Errors & Consolidated Details -->
+    <string name="action_retry_download">Coba unduh lagi</string>
+    <string name="action_view_details">Lihat detail</string>
+    <string name="cd_task_more_actions">Opsi lainnya</string>
+
+    <string name="detail_connections_and_resume">Koneksi &amp; lanjutkan</string>
+    <string name="detail_resume_supported_short">Bisa dilanjutkan</string>
+    <string name="detail_resume_single_short">Satu koneksi</string>
+    <string name="detail_resume_segment_short">Lanjut per segmen</string>
+    <string name="detail_resume_unknown_short">Status lanjut belum diketahui</string>
+    <string name="detail_file_type">Tipe file</string>
+    <string name="detail_raw_mime">Tipe MIME</string>
+    <string name="detail_technical_details">Detail teknis</string>
+    <string name="detail_copy_error">Salin detail</string>
+    <string name="detail_error_copied">Detail teknis disalin</string>
+
+    <string name="file_type_video">Video</string>
+    <string name="file_type_audio">Audio</string>
+    <string name="file_type_archive">Arsip</string>
+    <string name="file_type_apk">Paket Android</string>
+    <string name="file_type_document">Dokumen</string>
+    <string name="file_type_image">Gambar</string>
+    <string name="file_type_subtitle">Subtitel</string>
+    <string name="file_type_binary">Biner</string>
+    <string name="file_type_file">File</string>
+
+    <string name="download_error_timeout">Koneksi ke server habis waktu. Tunggu beberapa detik lalu ketuk Coba unduh lagi.</string>
+    <string name="download_error_network">Tidak dapat menjangkau server. Periksa koneksi internet atau pengaturan DNS Anda.</string>
+    <string name="download_error_auth_expired">Tautan unduhan kedaluwarsa atau akses ditolak. Ketuk Perbarui tautan.</string>
+    <string name="download_error_not_found">File tidak ditemukan di server. Periksa atau perbarui tautan sumber.</string>
+    <string name="download_error_range_rejected">Server menolak rentang lanjutkan. Mulai ulang atau perbarui tautan.</string>
+    <string name="download_error_rate_limited">Server membatasi jumlah permintaan. Tunggu sebentar atau kurangi jumlah thread.</string>
+    <string name="download_error_server">Terjadi kesalahan di server. Coba lagi sebentar lagi.</string>
+    <string name="download_error_storage">Ruang penyimpanan di perangkat tidak mencukupi.</string>
+    <string name="download_error_ssl">Koneksi aman gagal. Periksa jaringan atau pengaturan DNS Anda.</string>
+    <string name="download_error_generic">Unduhan terganggu. Ketuk Coba unduh lagi atau Perbarui tautan.</string>
 </resources>

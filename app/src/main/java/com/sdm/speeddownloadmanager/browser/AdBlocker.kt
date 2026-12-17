@@ -5,10 +5,21 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
+import com.sdm.speeddownloadmanager.browser.adblock.FilterListParser
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Immutable lock-free snapshot of curated subscribed filter list domains (AdGuard DNS, OISD Small).
+ * Swapped atomically via `@Volatile` so `shouldInterceptRequest` and `ServiceWorkerControllerCompat`
+ * can perform O(1) domain suffix lookups without locks.
+ */
+data class SubscribedFilterSnapshot(
+    val blockedHosts: Set<String> = emptySet(),
+    val allowedHosts: Set<String> = emptySet()
+)
 
 /**
  * Engine AdBlocker agresif & anti-redirect untuk In-App Browser.
@@ -98,8 +109,16 @@ object AdBlocker {
         "clickadu.com",
         "clickadilla.com",
         "richpush.co",
+        "richpush.com",
+        "richads.com",
+        "richinfo.co",
+        "richaudience.com",
+        "richclick.co",
         "pushground.com",
         "galaksion.com",
+        "gksn.net",
+        "glksn.com",
+        "galaksioncdn.com",
         "alwingulla.com",
         "revcontent.com",
         "zergnet.com",
@@ -112,6 +131,8 @@ object AdBlocker {
         "adskeeper.net",
         "adspyglass.com",
         "trafficstars.com",
+        "ts-srv.com",
+        "tstars.com",
         "trafficfactory.biz",
         "ero-advertising.com",
         "plugrush.com",
@@ -122,9 +143,94 @@ object AdBlocker {
         "yllix.com",
         "zeroredirect1.com",
         "zeroredirect2.com",
+        "zeropark.com",
         "detour.click",
         "shorte.st",
         "adf.ly",
+
+        // Expanded popunder / clickunder rotating domains (PopAds, PopCash, Adsterra, Monetag/PropellerAds,
+        // HilltopAds, Clickadu, ExoClick, JuicyAds, TrafficJunky, OnClickA, AdMaven, Bidvertiser, Mgid, Taboola/Outbrain, AdCash)
+        "popadscdn.net",
+        "popcashjs.com",
+        "popcashcdn.com",
+        "highcpmrevenuegate.com",
+        "highrevenuegate.com",
+        "profitablecpmrate.com",
+        "profitabledisplaynetwork.com",
+        "toprevenuegate.com",
+        "preferredrevenuegate.com",
+        "realcpmnetwork.com",
+        "effectivecpmrate.com",
+        "effectivecpmcontent.com",
+        "revenuecpmgate.com",
+        "cpmrevenuegate.com",
+        "adsterratools.com",
+        "boudja.com",
+        "propellerclick.com",
+        "propellerpops.com",
+        "acint.net",
+        "inpagepush.com",
+        "gloaphoo.net",
+        "onmarshtompor.com",
+        "nap5k.com",
+        "tzegilo.com",
+        "whoursie.com",
+        "thubanoa.com",
+        "vaugroar.com",
+        "groleegni.net",
+        "oudimsho.net",
+        "pswec.com",
+        "deloplen.com",
+        "glizauvo.net",
+        "upgulpinon.com",
+        "upskittyan.com",
+        "hetapus.com",
+        "iclickcdn.com",
+        "ophoacit.com",
+        "choupsee.com",
+        "phengung.net",
+        "voochaud.com",
+        "ouphouch.com",
+        "pemsrv.com",
+        "hiltopads.net",
+        "hilltopads.org",
+        "hilltopads.info",
+        "clickadu.net",
+        "clksite.com",
+        "clktag.com",
+        "clkmon.com",
+        "clkrev.com",
+        "clkpays.com",
+        "exosrv.com",
+        "exdynsrv.com",
+        "jads.co",
+        "trafficjunky.com",
+        "tjstatic.com",
+        "onclicka.com",
+        "onclicksuper.com",
+        "onclickbright.com",
+        "onclickprediction.com",
+        "onclicktop.com",
+        "onclickads.net",
+        "admaven.net",
+        "ad-m.asia",
+        "amvn.me",
+        "bidvertiser.com",
+        "bidvertiser.net",
+        "bdvtrk.com",
+        "mgid.io",
+        "taboolasyndication.com",
+        "outbrainimg.com",
+        "aclib.com",
+        "aclickads.com",
+        "ufpcdn.com",
+        "youradexchange.com",
+        "popunderjs.com",
+        "popundertotal.com",
+        "popunder.click",
+        "underclick.com",
+        "clickunder.net",
+        "clickunder.ru",
 
         // Trackers & analytics beacons
         "scorecardresearch.com",
@@ -144,6 +250,11 @@ object AdBlocker {
         "/adserver",
         "popunder",
         "clickunder",
+        "/popunder",
+        "/clickunder",
+        "/aclib",
+        "aclib.js",
+        "aclib.min.js",
         "/banner/",
         "/banners/",
         "/iklan/",
@@ -160,6 +271,7 @@ object AdBlocker {
         "/adclick",
         "/adframe",
         "/popads",
+        "/popcash",
         "/prebid",
         "googlesyndication",
         "doubleclick",
@@ -168,6 +280,7 @@ object AdBlocker {
         "/api/users?token=",
         "referral_code=",
         "/afu.php",
+        "/apu.php",
         "/pop.php",
         "/click.php",
         "/redir.php"
@@ -180,6 +293,40 @@ object AdBlocker {
         ),
         Regex(
             pattern = "(?:^|/)kln-[a-z0-9._-]+",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Adsterra / rotating popunder loader scripts (e.g. /<32-hex>/invoke.js, /aa/bb/cc/<32-hex>.js)
+        Regex(
+            pattern = "/[0-9a-f]{24,40}/invoke\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        Regex(
+            pattern = "/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{24,40}\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Monetag / PropellerAds popunder & in-page push loaders
+        Regex(
+            pattern = "/pfe/current/(?:micro\\.)?tag\\.min\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        // Dedicated popunder/clickunder/aclib script names
+        Regex(
+            pattern = "(?:^|/)(?:aclib|popunder|clickunder|popads|popcash)(?:[._-][a-z0-9]+)*\\.js$",
+            option = RegexOption.IGNORE_CASE
+        )
+    )
+
+    /**
+     * Targeted rotating popunder script signatures that are ONLY applied on third-party hosts
+     * (cross-domain relative to the current page) so first-party app bundles are never affected.
+     */
+    private val THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS: List<Regex> = listOf(
+        Regex(
+            pattern = "(?:^|/)(?:invoke|pop|pop\\.min|pu|pu\\.min|popjs|atoptions|under)(?:\\.min)?\\.js$",
+            option = RegexOption.IGNORE_CASE
+        ),
+        Regex(
+            pattern = "^/400/\\d{5,9}/?$",
             option = RegexOption.IGNORE_CASE
         )
     )
@@ -216,7 +363,12 @@ object AdBlocker {
         "/banner-iklan",
         "popunder",
         "clickunder",
+        "/aclib",
+        "aclib.js",
+        "/invoke.js",
+        "/popcash",
         "/afu.php",
+        "/apu.php",
         "/pop.php",
         "/click.php",
         "/redir.php"
@@ -225,11 +377,30 @@ object AdBlocker {
     private val COSMETIC_EXCLUDED_DOMAINS: Set<String> = setOf(
         "bing.com",
         "duckduckgo.com",
+        "search.brave.com",
+        "startpage.com",
+        "ecosia.org",
+        "search.yahoo.com",
         "github.com",
         "gstatic.com",
         "recaptcha.net",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com",
         "wikipedia.org",
         "youtube.com"
+    )
+
+    private val PROTECTED_CAPTCHA_AND_CHALLENGE_HOSTS: Set<String> = setOf(
+        "recaptcha.net",
+        "gstatic.com",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
+        "js.hcaptcha.com",
+        "newassets.hcaptcha.com",
+        "arkoselabs.com",
+        "funcaptcha.com"
     )
 
     const val POPUP_BURST_GUARD_MS = 1_500L
@@ -383,11 +554,24 @@ object AdBlocker {
     private val GOOGLE_HOST_REGEX =
         Regex("^(?:[a-z0-9-]+\\.)*google\\.(?:com|cat|co\\.[a-z]{2}|com\\.[a-z]{2}|[a-z]{2})$")
 
+    private val EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX =
+        Regex("(?:^|\\.)(?:pagead2|googleads|tpc|adservice)\\.", RegexOption.IGNORE_CASE)
+
     private val GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS: Set<String> = setOf(
         "apis.google.com",
         "accounts.google.com",
         "consent.google.com",
         "ogs.google.com"
+    )
+
+    private val GOOGLE_SEARCH_VERIFICATION_DOMAINS: Set<String> = setOf(
+        "ogs.google.com",
+        "apis.google.com",
+        "accounts.google.com",
+        "consent.google.com",
+        "gstatic.com",
+        "googleusercontent.com",
+        "recaptcha.net"
     )
 
     private val GOOGLE_ESSENTIAL_PATH_PREFIXES: List<String> = listOf(
@@ -439,12 +623,47 @@ object AdBlocker {
     @Volatile
     private var customExceptionHosts: Set<String> = emptySet()
 
+    @Volatile
+    private var subscribedSnapshot: SubscribedFilterSnapshot =
+        SubscribedFilterSnapshot(emptySet(), emptySet())
+
     fun builtInRuleCount(): Int =
-        AD_HOSTS.size + AD_URL_PATTERNS.size + AD_PATH_REGEX_PATTERNS.size
+        AD_HOSTS.size +
+            AD_URL_PATTERNS.size +
+            AD_PATH_REGEX_PATTERNS.size +
+            THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS.size
 
     fun customBlockedDomainCount(): Int = customBlockedHosts.size
 
     fun customExceptionDomainCount(): Int = customExceptionHosts.size
+
+    fun subscribedBlockedDomainCount(): Int = subscribedSnapshot.blockedHosts.size
+
+    fun subscribedAllowedDomainCount(): Int = subscribedSnapshot.allowedHosts.size
+
+    fun updateSubscribedSnapshot(
+        snapshot: SubscribedFilterSnapshot,
+        preNormalized: Boolean = false
+    ) {
+        val blocked = if (preNormalized) {
+            HashSet(snapshot.blockedHosts)
+        } else {
+            snapshot.blockedHosts.mapNotNull { FilterListParser.normalizeDomain(it) }.toHashSet()
+        }
+        val allowed = if (preNormalized) {
+            HashSet(snapshot.allowedHosts)
+        } else {
+            snapshot.allowedHosts.mapNotNull { FilterListParser.normalizeDomain(it) }.toHashSet()
+        }
+        subscribedSnapshot = SubscribedFilterSnapshot(
+            blockedHosts = blocked,
+            allowedHosts = allowed
+        )
+    }
+
+    fun clearSubscribedSnapshot() {
+        subscribedSnapshot = SubscribedFilterSnapshot(emptySet(), emptySet())
+    }
 
     fun updateCustomFilterRules(
         blockedDomains: Set<String>,
@@ -548,20 +767,21 @@ object AdBlocker {
      * Untuk tautan pengalihan Google (`google.<tld>/url?...`), memeriksa URL tujuan pada parameter
      * `url`/`q` agar tautan iklan yang menyamar tetap terblokir sedangkan hasil organik lolos.
      */
-    fun isAdUrl(url: String): Boolean {
+    fun isAdUrl(url: String, includeSubscribedLists: Boolean = true): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
         if (isProtectedMediaUrl(trimmed)) return false
 
         val embeddedSearchTarget = extractGoogleSearchRedirectTarget(trimmed)
         if (embeddedSearchTarget != null) {
-            return !isGoogleSearchRedirectUrl(embeddedSearchTarget) && isAdUrl(embeddedSearchTarget)
+            return !isGoogleSearchRedirectUrl(embeddedSearchTarget) &&
+                isAdUrl(embeddedSearchTarget, includeSubscribedLists = includeSubscribedLists)
         }
 
         val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
         val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
         if (isExceptionHost(host)) return false
-        if (isAdHost(host)) return true
+        if (isCoreAdHost(host)) return true
 
         val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
         if (isProtectedGoogleEssentialResource(host, encodedPath)) return false
@@ -575,44 +795,151 @@ object AdBlocker {
             }
         }.lowercase(Locale.US)
 
-        if (pathAndQuery.isEmpty()) return false
-        if (AD_URL_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) return true
-        return AD_PATH_REGEX_PATTERNS.any { regex -> regex.containsMatchIn(encodedPath) }
+        if (pathAndQuery.isNotEmpty()) {
+            if (AD_URL_PATTERNS.any { pattern -> pathAndQuery.contains(pattern) }) return true
+            if (AD_PATH_REGEX_PATTERNS.any { regex -> regex.containsMatchIn(encodedPath) }) return true
+        }
+
+        if (includeSubscribedLists && isSubscribedBlockedHost(host)) return true
+        return false
     }
 
     /**
-     * Melindungi resource penting Google Search, BotGuard, reCAPTCHA, dan CDN statis Google
-     * (`www.google.<tld>/gen_204`, `www.google.<tld>/client_204`, `www.gstatic.com`,
-     * `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`) agar tidak memicu
+     * Melindungi host infrastruktur CAPTCHA & verifikasi manusia (`recaptcha.net`, `gstatic.com`,
+     * `challenges.cloudflare.com`, `hcaptcha.com`, `js.hcaptcha.com`, `newassets.hcaptcha.com`,
+     * `arkoselabs.com`, `funcaptcha.com`) agar tidak pernah diblokir bahkan saat daftar filter
+     * berlangganan (AdGuard DNS / OISD Small) aktif.
+     */
+    fun isProtectedCaptchaOrChallengeHost(rawHost: String): Boolean {
+        val host = rawHost.lowercase(Locale.US).trim('.')
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        return matchesHostOrParent(host, PROTECTED_CAPTCHA_AND_CHALLENGE_HOSTS)
+    }
+
+    /**
+     * Mengembalikan `true` jika [rawHost] adalah host Google Search tepercaya (`google.*`)
+     * dengan mengecualikan seluruh subdomain iklan (`pagead2.`, `googleads.`, `tpc.`, `adservice.`).
+     */
+    fun isTrustedGoogleSearchHost(rawHost: String?): Boolean {
+        val host = rawHost?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
+        return GOOGLE_HOST_REGEX.matches(host)
+    }
+
+    /**
+     * Melindungi sub-resource verifikasi dan pencarian non-iklan ketika pengguna berada di halaman
+     * Google Search tepercaya (`google.*` non-iklan), bahkan saat daftar DNS berlangganan
+     * (AdGuard DNS / OISD Small) aktif. Jaringan iklan Google (`doubleclick.net`,
+     * `googlesyndication.com`, `googleadservices.com`, `adservice.google.com`,
+     * `pagead2.googlesyndication.com`) tetap diblokir ketat melalui [isCoreAdHost].
+     */
+    private fun isAllowedGoogleSearchVerificationResource(url: String, pageUrl: String?): Boolean {
+        val pageHost = extractHost(pageUrl) ?: return false
+        if (!isTrustedGoogleSearchHost(pageHost)) return false
+
+        val uri = runCatching { url.trim().toUri() }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (host.isEmpty() || isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
+
+        if (matchesHostOrParent(host, GOOGLE_SEARCH_VERIFICATION_DOMAINS)) return true
+        if (isProtectedCaptchaOrChallengeHost(host)) return true
+
+        val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
+        if (isTrustedGoogleSearchHost(host)) {
+            return isGoogleSearchVerificationPath(encodedPath)
+        }
+        return false
+    }
+
+    private fun isGoogleSearchVerificationPath(encodedPath: String): Boolean {
+        if (encodedPath.isEmpty()) return false
+        if (encodedPath == "/gen_204" || encodedPath.startsWith("/gen_204/") || encodedPath.endsWith("/gen_204")) {
+            return true
+        }
+        if (encodedPath == "/client_204" || encodedPath.startsWith("/client_204/") || encodedPath.endsWith("/client_204")) {
+            return true
+        }
+        if (encodedPath == "/complete/search" || encodedPath.startsWith("/complete/search/")) {
+            return true
+        }
+        return GOOGLE_ESSENTIAL_PATH_PREFIXES.any { prefix ->
+            if (prefix.endsWith('/')) {
+                encodedPath.startsWith(prefix)
+            } else {
+                encodedPath == prefix || encodedPath.startsWith("$prefix/")
+            }
+        }
+    }
+
+    /**
+     * Melindungi resource penting Google Search, BotGuard, reCAPTCHA, challenge Cloudflare/hCaptcha,
+     * dan CDN statis Google (`www.google.<tld>/gen_204`, `www.google.<tld>/client_204`,
+     * `www.gstatic.com`, `fonts.gstatic.com`, `www.google.com/recaptcha`, `apis.google.com`,
+     * `ogs.google.com`, `challenges.cloudflare.com`, `hcaptcha.com`) agar tidak memicu atau merusak
      * CAPTCHA/BotGuard, sementara host iklan murni (`adservice.google.com`,
-     * `pagead2.googlesyndication.com`, `googleadservices.com`, `doubleclick.net`) tetap
-     * diblokir lebih awal melalui [isAdHost].
+     * `pagead2.googlesyndication.com`, `googleadservices.com`, `doubleclick.net`) tetap diblokir
+     * lebih awal melalui [isCoreAdHost].
      */
     private fun isProtectedGoogleEssentialResource(host: String, encodedPath: String): Boolean {
-        if (isAdHost(host)) return false
-        if (host == "gstatic.com" || host.endsWith(".gstatic.com")) return true
-        if (host == "recaptcha.net" || host.endsWith(".recaptcha.net")) return true
+        if (isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
+        if (isProtectedCaptchaOrChallengeHost(host)) return true
         if (host in GOOGLE_ESSENTIAL_STATIC_AND_API_HOSTS) return true
 
         if (GOOGLE_HOST_REGEX.matches(host)) {
-            return GOOGLE_ESSENTIAL_PATH_PREFIXES.any { prefix ->
-                if (prefix.endsWith('/')) {
-                    encodedPath.startsWith(prefix)
-                } else {
-                    encodedPath == prefix || encodedPath.startsWith("$prefix/")
-                }
-            }
+            return isGoogleSearchVerificationPath(encodedPath)
         }
         return false
     }
 
     /**
-     * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`.
+     * Evaluasi Lapis 1 untuk pemblokiran sub-resource jaringan pada `shouldInterceptRequest`
+     * dan `ServiceWorkerControllerCompat`.
      * Ketika [pageUrl] termasuk dalam daftar whitelist situs, seluruh pemblokiran dilewati.
+     *
+     * Untuk navigasi frame utama ([isMainFrame] == true) pada domain yang dibuka langsung oleh
+     * pengguna (bukan redirect lintas domain), daftar filter berlangganan tidak memblokir halaman
+     * utama agar tidak terjadi salah blokir saat pengguna mengetik/membuka domain secara sengaja.
      */
-    fun shouldBlockResource(url: String, pageUrl: String? = null): Boolean {
+    fun shouldBlockResource(
+        url: String,
+        pageUrl: String? = null,
+        isMainFrame: Boolean = false
+    ): Boolean {
         if (!pageUrl.isNullOrBlank() && isDomainWhitelisted(pageUrl)) return false
-        return isAdUrl(url)
+        if (isAllowedGoogleSearchVerificationResource(url, pageUrl)) return false
+        val allowSubscribedLists = !isMainFrame ||
+            (!pageUrl.isNullOrBlank() && isCrossDomainRedirect(pageUrl, url))
+        if (isAdUrl(url, includeSubscribedLists = allowSubscribedLists)) return true
+        return isThirdPartyPopunderScript(url, pageUrl)
+    }
+
+    /**
+     * Mendeteksi pola skrip popunder lintas domain (mis. `invoke.js`, `pop.js`, `pu.js`, `/400/<id>`)
+     * pada host pihak ketiga sambil melindungi media/player/resource Google & exception rules.
+     */
+    fun isThirdPartyPopunderScript(url: String, pageUrl: String?): Boolean {
+        if (pageUrl.isNullOrBlank()) return false
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        if (isProtectedMediaUrl(trimmed)) return false
+        if (!isCrossDomainRedirect(pageUrl, trimmed)) return false
+        if (isTrustedDomainPair(pageUrl, trimmed)) return false
+
+        val uri = runCatching { trimmed.toUri() }.getOrNull() ?: return false
+        val host = uri.host?.lowercase(Locale.US)?.trim('.') ?: return false
+        if (isExceptionHost(host)) return false
+        if (isCosmeticCleanerExcludedUrl(trimmed)) return false
+
+        val encodedPath = uri.encodedPath.orEmpty().lowercase(Locale.US)
+        if (encodedPath.isEmpty()) return false
+        if (isProtectedGoogleEssentialResource(host, encodedPath)) return false
+
+        return THIRD_PARTY_POPUNDER_SCRIPT_REGEX_PATTERNS.any { regex ->
+            regex.containsMatchIn(encodedPath)
+        }
     }
 
     /**
@@ -890,23 +1217,55 @@ object AdBlocker {
     }
 
     /**
-     * Lookup cepat O(jumlah label domain) pada HashSet AD_HOSTS + customBlockedHosts,
-     * dengan prioritas penuh bagi aturan pengecualian (`@@||domain^`).
+     * Lookup cepat O(jumlah label domain) pada HashSet customBlockedHosts + AD_HOSTS +
+     * subscribedSnapshot, dengan urutan prioritas:
+     * 1. Aturan pengecualian manual (`@@||domain^`) -> ALLOW
+     * 2. Aturan blokir manual + `AD_HOSTS` bawaan -> BLOCK
+     * 3. `subscribedSnapshot.allowedHosts` -> ALLOW (mengalahkan blokir daftar berlangganan)
+     * 4. `subscribedSnapshot.blockedHosts` -> BLOCK
      */
-    fun isAdHost(rawHost: String): Boolean {
+    fun isAdHost(rawHost: String, includeSubscribedLists: Boolean = true): Boolean {
         val host = rawHost.lowercase(Locale.US).trim('.')
         if (host.isEmpty()) return false
         if (isExceptionHost(host)) return false
+        if (isCoreAdHost(host)) return true
+        if (isProtectedCaptchaOrChallengeHost(host)) return false
+        if (includeSubscribedLists && isSubscribedBlockedHost(host)) return true
+        return false
+    }
 
+    private fun isCoreAdHost(normalizedHost: String): Boolean {
         val customBlocked = customBlockedHosts
-        if (host in AD_HOSTS || host in customBlocked) return true
-        if (host.startsWith("adservice.google.") && GOOGLE_HOST_REGEX.matches(host)) return true
+        if (normalizedHost in customBlocked || normalizedHost in AD_HOSTS) return true
+        if (normalizedHost.startsWith("adservice.google.") && GOOGLE_HOST_REGEX.matches(normalizedHost)) {
+            return true
+        }
 
-        var dotIndex = host.indexOf('.')
-        while (dotIndex != -1 && dotIndex < host.length - 1) {
-            val suffix = host.substring(dotIndex + 1)
-            if (suffix in AD_HOSTS || suffix in customBlocked) return true
-            dotIndex = host.indexOf('.', dotIndex + 1)
+        var dotIndex = normalizedHost.indexOf('.')
+        while (dotIndex != -1 && dotIndex < normalizedHost.length - 1) {
+            val suffix = normalizedHost.substring(dotIndex + 1)
+            if (suffix in customBlocked || suffix in AD_HOSTS) return true
+            dotIndex = normalizedHost.indexOf('.', dotIndex + 1)
+        }
+        return false
+    }
+
+    private fun isSubscribedBlockedHost(normalizedHost: String): Boolean {
+        val snapshot = subscribedSnapshot
+        val blocked = snapshot.blockedHosts
+        if (blocked.isEmpty()) return false
+        if (matchesHostOrParent(normalizedHost, snapshot.allowedHosts)) return false
+        return matchesHostOrParent(normalizedHost, blocked)
+    }
+
+    private fun matchesHostOrParent(normalizedHost: String, hostSet: Set<String>): Boolean {
+        if (hostSet.isEmpty()) return false
+        if (normalizedHost in hostSet) return true
+        var dotIndex = normalizedHost.indexOf('.')
+        while (dotIndex != -1 && dotIndex < normalizedHost.length - 1) {
+            val suffix = normalizedHost.substring(dotIndex + 1)
+            if (suffix in hostSet) return true
+            dotIndex = normalizedHost.indexOf('.', dotIndex + 1)
         }
         return false
     }
@@ -1042,7 +1401,11 @@ object AdBlocker {
         isRedirect: Boolean = false
     ): Boolean {
         if (isProtectedMediaUrl(targetUrl)) return false
-        if (isAdUrl(targetUrl) || isSpamRedirectUrl(targetUrl)) return true
+        val allowSubscribedLists = !isForMainFrame ||
+            (!currentPageUrl.isNullOrBlank() && isCrossDomainRedirect(currentPageUrl, targetUrl))
+        if (isAdUrl(targetUrl, includeSubscribedLists = allowSubscribedLists) || isSpamRedirectUrl(targetUrl)) {
+            return true
+        }
         return isAutoCrossDomainRedirect(
             currentPageUrl = currentPageUrl,
             targetUrl = targetUrl,
@@ -1050,6 +1413,45 @@ object AdBlocker {
             isForMainFrame = isForMainFrame,
             isRedirect = isRedirect
         )
+    }
+
+    /**
+     * Detects a cross-origin main-frame redirect fired during a user gesture when the user
+     * was NOT intentionally tapping a visible external link:
+     * - Tapping a same-site `<a href>` (`SRC_ANCHOR_TYPE` / `SRC_IMAGE_ANCHOR_TYPE` with same-site
+     *   `hitTestExtra`) yet JS redirects the main frame to an unrelated external domain.
+     * - Tapping a non-anchor surface (`UNKNOWN_TYPE`, e.g., Play inside a video iframe or card div)
+     *   on a streaming page or a tab that has already blocked ads, triggering a cross-origin jump.
+     *
+     * Always allows protected media URLs, trusted redirectors, trusted domain pairs, and OAuth flows.
+     */
+    fun isHijackedGestureCrossDomainRedirect(
+        currentPageUrl: String?,
+        targetUrl: String,
+        isForMainFrame: Boolean,
+        hasGesture: Boolean,
+        isRedirect: Boolean,
+        hitTestType: Int,
+        hitTestExtra: String?,
+        tabBlockedAdsCount: Int = 0
+    ): Boolean {
+        if (!isForMainFrame || !hasGesture || isRedirect) return false
+        if (currentPageUrl.isNullOrBlank()) return false
+        if (isProtectedMediaUrl(targetUrl)) return false
+        if (!isCrossDomainRedirect(currentPageUrl, targetUrl)) return false
+        if (isTrustedRedirectorUrl(currentPageUrl)) return false
+        if (isTrustedDomainPair(currentPageUrl, targetUrl)) return false
+        if (isTrustedOAuthOrAuthUrl(targetUrl)) return false
+
+        val isAnchorHit = hitTestType == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hitTestType == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        if (isAnchorHit) {
+            val trimmedExtra = hitTestExtra?.trim().orEmpty()
+            return trimmedExtra.isNotEmpty() && !isCrossDomainRedirect(currentPageUrl, trimmedExtra)
+        }
+
+        return hitTestType == WebView.HitTestResult.UNKNOWN_TYPE &&
+            (isStreamingPageUrl(currentPageUrl) || tabBlockedAdsCount > 0)
     }
 
     /**
@@ -1219,6 +1621,8 @@ object AdBlocker {
      */
     fun isCosmeticCleanerExcludedUrl(url: String?): Boolean {
         val host = extractHost(url) ?: return false
+        if (isCoreAdHost(host)) return false
+        if (EXCLUDED_GOOGLE_AD_SUBDOMAIN_REGEX.containsMatchIn(host)) return false
         if (GOOGLE_HOST_REGEX.matches(host)) return true
         return COSMETIC_EXCLUDED_DOMAINS.any { excluded ->
             host == excluded || host.endsWith(".$excluded")
@@ -1239,14 +1643,26 @@ object AdBlocker {
                 try {
                     if (!document || !document.documentElement) return;
                     var host = (window.location && window.location.hostname ? window.location.hostname : '').toLowerCase().replace(/\.$/, '');
-                    if (/^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host) ||
-                        host === 'bing.com' || host.slice(-9) === '.bing.com' ||
-                        host === 'duckduckgo.com' || host.slice(-15) === '.duckduckgo.com' ||
-                        host === 'github.com' || host.slice(-11) === '.github.com' ||
-                        host === 'gstatic.com' || host.slice(-12) === '.gstatic.com' ||
-                        host === 'recaptcha.net' || host.slice(-14) === '.recaptcha.net' ||
-                        host === 'wikipedia.org' || host.slice(-14) === '.wikipedia.org' ||
-                        host === 'youtube.com' || host.slice(-12) === '.youtube.com') {
+                    function matchesDomain(h, domain) {
+                        return h === domain || (h.length > domain.length && h.slice(-(domain.length + 1)) === '.' + domain);
+                    }
+                    var isGoogleAdSubdomain = /(?:^|\.)(?:pagead2|googleads|tpc|adservice)\./i.test(host);
+                    if ((!isGoogleAdSubdomain && /^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host)) ||
+                        matchesDomain(host, 'bing.com') ||
+                        matchesDomain(host, 'duckduckgo.com') ||
+                        matchesDomain(host, 'search.brave.com') ||
+                        matchesDomain(host, 'startpage.com') ||
+                        matchesDomain(host, 'ecosia.org') ||
+                        matchesDomain(host, 'search.yahoo.com') ||
+                        matchesDomain(host, 'github.com') ||
+                        matchesDomain(host, 'gstatic.com') ||
+                        matchesDomain(host, 'recaptcha.net') ||
+                        matchesDomain(host, 'challenges.cloudflare.com') ||
+                        matchesDomain(host, 'hcaptcha.com') ||
+                        matchesDomain(host, 'arkoselabs.com') ||
+                        matchesDomain(host, 'funcaptcha.com') ||
+                        matchesDomain(host, 'wikipedia.org') ||
+                        matchesDomain(host, 'youtube.com')) {
                         return;
                     }
                     var existing = document.getElementById('sdm-adblock-css');
@@ -1273,13 +1689,22 @@ object AdBlocker {
                     return h === domain || (h.length > domain.length && h.slice(-(domain.length + 1)) === '.' + domain);
                 }
 
-                // Pengecualian ketat mesin pencari & situs besar aman
-                if (/^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host) ||
+                // Pengecualian ketat mesin pencari, infrastruktur CAPTCHA, & situs besar aman
+                var isGoogleAdSubdomain = /(?:^|\.)(?:pagead2|googleads|tpc|adservice)\./i.test(host);
+                if ((!isGoogleAdSubdomain && /^(?:[a-z0-9-]+\.)*google\.(?:com|cat|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/.test(host)) ||
                     matchesDomain(host, 'bing.com') ||
                     matchesDomain(host, 'duckduckgo.com') ||
+                    matchesDomain(host, 'search.brave.com') ||
+                    matchesDomain(host, 'startpage.com') ||
+                    matchesDomain(host, 'ecosia.org') ||
+                    matchesDomain(host, 'search.yahoo.com') ||
                     matchesDomain(host, 'github.com') ||
                     matchesDomain(host, 'gstatic.com') ||
                     matchesDomain(host, 'recaptcha.net') ||
+                    matchesDomain(host, 'challenges.cloudflare.com') ||
+                    matchesDomain(host, 'hcaptcha.com') ||
+                    matchesDomain(host, 'arkoselabs.com') ||
+                    matchesDomain(host, 'funcaptcha.com') ||
                     matchesDomain(host, 'wikipedia.org') ||
                     matchesDomain(host, 'youtube.com')) {
                     return;
