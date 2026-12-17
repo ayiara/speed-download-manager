@@ -1,6 +1,5 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
-import android.content.res.Configuration
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -54,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,9 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -427,44 +423,32 @@ private fun ProjectCreatorCard(
 ) {
     val surfaceBg = MaterialTheme.colorScheme.surfaceContainerLow
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val baseContext = LocalContext.current
-    val baseConfiguration = LocalConfiguration.current
-    val configIsDark = (baseConfiguration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-        Configuration.UI_MODE_NIGHT_YES
-    val coverContext = remember(baseContext, baseConfiguration, isDarkTheme, configIsDark) {
-        if (isDarkTheme == configIsDark) {
-            baseContext
-        } else {
-            val overrideConfig = Configuration(baseConfiguration).apply {
-                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-                    if (isDarkTheme) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
-            }
-            baseContext.createConfigurationContext(overrideConfig)
-        }
+    val coverResId = if (isDarkTheme) {
+        R.drawable.cover_ayiara_dark
+    } else {
+        R.drawable.cover_ayiara_light
     }
 
     SettingsGroupCard(modifier = Modifier.testTag("about_creator_card")) {
         Box(modifier = Modifier.fillMaxWidth()) {
-            // Creator cover banner: resolves drawable/cover_ayiara.xml in Light Mode and
-            // drawable-night-nodpi/cover_ayiara.jpg in Dark/AMOLED Mode (including in-app theme overrides).
+            // Creator cover banner: selects distinct unqualified resources based on SDM's active
+            // theme so in-app Light/Dark/AMOLED overrides never collide in Compose's resource cache.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(104.dp)
                     .testTag("about_creator_cover")
             ) {
-                CompositionLocalProvider(
-                    LocalContext provides coverContext,
-                    LocalResources provides coverContext.resources,
-                    LocalConfiguration provides coverContext.resources.configuration
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.cover_ayiara),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                Image(
+                    painter = painterResource(coverResId),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(
+                            if (isDarkTheme) "about_creator_cover_dark" else "about_creator_cover_light"
+                        )
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
