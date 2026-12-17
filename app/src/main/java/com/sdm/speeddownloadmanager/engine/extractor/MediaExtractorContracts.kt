@@ -23,6 +23,12 @@ interface MediaExtractorInstaller {
  * without spawning native Python subprocesses.
  */
 interface MediaPageExtractor {
+    /**
+     * Optional lazy pre-warm hook (e.g., called when the extractor sheet opens) to spin up
+     * the persistent worker before the user submits a lookup.
+     */
+    fun prewarm() {}
+
     suspend fun extractSingleOrPlaylist(
         url: String,
         playlistStart: Int = 1,

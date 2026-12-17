@@ -165,6 +165,18 @@ class VideoExtractorViewModel(
     }
 
     /**
+     * Lazily pre-warms the persistent Python worker when `VideoExtractorSheet` opens and `yt-dlp`
+     * is already installed. Never invoked during app startup and never spawns Python when `yt-dlp`
+     * is not installed or the device ABI is unsupported.
+     */
+    fun prewarmWorker() {
+        if (!isAbiSupportedProvider()) return
+        if (installer.getStatus() is YtDlpInstallState.Ready) {
+            extractor.prewarm()
+        }
+    }
+
+    /**
      * Opens the extractor modal for [url] and immediately determines whether to prompt
      * for `yt-dlp` installation, show unsupported ABI notice, or start page lookup.
      */

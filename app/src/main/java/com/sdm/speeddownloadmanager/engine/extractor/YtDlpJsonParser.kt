@@ -99,8 +99,17 @@ object YtDlpJsonParser {
         jsonText: String,
         requestedStart: Int = 1,
         requestedEnd: Int = 20
+    ): ExtractedPage = parsePage(
+        root = parseRootObject(jsonText),
+        requestedStart = requestedStart,
+        requestedEnd = requestedEnd
+    )
+
+    fun parsePage(
+        root: JSONObject,
+        requestedStart: Int = 1,
+        requestedEnd: Int = 20
     ): ExtractedPage {
-        val root = parseRootObject(jsonText)
         val type = root.optCleanString("_type")?.lowercase(Locale.ROOT)
         val entries = root.optJSONArray("entries")
 
@@ -114,8 +123,10 @@ object YtDlpJsonParser {
         return ExtractedPage.Single(parseVideoObject(root))
     }
 
-    fun parseVideo(jsonText: String): ExtractedVideo {
-        val root = parseRootObject(jsonText)
+    fun parseVideo(jsonText: String): ExtractedVideo =
+        parseVideo(parseRootObject(jsonText))
+
+    fun parseVideo(root: JSONObject): ExtractedVideo {
         val entries = root.optJSONArray("entries")
         if (entries != null && root.optJSONArray("formats") == null && root.optCleanString("url") == null) {
             if (entries.length() == 1) {

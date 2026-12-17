@@ -346,6 +346,43 @@ class VideoExtractorViewModelTest {
         assertEquals(ExtractorPhase.UnsupportedAbi, vm.uiState.value.phase)
     }
 
+    @Test
+    fun prewarmWorker_onlyRunsWhenAbiSupportedAndYtDlpReady() = runTest(testDispatcher) {
+        val notInstalled = FakeMediaExtractorInstaller(YtDlpInstallState.NotInstalled)
+        val extractor1 = FakeMediaPageExtractor()
+        val vmNotInstalled = VideoExtractorViewModel(
+            installer = notInstalled,
+            extractor = extractor1,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+        vmNotInstalled.prewarmWorker()
+        assertEquals(0, extractor1.prewarmCalls)
+
+        val readyInstaller = FakeMediaExtractorInstaller(
+            YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+        )
+        val extractor2 = FakeMediaPageExtractor()
+        val vmUnsupportedAbi = VideoExtractorViewModel(
+            installer = readyInstaller,
+            extractor = extractor2,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { false }
+        )
+        vmUnsupportedAbi.prewarmWorker()
+        assertEquals(0, extractor2.prewarmCalls)
+
+        val extractor3 = FakeMediaPageExtractor()
+        val vmReady = VideoExtractorViewModel(
+            installer = readyInstaller,
+            extractor = extractor3,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+        vmReady.prewarmWorker()
+        assertEquals(1, extractor3.prewarmCalls)
+    }
+
     private fun buildSampleVideo(): ExtractedVideo {
         return ExtractedVideo(
             id = "abc123",
@@ -435,9 +472,14 @@ class VideoExtractorViewModelTest {
     )
 
     private class FakeMediaPageExtractor : MediaPageExtractor {
+        var prewarmCalls = 0
         val extractPageCalls = mutableListOf<ExtractCall>()
         var nextPageResult: Result<ExtractedPage> = Result.failure(IllegalStateException("Not configured"))
         var pageHandler: (suspend (url: String, start: Int, end: Int) -> Result<ExtractedPage>)? = null
+
+        override fun prewarm() {
+            prewarmCalls++
+        }
 
         override suspend fun extractSingleOrPlaylist(
             url: String,

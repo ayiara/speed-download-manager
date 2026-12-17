@@ -16,11 +16,14 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.zip.ZipFile
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.zip.ZipInputStream
 
 /**
  * State machine representing the local installation lifecycle of standalone `yt-dlp`.
@@ -58,6 +61,7 @@ class YtDlpInstaller(
     private val clientProvider: () -> OkHttpClient,
     private val baseDownloadUrl: String = DEFAULT_BASE_DOWNLOAD_URL,
     private val filesDirProvider: () -> File = { context.filesDir },
+    private val cacheDirProvider: () -> File = { context.cacheDir },
     private val clockProvider: () -> Long = { System.currentTimeMillis() },
     private val versionResolver: (suspend (File) -> String?)? = null
 ) : MediaExtractorInstaller {
@@ -69,8 +73,18 @@ class YtDlpInstaller(
     )
 
     private val opMutex = Mutex()
+    private val pkgUnpackLock = Any()
+    private val changeListeners = CopyOnWriteArrayList<() -> Unit>()
     private val _state = MutableStateFlow<YtDlpInstallState>(readCurrentInstallStateFromDisk())
     override val state: StateFlow<YtDlpInstallState> = _state.asStateFlow()
+
+    fun addChangeListener(listener: () -> Unit) {
+        changeListeners.addIfAbsent(listener)
+    }
+
+    fun removeChangeListener(listener: () -> Unit) {
+        changeListeners.remove(listener)
+    }
 
     private val normalizedBaseUrl: String
         get() = if (baseDownloadUrl.endsWith('/')) baseDownloadUrl else "$baseDownloadUrl/"
@@ -107,6 +121,47 @@ class YtDlpInstaller(
     }
 
     /**
+     * Returns the unpacked `filesDir/ytdlp/pkg/` directory if it exists and contains `yt_dlp`.
+     */
+    fun getUnpackedPackageDir(): File? {
+        val dir = packageDir()
+        return if (File(dir, YTDLP_PACKAGE_SUBDIR).isDirectory) dir else null
+    }
+
+    /**
+     * Ensures the installed `yt-dlp` zipimport is unpacked into `filesDir/ytdlp/pkg/` via atomic
+     * swap so CPython can import `.py` modules with `PYTHONPYCACHEPREFIX` bytecode caching instead
+     * of cold zipimport parsing. Safe to call lazily on first lookup.
+     */
+    fun ensurePackageUnpacked(): File? {
+        val script = getInstalledScriptFile() ?: return null
+        val expectedStamp = computePackageStamp(script, readMetadata()?.sha256)
+        return ensurePackageUnpackedInternal(script, expectedStamp)
+    }
+
+    /**
+     * Returns a lightweight fingerprint of the currently installed `yt-dlp` package so the warm
+     * worker can detect updates or reinstalls across calls.
+     */
+    fun getInstalledFingerprint(): String? {
+        val script = getInstalledScriptFile() ?: return null
+        return computePackageStamp(script, readMetadata()?.sha256)
+    }
+
+    fun getYtDlpCacheDir(): File = File(cacheDirProvider(), PythonRuntimeManager.YTDLP_CACHE_DIR_NAME)
+
+    fun getPycacheDir(): File = File(cacheDirProvider(), PythonRuntimeManager.PYCACHE_DIR_NAME)
+
+    /**
+     * Clears `cacheDir/ytdlp_cache` (YouTube player JS / n-sig cache) and `cacheDir/pycache`
+     * (compiled `.pyc` bytecode cache) cleanly.
+     */
+    fun clearCaches() {
+        clearDirectoryContents(getYtDlpCacheDir())
+        clearDirectoryContents(getPycacheDir())
+    }
+
+    /**
      * Downloads and strictly verifies the official `yt-dlp` standalone zipimport binary.
      *
      * When [force] is `false` and the locally installed binary already matches the latest
@@ -135,6 +190,12 @@ class YtDlpInstaller(
                     previousMetadata != null &&
                     previousMetadata.sha256.equals(expectedSha256, ignoreCase = true)
                 ) {
+                    runCatching {
+                        ensurePackageUnpackedInternal(
+                            script = existingScript,
+                            expectedStamp = computePackageStamp(existingScript, previousMetadata.sha256)
+                        )
+                    }
                     val ready = YtDlpInstallState.Ready(
                         version = previousMetadata.version,
                         installedAtEpochMs = previousMetadata.installedAtEpochMs
@@ -173,14 +234,29 @@ class YtDlpInstaller(
                 installVerifiedTempFile(tempFile, existingScript)
                 tempFile = null // moved atomically
 
+                val normalizedSha = expectedSha256.lowercase(Locale.ROOT)
                 val installedAt = clockProvider()
                 writeMetadataAtomically(
                     StoredMetadata(
                         version = resolvedVersion,
-                        sha256 = expectedSha256.lowercase(Locale.ROOT),
+                        sha256 = normalizedSha,
                         installedAtEpochMs = installedAt
                     )
                 )
+
+                // Unpack zipimport into filesDir/ytdlp/pkg/ (atomic swap) for fast bytecode-cached imports
+                runCatching {
+                    unpackPackageAtomically(
+                        archiveFile = existingScript,
+                        stamp = computePackageStamp(existingScript, normalizedSha)
+                    )
+                }.onFailure { unpackErr ->
+                    AppLog.w(TAG, "Failed to unpack yt-dlp package directory; will fallback to zipimport", unpackErr)
+                }
+
+                // Clear stale yt-dlp disk cache & bytecode cache on install/update and reset warm worker
+                clearCaches()
+                notifyPackageChanged()
 
                 _state.value = YtDlpInstallState.Ready(
                     version = resolvedVersion,
@@ -205,7 +281,8 @@ class YtDlpInstaller(
     }
 
     /**
-     * Removes the locally installed `yt-dlp` binary and persisted metadata.
+     * Removes the locally installed `yt-dlp` binary, unpacked package directory, persisted metadata,
+     * and associated disk/bytecode caches, and notifies listeners to terminate any warm worker.
      */
     override suspend fun uninstall(): Unit = withContext(Dispatchers.IO) {
         opMutex.withLock {
@@ -219,12 +296,20 @@ class YtDlpInstaller(
             if (meta.exists()) {
                 runCatching { meta.delete() }
             }
-            dir.listFiles()?.forEach { orphan ->
-                if (orphan.name.contains(".tmp.")) {
-                    runCatching { orphan.delete() }
+            synchronized(pkgUnpackLock) {
+                val pkg = packageDir()
+                if (pkg.exists()) {
+                    runCatching { pkg.deleteRecursively() }
                 }
             }
+            dir.listFiles()?.forEach { orphan ->
+                if (orphan.name.contains(".tmp.") || orphan.name.contains(".bak.")) {
+                    runCatching { orphan.deleteRecursively() }
+                }
+            }
+            clearCaches()
             _state.value = YtDlpInstallState.NotInstalled
+            notifyPackageChanged()
         }
     }
 
@@ -459,8 +544,141 @@ class YtDlpInstaller(
         }
     }
 
+    private fun ensurePackageUnpackedInternal(script: File, expectedStamp: String): File? {
+        val target = packageDir()
+        if (isPackageUpToDate(target, expectedStamp)) {
+            return target
+        }
+        return synchronized(pkgUnpackLock) {
+            if (isPackageUpToDate(target, expectedStamp)) {
+                return@synchronized target
+            }
+            runCatching {
+                unpackPackageAtomically(script, expectedStamp)
+                target
+            }.onFailure { err ->
+                AppLog.w(TAG, "Lazy yt-dlp package unpack failed; falling back to zipimport", err)
+            }.getOrNull()
+        }
+    }
+
+    private fun isPackageUpToDate(pkgDir: File, expectedStamp: String): Boolean {
+        val stampFile = File(pkgDir, PKG_STAMP_FILENAME)
+        if (!File(pkgDir, YTDLP_PACKAGE_SUBDIR).isDirectory || !stampFile.isFile) {
+            return false
+        }
+        val currentStamp = runCatching { stampFile.readText(Charsets.UTF_8).trim() }.getOrDefault("")
+        return currentStamp == expectedStamp
+    }
+
+    private fun unpackPackageAtomically(archiveFile: File, stamp: String) {
+        synchronized(pkgUnpackLock) {
+            val root = ytdlpDir()
+            if (!root.exists() && !root.mkdirs()) {
+                throw IOException("Unable to create yt-dlp directory: ${root.absolutePath}")
+            }
+
+            val stagingDir = File(root, "$PKG_DIR_NAME.tmp.${System.nanoTime()}")
+            if (!stagingDir.mkdirs()) {
+                throw IOException("Unable to create yt-dlp staging directory: ${stagingDir.absolutePath}")
+            }
+
+            val targetDir = packageDir()
+            val backupDir = File(root, "$PKG_DIR_NAME.bak.${System.nanoTime()}")
+            var backedUp = false
+
+            try {
+                val canonicalRoot = stagingDir.canonicalPath + File.separator
+                val buffer = ByteArray(IO_BUFFER_BYTES)
+                var extractedFiles = 0
+
+                openZipImportInputStream(archiveFile).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        val entryName = entry.name
+                        if (entryName.isBlank()) {
+                            zip.closeEntry()
+                            continue
+                        }
+
+                        val destFile = File(stagingDir, entryName)
+                        val canonicalDest = destFile.canonicalPath
+                        if (!canonicalDest.startsWith(canonicalRoot)) {
+                            throw SecurityException("Blocked zip-slip entry in yt-dlp archive: $entryName")
+                        }
+
+                        if (entry.isDirectory) {
+                            if (!destFile.exists() && !destFile.mkdirs()) {
+                                throw IOException("Unable to create directory: ${destFile.absolutePath}")
+                            }
+                        } else {
+                            val parent = destFile.parentFile
+                            if (parent != null && !parent.exists() && !parent.mkdirs()) {
+                                throw IOException("Unable to create parent directory: ${parent.absolutePath}")
+                            }
+                            destFile.outputStream().use { output ->
+                                while (true) {
+                                    val read = zip.read(buffer)
+                                    if (read == -1) break
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                            extractedFiles++
+                        }
+                        zip.closeEntry()
+                    }
+                }
+
+                if (extractedFiles == 0 || !File(stagingDir, YTDLP_PACKAGE_SUBDIR).isDirectory) {
+                    throw IOException("Unpacked yt-dlp archive did not contain $YTDLP_PACKAGE_SUBDIR package")
+                }
+
+                File(stagingDir, PKG_STAMP_FILENAME).writeText(stamp, Charsets.UTF_8)
+
+                if (targetDir.exists()) {
+                    if (!targetDir.renameTo(backupDir)) {
+                        throw IOException("Unable to stage existing yt-dlp pkg directory for atomic swap")
+                    }
+                    backedUp = true
+                }
+                if (!stagingDir.renameTo(targetDir)) {
+                    throw IOException("Unable to atomically swap yt-dlp pkg directory into place")
+                }
+                if (backedUp) {
+                    runCatching { backupDir.deleteRecursively() }
+                }
+            } catch (t: Throwable) {
+                runCatching { stagingDir.deleteRecursively() }
+                if (backedUp && !targetDir.exists() && backupDir.exists()) {
+                    runCatching { backupDir.renameTo(targetDir) }
+                }
+                throw t
+            }
+        }
+    }
+
+    private fun computePackageStamp(script: File, sha256: String?): String =
+        sha256?.takeIf { it.length == 64 }?.lowercase(Locale.ROOT)
+            ?: "${script.length()}:${script.lastModified()}"
+
+    private fun clearDirectoryContents(dir: File) {
+        if (!dir.exists()) return
+        runCatching {
+            dir.listFiles()?.forEach { child ->
+                runCatching { child.deleteRecursively() }
+            }
+        }
+    }
+
+    private fun notifyPackageChanged() {
+        for (listener in changeListeners) {
+            runCatching { listener() }
+        }
+    }
+
     private fun ytdlpDir(): File = File(filesDirProvider(), YTDLP_DIR_NAME)
     private fun scriptFile(): File = File(ytdlpDir(), SCRIPT_FILENAME)
+    private fun packageDir(): File = File(ytdlpDir(), PKG_DIR_NAME)
     private fun metadataFile(): File = File(ytdlpDir(), METADATA_FILENAME)
 
     companion object {
@@ -470,7 +688,10 @@ class YtDlpInstaller(
 
         const val SCRIPT_FILENAME = "yt-dlp"
         const val CHECKSUMS_FILENAME = "SHA2-256SUMS"
+        const val PKG_DIR_NAME = "pkg"
         private const val YTDLP_DIR_NAME = "ytdlp"
+        private const val YTDLP_PACKAGE_SUBDIR = "yt_dlp"
+        private const val PKG_STAMP_FILENAME = ".pkg_stamp"
         private const val METADATA_FILENAME = "metadata.json"
         private const val UNKNOWN_VERSION = "unknown"
 
@@ -503,15 +724,76 @@ class YtDlpInstaller(
             return null
         }
 
+        private const val ZIP_PREAMBLE_SCAN_BYTES = 4096
+
+        /**
+         * Opens a [ZipInputStream] positioned at the first ZIP Local File Header (`PK\x03\x04`)
+         * so shebang-prefixed Python zipimport archives (e.g., `#!/usr/bin/env python3\nPK...`)
+         * unpack reliably on Android 14–16 without hitting strict `ZipFile` preamble checks.
+         */
+        internal fun openZipImportInputStream(archiveFile: File): ZipInputStream {
+            val headerProbe = ByteArray(ZIP_PREAMBLE_SCAN_BYTES)
+            val probeRead = FileInputStream(archiveFile).use { fis ->
+                fis.read(headerProbe)
+            }
+            var zipStartOffset = -1
+            if (probeRead >= 4) {
+                for (i in 0..(probeRead - 4)) {
+                    if (headerProbe[i] == 0x50.toByte() &&
+                        headerProbe[i + 1] == 0x4B.toByte() &&
+                        headerProbe[i + 2] == 0x03.toByte() &&
+                        headerProbe[i + 3] == 0x04.toByte()
+                    ) {
+                        zipStartOffset = i
+                        break
+                    }
+                }
+            }
+            if (zipStartOffset < 0) {
+                throw IOException("File is not a valid ZIP/zipimport archive: ${archiveFile.name}")
+            }
+
+            val fis = FileInputStream(archiveFile)
+            try {
+                var remaining = zipStartOffset.toLong()
+                while (remaining > 0L) {
+                    val skipped = fis.skip(remaining)
+                    if (skipped <= 0L) {
+                        if (fis.read() == -1) {
+                            throw IOException("Unexpected EOF skipping zip preamble")
+                        }
+                        remaining--
+                    } else {
+                        remaining -= skipped
+                    }
+                }
+                return ZipInputStream(BufferedInputStream(fis, IO_BUFFER_BYTES))
+            } catch (t: Throwable) {
+                runCatching { fis.close() }
+                throw t
+            }
+        }
+
         /**
          * Reads `yt_dlp/version.py` directly from a standalone `yt-dlp` zipimport archive
          * without executing Python.
          */
         internal fun extractVersionFromZipImport(archiveFile: File): String? = runCatching {
-            ZipFile(archiveFile).use { zip ->
-                val entry = zip.getEntry("yt_dlp/version.py") ?: return@use null
-                val content = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
-                VERSION_PY_REGEX.find(content)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            openZipImportInputStream(archiveFile).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: return@use null
+                    if (entry.name == "yt_dlp/version.py") {
+                        val content = zip.readBytes().toString(Charsets.UTF_8)
+                        return@use VERSION_PY_REGEX.find(content)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    }
+                    zip.closeEntry()
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
             }
         }.getOrNull()
 

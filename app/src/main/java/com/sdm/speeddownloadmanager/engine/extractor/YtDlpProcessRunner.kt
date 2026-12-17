@@ -1,22 +1,37 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
+import android.util.Log
+import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.util.AppLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -27,7 +42,7 @@ class YtDlpNotInstalledException(
 ) : IllegalStateException(message)
 
 /**
- * Thrown when a `yt-dlp` / Python / QuickJS-NG subprocess exits with a non-zero exit code.
+ * Thrown when a `yt-dlp` / Python / QuickJS-NG subprocess or worker extraction fails.
  */
 class YtDlpExecutionException(
     val exitCode: Int,
@@ -61,15 +76,273 @@ data class ProcessExecutionResult(
 
 /**
  * Executes the embedded CPython 3.14 (`libpython_exec.so`), QuickJS-NG (`libqjs.so`),
- * and standalone `yt-dlp` script in strictly isolated, timeout-bounded subprocesses.
+ * and standalone `yt-dlp` package in isolated, timeout-bounded processes.
  *
- * Every execution is wrapped in `withTimeout(...)` and `try { ... } finally { process.destroyForcibly() }`
- * so zero orphan Python or QuickJS processes can survive cancellation or timeouts.
+ * Maintains a strictly lazy, on-demand persistent Python worker (`ytdlp_worker.py`) that imports
+ * `yt_dlp` once to eliminate cold-start overhead on subsequent lookups, auto-terminates after
+ * [idleTimeoutMs] (default 90 seconds) of inactivity, and immediately SIGKILLs the process on
+ * cancellation, timeout, crash, or `yt-dlp` update/uninstall.
  */
 class YtDlpProcessRunner(
     private val runtimeManager: PythonRuntimeManager,
-    private val installer: YtDlpInstaller
+    private val installer: YtDlpInstaller,
+    private val idleTimeoutMs: Long = DEFAULT_IDLE_TIMEOUT_MS
 ) {
+
+    private class WorkerSession(
+        val process: Process,
+        val pid: Int,
+        val ytdlpLoaded: Boolean,
+        val ytdlpFingerprint: String?,
+        val stdin: BufferedWriter,
+        val stdout: BufferedReader,
+        private val stderrTail: ArrayDeque<String>,
+        private val stderrLock: Any
+    ) {
+        fun isAlive(): Boolean = process.isAlive
+
+        fun clearStderrTail() {
+            synchronized(stderrLock) { stderrTail.clear() }
+        }
+
+        fun snapshotStderrTail(): String =
+            synchronized(stderrLock) { stderrTail.joinToString("\n") }
+    }
+
+    private data class WorkerCallOutcome(
+        val response: YtDlpWorkerResponse,
+        val timing: YtDlpWorkerTiming
+    )
+
+    private val workerMutex = Mutex()
+    private val workerStateLock = Any()
+    private val requestIdCounter = AtomicLong(0L)
+    private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var activeWorker: WorkerSession? = null
+
+    @Volatile
+    private var idleShutdownJob: Job? = null
+
+    @Volatile
+    private var prewarmJob: Job? = null
+
+    init {
+        installer.addChangeListener {
+            shutdownWorker("yt-dlp updated or uninstalled")
+        }
+    }
+
+    /**
+     * Returns the OS PID of the currently alive warm worker process, or `null` if no worker is
+     * running. Never starts a worker.
+     */
+    fun activeWorkerPid(): Int? {
+        val current = activeWorker ?: return null
+        return if (current.isAlive()) current.pid else null
+    }
+
+    /**
+     * Lazily pre-warms the persistent Python worker in the background when `yt-dlp` is already
+     * installed (e.g., when opening `VideoExtractorSheet`). Never called during app startup.
+     */
+    fun prewarmWorkerInBackground() {
+        if (!runtimeManager.isDeviceAbiSupported()) return
+        if (installer.getInstalledScriptFile() == null) return
+        if (activeWorker?.isAlive() == true) return
+        if (prewarmJob?.isActive == true) return
+
+        prewarmJob = lifecycleScope.launch {
+            runCatching {
+                pingWorker(timeoutMs = VERSION_TIMEOUT_MS)
+            }
+        }
+    }
+
+    /**
+     * Immediately terminates any active persistent worker process and cancels pending idle timers.
+     */
+    fun shutdownWorker(reason: String = "manual") {
+        cancelIdleTimer()
+        prewarmJob?.cancel()
+        prewarmJob = null
+        val previous = synchronized(workerStateLock) {
+            val w = activeWorker
+            activeWorker = null
+            w
+        }
+        if (previous != null) {
+            AppLog.d(TAG, "Shutting down warm yt-dlp worker pid=${previous.pid} (reason=$reason)")
+            terminateWorkerSessionSafely(previous)
+        }
+    }
+
+    /**
+     * Sends a lightweight `ping` request to the persistent worker (lazily starting it if needed)
+     * and returns its PID, `yt_dlp` load status, and startup/request timing.
+     */
+    suspend fun pingWorker(timeoutMs: Long = VERSION_TIMEOUT_MS): Result<YtDlpWorkerPingResult> {
+        val outcome = executeWorkerRequest(
+            action = YtDlpWorkerProtocol.ACTION_PING,
+            requireYtDlp = false,
+            timeoutMs = timeoutMs
+        ) { reqId, _ ->
+            YtDlpWorkerProtocol.buildPingRequest(reqId)
+        }.getOrElse { return Result.failure(it) }
+
+        val resp = outcome.response
+        if (!resp.ok) {
+            return Result.failure(
+                IOException(resp.error ?: "yt-dlp worker ping failed")
+            )
+        }
+        return Result.success(
+            YtDlpWorkerPingResult(
+                pid = resp.pid,
+                ytdlpLoaded = resp.ytdlpLoaded,
+                ytdlpVersion = resp.ytdlpVersion,
+                timing = outcome.timing
+            )
+        )
+    }
+
+    /**
+     * Queries the installed `yt-dlp` version through the persistent warm worker.
+     */
+    suspend fun getYtDlpVersion(timeoutMs: Long = VERSION_TIMEOUT_MS): Result<String> {
+        val outcome = executeWorkerRequest(
+            action = YtDlpWorkerProtocol.ACTION_VERSION,
+            requireYtDlp = true,
+            timeoutMs = timeoutMs
+        ) { reqId, _ ->
+            YtDlpWorkerProtocol.buildVersionRequest(reqId)
+        }.getOrElse { return Result.failure(it) }
+
+        val resp = outcome.response
+        if (!resp.ok) {
+            return Result.failure(
+                YtDlpExecutionException(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = resp.stderr?.takeIf { it.isNotBlank() }
+                        ?: resp.error
+                        ?: "yt-dlp version query failed"
+                )
+            )
+        }
+        val version = resp.version?.trim().orEmpty()
+        if (version.isEmpty()) {
+            return Result.failure(IOException("yt-dlp worker returned empty version"))
+        }
+        return Result.success(version)
+    }
+
+    /**
+     * Executes an in-process `yt_dlp.YoutubeDL(opts).extract_info(url, download=False)` request
+     * inside the persistent warm worker with disk cache, IPv4 forcing, QuickJS runtime, and
+     * YouTube subtitle-skip optimizations enabled.
+     */
+    suspend fun extractInfoJson(
+        options: YtDlpExtractOptions,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+    ): Result<YtDlpWorkerExtractResult> {
+        val outcome = executeWorkerRequest(
+            action = YtDlpWorkerProtocol.ACTION_EXTRACT,
+            requireYtDlp = true,
+            timeoutMs = timeoutMs
+        ) { reqId, paths ->
+            YtDlpWorkerProtocol.buildExtractRequest(
+                id = reqId,
+                options = options,
+                cacheDir = paths.cacheDir,
+                quickJsExecutable = paths.quickJsExecutable
+            )
+        }.getOrElse { return Result.failure(it) }
+
+        val resp = outcome.response
+        if (!resp.ok) {
+            val errDetail = buildString {
+                val mainError = resp.error?.trim().orEmpty()
+                val errTail = resp.stderr?.trim().orEmpty()
+                if (errTail.isNotEmpty() && errTail != mainError) {
+                    append(errTail)
+                    if (mainError.isNotEmpty()) {
+                        append('\n')
+                    }
+                }
+                if (mainError.isNotEmpty()) {
+                    append(mainError)
+                }
+            }.ifBlank { "yt-dlp extraction failed" }
+
+            return Result.failure(
+                YtDlpExecutionException(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = errDetail
+                )
+            )
+        }
+
+        val infoJson = resp.data
+            ?: return Result.failure(IOException("yt-dlp worker returned empty extraction payload"))
+
+        return Result.success(
+            YtDlpWorkerExtractResult(
+                infoJson = infoJson,
+                pid = resp.pid,
+                timing = outcome.timing
+            )
+        )
+    }
+
+    /**
+     * Pre-compiles core unpacked `yt-dlp` Python modules into `PYTHONPYCACHEPREFIX` using Python's
+     * built-in `compileall` module so subsequent cold starts skip source parsing.
+     */
+    suspend fun precompileYtDlpBytecode(
+        timeoutMs: Long = VERSION_TIMEOUT_MS
+    ): Result<ProcessExecutionResult> {
+        val paths = runtimeManager.ensureRuntimeReady().getOrElse { return Result.failure(it) }
+        val pkgDir = installer.ensurePackageUnpacked()
+            ?: return Result.failure(YtDlpNotInstalledException())
+
+        ensureCacheDirs(paths)
+        val targets = buildList {
+            val ytDlpRoot = File(pkgDir, "yt_dlp")
+            if (ytDlpRoot.isDirectory) {
+                add(ytDlpRoot.absolutePath)
+            } else {
+                add(pkgDir.absolutePath)
+            }
+        }
+
+        // Compile top-level yt_dlp + core packages (utils, networking, extractor/youtube) quickly
+        val script = """
+            import compileall, os
+            root = ${"\"${targets.first().replace("\\", "\\\\")}\""}
+            compileall.compile_dir(root, maxlevels=0, quiet=1, force=False)
+            for sub in ("utils", "networking", "downloader", os.path.join("extractor", "youtube")):
+                sub_path = os.path.join(root, sub)
+                if os.path.isdir(sub_path):
+                    compileall.compile_dir(sub_path, maxlevels=2, quiet=1, force=False)
+            common_py = os.path.join(root, "extractor", "common.py")
+            if os.path.isfile(common_py):
+                compileall.compile_file(common_py, quiet=1, force=False)
+        """.trimIndent()
+
+        return executeSubprocess(
+            command = listOf(paths.pythonExecutable.absolutePath, "-c", script),
+            environment = buildIsolatedEnvironment(
+                paths = paths,
+                pkgDir = pkgDir,
+                scriptFile = installer.getInstalledScriptFile()
+            ),
+            workingDir = paths.homeDir,
+            timeoutMs = timeoutMs
+        )
+    }
 
     /**
      * Runs `libpython_exec.so` with the given arguments in the isolated Python environment.
@@ -79,6 +352,7 @@ class YtDlpProcessRunner(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): Result<ProcessExecutionResult> {
         val paths = runtimeManager.ensureRuntimeReady().getOrElse { return Result.failure(it) }
+        ensureCacheDirs(paths)
         return executeSubprocess(
             command = listOf(paths.pythonExecutable.absolutePath) + args,
             environment = buildIsolatedEnvironment(paths),
@@ -95,6 +369,7 @@ class YtDlpProcessRunner(
         timeoutMs: Long = DEFAULT_TIMEOUT_MS
     ): Result<ProcessExecutionResult> {
         val paths = runtimeManager.ensureRuntimeReady().getOrElse { return Result.failure(it) }
+        ensureCacheDirs(paths)
         return executeSubprocess(
             command = listOf(paths.quickJsExecutable.absolutePath) + args,
             environment = buildIsolatedEnvironment(paths),
@@ -104,8 +379,9 @@ class YtDlpProcessRunner(
     }
 
     /**
-     * Executes standalone `yt-dlp` through `libpython_exec.so` with QuickJS-NG configured via
-     * `--js-runtimes quickjs:<libqjs.so>` and optional forwarded HTTP headers.
+     * Executes standalone `yt-dlp` via CLI subprocess with persistent disk cache (`--cache-dir`),
+     * IPv4 forcing (`--force-ipv4`), bounded socket timeout, QuickJS-NG runtime, and unpacked
+     * bytecode-cached package support.
      */
     suspend fun runYtDlp(
         ytDlpArgs: List<String>,
@@ -115,46 +391,351 @@ class YtDlpProcessRunner(
         val paths = runtimeManager.ensureRuntimeReady().getOrElse { return Result.failure(it) }
         val scriptFile = installer.getInstalledScriptFile()
             ?: return Result.failure(YtDlpNotInstalledException())
+        val pkgDir = installer.ensurePackageUnpacked()
+        ensureCacheDirs(paths)
 
-        val command = buildList {
-            add(paths.pythonExecutable.absolutePath)
-            add(scriptFile.absolutePath)
-            add("--js-runtimes")
-            add("quickjs:${paths.quickJsExecutable.absolutePath}")
-            add("--no-warnings")
-            add("--no-color")
-            add("--no-cache-dir")
-            addAll(buildHeaderArgs(headers))
-            addAll(ytDlpArgs)
-        }
+        val command = buildYtDlpCliCommand(
+            paths = paths,
+            scriptFile = scriptFile,
+            pkgDir = pkgDir,
+            ytDlpArgs = ytDlpArgs,
+            headers = headers
+        )
 
         return executeSubprocess(
             command = command,
-            environment = buildIsolatedEnvironment(paths),
+            environment = buildIsolatedEnvironment(
+                paths = paths,
+                pkgDir = pkgDir,
+                scriptFile = scriptFile
+            ),
             workingDir = paths.homeDir,
             timeoutMs = timeoutMs
         )
     }
 
-    /**
-     * Queries the installed `yt-dlp` version by executing `yt-dlp --version`.
-     */
-    suspend fun getYtDlpVersion(timeoutMs: Long = VERSION_TIMEOUT_MS): Result<String> {
-        val result = runYtDlp(
-            ytDlpArgs = listOf("--version"),
-            timeoutMs = timeoutMs
-        ).getOrElse { return Result.failure(it) }
+    private suspend fun executeWorkerRequest(
+        action: String,
+        requireYtDlp: Boolean,
+        timeoutMs: Long,
+        requestBuilder: (requestId: String, paths: RuntimePaths) -> String
+    ): Result<WorkerCallOutcome> = withContext(Dispatchers.IO) {
+        if (requireYtDlp && installer.getInstalledScriptFile() == null) {
+            return@withContext Result.failure(YtDlpNotInstalledException())
+        }
+        val paths = runtimeManager.ensureRuntimeReady().getOrElse { return@withContext Result.failure(it) }
 
-        if (result.exitCode != 0) {
-            return Result.failure(
-                YtDlpExecutionException(result.exitCode, result.stdout, result.stderr)
+        workerMutex.withLock {
+            cancelIdleTimer()
+            ensureCacheDirs(paths)
+
+            val scriptFile = installer.getInstalledScriptFile()
+            if (requireYtDlp && scriptFile == null) {
+                return@withLock Result.failure(YtDlpNotInstalledException())
+            }
+            val pkgDir = if (scriptFile != null) installer.ensurePackageUnpacked() else null
+            val fingerprint = installer.getInstalledFingerprint()
+            val totalStartNanos = System.nanoTime()
+
+            try {
+                val outcome = withTimeout(timeoutMs.milliseconds) {
+                    var attempt = 0
+                    while (true) {
+                        attempt++
+                        val existing = synchronized(workerStateLock) { activeWorker }
+                        val canReuse = existing != null &&
+                            existing.isAlive() &&
+                            existing.ytdlpFingerprint == fingerprint &&
+                            (!requireYtDlp || existing.ytdlpLoaded)
+
+                        val session: WorkerSession
+                        val workerWarm: Boolean
+                        val pythonReadyMs: Long
+
+                        if (canReuse) {
+                            session = existing
+                            workerWarm = true
+                            pythonReadyMs = 0L
+                        } else {
+                            if (existing != null) {
+                                invalidateAndKillWorker(existing)
+                            }
+                            val spawnStartNanos = System.nanoTime()
+                            session = spawnWorkerWithCancellationGuard(
+                                paths = paths,
+                                pkgDir = pkgDir,
+                                scriptFile = scriptFile,
+                                fingerprint = fingerprint
+                            )
+                            pythonReadyMs = elapsedMsSince(spawnStartNanos)
+                            workerWarm = false
+                        }
+
+                        val requestId = "req-${requestIdCounter.incrementAndGet()}"
+                        val requestJson = requestBuilder(requestId, paths)
+                        session.clearStderrTail()
+
+                        try {
+                            val response = sendAndReceiveWithCancellationGuard(
+                                session = session,
+                                requestId = requestId,
+                                requestJson = requestJson
+                            )
+                            val totalMs = elapsedMsSince(totalStartNanos)
+                            val timing = YtDlpWorkerTiming(
+                                workerWarm = workerWarm,
+                                pythonReadyMs = pythonReadyMs,
+                                extractMs = response.extractMs,
+                                totalMs = totalMs
+                            )
+                            return@withTimeout WorkerCallOutcome(
+                                response = response,
+                                timing = timing
+                            )
+                        } catch (ioe: IOException) {
+                            // Worker died or pipe broke; kill it and transparently respawn once
+                            // if we were attempting to reuse a previously warm worker.
+                            invalidateAndKillWorker(session)
+                            if (workerWarm && attempt == 1) {
+                                AppLog.w(TAG, "Warm yt-dlp worker died mid-request; respawning fresh worker", ioe)
+                                continue
+                            }
+                            throw ioe
+                        }
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    error("Unreachable")
+                }
+
+                // Worker completed cleanly — keep it warm until idle timeout expires
+                synchronized(workerStateLock) { activeWorker }?.let { liveSession ->
+                    if (liveSession.isAlive()) {
+                        scheduleIdleShutdown(liveSession)
+                    }
+                }
+                logPerf(action, outcome.timing)
+                Result.success(outcome)
+            } catch (tce: TimeoutCancellationException) {
+                shutdownWorker("timeout after ${timeoutMs}ms")
+                AppLog.w(TAG, "yt-dlp worker timed out after ${timeoutMs}ms on action=$action", tce)
+                Result.failure(IOException("yt-dlp worker timed out after ${timeoutMs}ms", tce))
+            } catch (ce: CancellationException) {
+                shutdownWorker("coroutine cancelled")
+                throw ce
+            } catch (t: Throwable) {
+                shutdownWorker("error: ${t.message}")
+                AppLog.w(TAG, "yt-dlp worker failed on action=$action: ${t.message}", t)
+                Result.failure(t)
+            }
+        }
+    }
+
+    private suspend fun spawnWorkerWithCancellationGuard(
+        paths: RuntimePaths,
+        pkgDir: File?,
+        scriptFile: File?,
+        fingerprint: String?
+    ): WorkerSession = coroutineScope {
+        val command = listOf(
+            paths.pythonExecutable.absolutePath,
+            "-u",
+            paths.workerScriptFile.absolutePath
+        )
+        val envMap = buildIsolatedEnvironment(
+            paths = paths,
+            pkgDir = pkgDir,
+            scriptFile = scriptFile
+        )
+
+        val builder = ProcessBuilder(command).apply {
+            directory(paths.homeDir)
+            redirectErrorStream(false)
+            val env = environment()
+            env.clear()
+            env.putAll(envMap)
+        }
+
+        val spawned = builder.start()
+        val stderrTail = ArrayDeque<String>()
+        val stderrLock = Any()
+        startStderrDrainer(spawned.errorStream, stderrTail, stderrLock)
+
+        val completedNormally = AtomicBoolean(false)
+        val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!completedNormally.get()) {
+                    terminateProcessSafely(spawned)
+                }
+            }
+        }
+
+        try {
+            val stdin = BufferedWriter(OutputStreamWriter(spawned.outputStream, Charsets.UTF_8))
+            val stdout = BufferedReader(InputStreamReader(spawned.inputStream, Charsets.UTF_8))
+
+            val readyLine = runInterruptible(Dispatchers.IO) {
+                stdout.readLine()
+            } ?: throw IOException(
+                "yt-dlp worker exited before ready handshake: ${
+                    synchronized(stderrLock) { stderrTail.joinToString("\n") }.ifBlank { "no stderr" }
+                }"
             )
+
+            val ready = YtDlpWorkerProtocol.parseReadyLine(readyLine)
+            completedNormally.set(true)
+            cancelWatcher.cancel()
+
+            val session = WorkerSession(
+                process = spawned,
+                pid = ready.pid,
+                ytdlpLoaded = ready.ytdlpLoaded,
+                ytdlpFingerprint = fingerprint,
+                stdin = stdin,
+                stdout = stdout,
+                stderrTail = stderrTail,
+                stderrLock = stderrLock
+            )
+            synchronized(workerStateLock) {
+                activeWorker = session
+            }
+            session
+        } catch (t: Throwable) {
+            cancelWatcher.cancel()
+            terminateProcessSafely(spawned)
+            throw t
         }
-        val version = result.stdout.trim().lineSequence().firstOrNull()?.trim().orEmpty()
-        if (version.isEmpty()) {
-            return Result.failure(IOException("yt-dlp --version returned empty output"))
+    }
+
+    private suspend fun sendAndReceiveWithCancellationGuard(
+        session: WorkerSession,
+        requestId: String,
+        requestJson: String
+    ): YtDlpWorkerResponse = coroutineScope {
+        val completedNormally = AtomicBoolean(false)
+        val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!completedNormally.get()) {
+                    invalidateAndKillWorker(session)
+                }
+            }
         }
-        return Result.success(version)
+
+        try {
+            val response = runInterruptible(Dispatchers.IO) {
+                session.stdin.write(requestJson)
+                session.stdin.newLine()
+                session.stdin.flush()
+
+                while (true) {
+                    val line = session.stdout.readLine()
+                        ?: throw IOException(
+                            "yt-dlp worker closed stdout unexpectedly: ${
+                                session.snapshotStderrTail().ifBlank { "EOF" }
+                            }"
+                        )
+                    if (line.isBlank()) continue
+                    val parsed = YtDlpWorkerProtocol.parseResponseLine(line)
+                    if (parsed.id.isEmpty() || parsed.id == requestId) {
+                        return@runInterruptible parsed
+                    }
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("Unreachable")
+            }
+            completedNormally.set(true)
+            cancelWatcher.cancel()
+            response
+        } catch (t: Throwable) {
+            cancelWatcher.cancel()
+            if (t is CancellationException) {
+                invalidateAndKillWorker(session)
+            }
+            throw t
+        }
+    }
+
+    private fun startStderrDrainer(
+        errorStream: InputStream,
+        stderrTail: ArrayDeque<String>,
+        stderrLock: Any
+    ) {
+        Thread(
+            {
+                try {
+                    BufferedReader(InputStreamReader(errorStream, Charsets.UTF_8)).use { reader ->
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            val trimmed = line.take(MAX_STDERR_LINE_CHARS)
+                            synchronized(stderrLock) {
+                                if (stderrTail.size >= MAX_STDERR_TAIL_LINES) {
+                                    stderrTail.removeFirst()
+                                }
+                                stderrTail.addLast(trimmed)
+                            }
+                        }
+                    }
+                } catch (_: IOException) {
+                    // Expected when worker is terminated
+                }
+            },
+            "sdm-ytdlp-worker-stderr"
+        ).apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun scheduleIdleShutdown(targetSession: WorkerSession) {
+        cancelIdleTimer()
+        if (idleTimeoutMs <= 0L) return
+        idleShutdownJob = lifecycleScope.launch {
+            delay(idleTimeoutMs.milliseconds)
+            if (workerMutex.tryLock()) {
+                try {
+                    val shouldKill = synchronized(workerStateLock) {
+                        if (activeWorker === targetSession) {
+                            activeWorker = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (shouldKill) {
+                        AppLog.d(
+                            TAG,
+                            "Auto-shutting down idle yt-dlp worker pid=${targetSession.pid} after ${idleTimeoutMs}ms"
+                        )
+                        terminateWorkerSessionSafely(targetSession)
+                    }
+                } finally {
+                    workerMutex.unlock()
+                }
+            }
+        }
+    }
+
+    private fun cancelIdleTimer() {
+        idleShutdownJob?.cancel()
+        idleShutdownJob = null
+    }
+
+    private fun invalidateAndKillWorker(session: WorkerSession) {
+        synchronized(workerStateLock) {
+            if (activeWorker === session) {
+                activeWorker = null
+            }
+        }
+        terminateWorkerSessionSafely(session)
+    }
+
+    private fun terminateWorkerSessionSafely(session: WorkerSession) {
+        terminateProcessSafely(session.process)
+        runCatching { session.stdin.close() }
+        runCatching { session.stdout.close() }
     }
 
     private suspend fun executeSubprocess(
@@ -205,7 +786,7 @@ class YtDlpProcessRunner(
                         val stdout = stdoutDeferred.await()
                         val stderr = stderrDeferred.await()
                         cancelWatcher.cancel()
-                        val durationMs = ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+                        val durationMs = elapsedMsSince(startNanos)
 
                         ProcessExecutionResult(
                             exitCode = exitCode,
@@ -219,6 +800,10 @@ class YtDlpProcessRunner(
                 }
             }
             Result.success(result)
+        } catch (tce: TimeoutCancellationException) {
+            terminateProcessSafely(process)
+            AppLog.w(TAG, "Subprocess timed out after ${timeoutMs}ms", tce)
+            Result.failure(IOException("Subprocess timed out after ${timeoutMs}ms", tce))
         } catch (ce: CancellationException) {
             terminateProcessSafely(process)
             throw ce
@@ -269,30 +854,103 @@ class YtDlpProcessRunner(
         return output.toString(Charsets.UTF_8.name())
     }
 
+    private fun ensureCacheDirs(paths: RuntimePaths) {
+        if (!paths.cacheDir.exists()) {
+            runCatching { paths.cacheDir.mkdirs() }
+        }
+        if (!paths.pycacheDir.exists()) {
+            runCatching { paths.pycacheDir.mkdirs() }
+        }
+    }
+
+    private fun elapsedMsSince(startNanos: Long): Long =
+        ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(0L)
+
+    private fun logPerf(action: String, timing: YtDlpWorkerTiming) {
+        if (BuildConfig.DEBUG) {
+            runCatching {
+                Log.d(
+                    PERF_TAG,
+                    "action=$action workerWarm=${timing.workerWarm} " +
+                        "pythonReadyMs=${timing.pythonReadyMs} " +
+                        "extractMs=${timing.extractMs} " +
+                        "totalMs=${timing.totalMs}"
+                )
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "SDM_YTDLP_RUNNER"
+        const val PERF_TAG = "YtDlpPerf"
         const val DEFAULT_TIMEOUT_MS = 45_000L
         const val VERSION_TIMEOUT_MS = 15_000L
+        const val DEFAULT_IDLE_TIMEOUT_MS = 90_000L
+        const val DEFAULT_SOCKET_TIMEOUT_SEC = YtDlpExtractOptions.DEFAULT_SOCKET_TIMEOUT_SEC
         private const val FORCE_KILL_WAIT_MS = 500L
         private const val STREAM_BUFFER_BYTES = 8 * 1024
         private const val MAX_STDOUT_BYTES = 16 * 1024 * 1024 // 16 MiB for large JSON dumps
         private const val MAX_STDERR_BYTES = 512 * 1024 // 512 KiB
+        private const val MAX_STDERR_TAIL_LINES = 128
+        private const val MAX_STDERR_LINE_CHARS = 2048
 
-        internal fun buildIsolatedEnvironment(paths: RuntimePaths): Map<String, String> =
+        internal fun buildIsolatedEnvironment(
+            paths: RuntimePaths,
+            pkgDir: File? = null,
+            scriptFile: File? = null
+        ): Map<String, String> =
             LinkedHashMap<String, String>().apply {
+                val pythonPathParts = buildList {
+                    if (pkgDir != null) add(pkgDir.absolutePath)
+                    add(paths.pythonPath)
+                    if (scriptFile != null) add(scriptFile.absolutePath)
+                }
                 put("PYTHONHOME", paths.pythonHomeDir.absolutePath)
-                put("PYTHONPATH", paths.pythonPath)
+                put("PYTHONPATH", pythonPathParts.joinToString(":"))
                 put("LD_LIBRARY_PATH", paths.nativeLibraryDir.absolutePath)
                 put("TMPDIR", paths.tempDir.absolutePath)
                 put("SSL_CERT_FILE", paths.caCertFile.absolutePath)
-                put("PYTHONDONTWRITEBYTECODE", "1")
+                put("PYTHONPYCACHEPREFIX", paths.pycacheDir.absolutePath)
                 put("PYTHONNOUSERSITE", "1")
                 put("PYTHONIOENCODING", "utf-8")
                 put("HOME", paths.homeDir.absolutePath)
                 put("LANG", "C.UTF-8")
                 put("LC_ALL", "C.UTF-8")
+                if (pkgDir != null) {
+                    put("SDM_YTDLP_PKG_DIR", pkgDir.absolutePath)
+                }
+                if (scriptFile != null) {
+                    put("SDM_YTDLP_SCRIPT", scriptFile.absolutePath)
+                }
                 System.getenv("PATH")?.takeIf { it.isNotBlank() }?.let { put("PATH", it) }
             }
+
+        internal fun buildYtDlpCliCommand(
+            paths: RuntimePaths,
+            scriptFile: File,
+            pkgDir: File?,
+            ytDlpArgs: List<String>,
+            headers: Map<String, String> = emptyMap()
+        ): List<String> = buildList {
+            add(paths.pythonExecutable.absolutePath)
+            if (pkgDir != null) {
+                add("-m")
+                add("yt_dlp")
+            } else {
+                add(scriptFile.absolutePath)
+            }
+            add("--js-runtimes")
+            add("quickjs:${paths.quickJsExecutable.absolutePath}")
+            add("--no-warnings")
+            add("--no-color")
+            add("--cache-dir")
+            add(paths.cacheDir.absolutePath)
+            add("--force-ipv4")
+            add("--socket-timeout")
+            add(DEFAULT_SOCKET_TIMEOUT_SEC.toString())
+            addAll(buildHeaderArgs(headers))
+            addAll(ytDlpArgs)
+        }
 
         internal fun buildHeaderArgs(headers: Map<String, String>): List<String> {
             if (headers.isEmpty()) return emptyList()

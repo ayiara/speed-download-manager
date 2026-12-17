@@ -34,6 +34,7 @@ class YtDlpInstallerTest {
 
     private lateinit var app: Application
     private lateinit var tempFilesDir: File
+    private lateinit var tempCacheDir: File
     private lateinit var server: MockWebServer
     private lateinit var httpClient: OkHttpClient
 
@@ -41,6 +42,7 @@ class YtDlpInstallerTest {
     fun setUp() {
         app = ApplicationProvider.getApplicationContext()
         tempFilesDir = Files.createTempDirectory("sdm_ytdlp_installer_test").toFile()
+        tempCacheDir = Files.createTempDirectory("sdm_ytdlp_cache_test").toFile()
         server = MockWebServer()
         server.start()
         httpClient = OkHttpClient.Builder().build()
@@ -50,6 +52,7 @@ class YtDlpInstallerTest {
     fun tearDown() {
         runCatching { server.shutdown() }
         runCatching { tempFilesDir.deleteRecursively() }
+        runCatching { tempCacheDir.deleteRecursively() }
     }
 
     @Test
@@ -237,6 +240,76 @@ class YtDlpInstallerTest {
         assertEquals(YtDlpInstallState.NotInstalled, installer.state.value)
         assertNull(installer.getInstalledScriptFile())
         assertNull(installer.getInstalledVersion())
+    }
+
+    @Test
+    fun installUpdateAndUninstall_unpacksPkgAtomicallyClearsCachesAndNotifiesListeners() = runBlocking {
+        val payloadV1 = buildFakeYtDlpZipImport(version = "2026.03.10", paddingBytes = 8 * 1024)
+        val shaV1 = sha256Hex(payloadV1)
+        val payloadV2 = buildFakeYtDlpZipImport(version = "2026.03.20", paddingBytes = 12 * 1024)
+        val shaV2 = sha256Hex(payloadV2)
+
+        val installer = YtDlpInstaller(
+            context = app,
+            clientProvider = { httpClient },
+            baseDownloadUrl = server.url("/releases/latest/download/").toString(),
+            filesDirProvider = { tempFilesDir },
+            cacheDirProvider = { tempCacheDir }
+        )
+
+        var changeNotifications = 0
+        installer.addChangeListener { changeNotifications++ }
+
+        // 1. Install v1 -> unpacks filesDir/ytdlp/pkg/yt_dlp/version.py
+        server.enqueue(MockResponse().setResponseCode(200).setBody("$shaV1  yt-dlp\n"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payloadV1)))
+        assertTrue(installer.installOrUpdate().isSuccess)
+        assertEquals(1, changeNotifications)
+
+        val pkgDir = installer.getUnpackedPackageDir()
+        assertTrue("Expected unpacked pkg dir to exist", pkgDir != null && pkgDir.isDirectory)
+        val versionPy = File(pkgDir, "yt_dlp/version.py")
+        assertTrue("Expected unpacked yt_dlp/version.py", versionPy.isFile)
+        assertTrue(versionPy.readText().contains("2026.03.10"))
+
+        // Populate yt-dlp disk cache & pycache to verify update clears them cleanly
+        val ytdlpCacheFile = File(installer.getYtDlpCacheDir(), "youtube-nsig/player.json").apply {
+            parentFile?.mkdirs()
+            writeText("""{"cached":true}""")
+        }
+        val pycacheFile = File(installer.getPycacheDir(), "yt_dlp.cpython-314.pyc").apply {
+            parentFile?.mkdirs()
+            writeText("pyc-v1")
+        }
+        assertTrue(ytdlpCacheFile.isFile)
+        assertTrue(pycacheFile.isFile)
+
+        // 2. Update to v2 -> atomically swaps pkg/, clears caches, notifies listeners
+        server.enqueue(MockResponse().setResponseCode(200).setBody("$shaV2  yt-dlp\n"))
+        server.enqueue(MockResponse().setResponseCode(200).setBody(Buffer().write(payloadV2)))
+        assertTrue(installer.installOrUpdate(force = false).isSuccess)
+        assertEquals(2, changeNotifications)
+        assertTrue(File(installer.getUnpackedPackageDir(), "yt_dlp/version.py").readText().contains("2026.03.20"))
+        assertFalse("Update must clear ytdlp_cache", ytdlpCacheFile.exists())
+        assertFalse("Update must clear pycache", pycacheFile.exists())
+
+        // 3. Delete pkg/ manually -> ensurePackageUnpacked() lazily restores it
+        installer.getUnpackedPackageDir()!!.deleteRecursively()
+        assertNull(installer.getUnpackedPackageDir())
+        val lazilyRestored = installer.ensurePackageUnpacked()
+        assertTrue("Expected lazy unpack to restore pkg/", lazilyRestored != null && File(lazilyRestored, "yt_dlp/version.py").isFile)
+
+        // Repopulate caches and verify uninstall wipes pkg/ + ytdlp_cache + pycache + notifies listeners
+        ytdlpCacheFile.parentFile?.mkdirs()
+        ytdlpCacheFile.writeText("""{"cached":true}""")
+        pycacheFile.parentFile?.mkdirs()
+        pycacheFile.writeText("pyc-v2")
+
+        installer.uninstall()
+        assertEquals(3, changeNotifications)
+        assertNull(installer.getUnpackedPackageDir())
+        assertFalse("Uninstall must clear ytdlp_cache", ytdlpCacheFile.exists())
+        assertFalse("Uninstall must clear pycache", pycacheFile.exists())
     }
 
     private fun buildFakeYtDlpZipImport(version: String, paddingBytes: Int): ByteArray {

@@ -501,6 +501,12 @@ fun MainScreen(
             (context.applicationContext as? SpeedDownloadApp)?.okHttpClientProvider?.resolveClient()
         }
 
+        LaunchedEffect(extractorUiState.isVisible) {
+            if (extractorUiState.isVisible) {
+                videoExtractorViewModel.prewarmWorker()
+            }
+        }
+
         LaunchedEffect(extractorUiState.pendingEvent) {
             when (val event = extractorUiState.pendingEvent) {
                 is VideoExtractorEvent.DownloadEnqueued -> {

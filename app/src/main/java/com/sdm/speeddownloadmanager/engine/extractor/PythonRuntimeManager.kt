@@ -27,8 +27,11 @@ data class RuntimePaths(
     val stdlibZipFile: File,
     val dynloadDir: File,
     val caCertFile: File,
+    val workerScriptFile: File,
     val tempDir: File,
-    val homeDir: File
+    val homeDir: File,
+    val cacheDir: File,
+    val pycacheDir: File
 ) {
     val pythonPath: String
         get() = "${stdlibZipFile.absolutePath}:${dynloadDir.absolutePath}"
@@ -143,14 +146,19 @@ class PythonRuntimeManager(
         val stdlibZipFile = File(pythonHomeDir, STDLIB_ZIP_NAME)
         val dynloadDir = File(pythonHomeDir, DYNLOAD_RELATIVE_PATH)
         val caCertFile = File(pythonHomeDir, CACERT_PEM_NAME)
+        val workerScriptFile = File(pythonHomeDir, WORKER_SCRIPT_NAME)
         val tempDir = File(cacheRoot, YTDLP_TMP_DIR_NAME)
         val homeDir = File(filesRoot, YTDLP_HOME_DIR_NAME)
+        val cacheDir = File(cacheRoot, YTDLP_CACHE_DIR_NAME)
+        val pycacheDir = File(cacheRoot, PYCACHE_DIR_NAME)
         val markerFile = File(pythonHomeDir, VERSION_MARKER_NAME)
 
         ensureDir(pythonHomeDir)
         ensureDir(dynloadDir)
         ensureDir(tempDir)
         ensureDir(homeDir)
+        ensureDir(cacheDir)
+        ensureDir(pycacheDir)
 
         val expectedStamp = "${appVersionStampProvider()}|${nativeLibDir.absolutePath}"
         val currentStamp = runCatching {
@@ -162,11 +170,14 @@ class PythonRuntimeManager(
             stdlibZipFile.length() == 0L ||
             !caCertFile.isFile ||
             caCertFile.length() == 0L ||
+            !workerScriptFile.isFile ||
+            workerScriptFile.length() == 0L ||
             (dynloadDir.listFiles().isNullOrEmpty())
 
         if (needsExtraction) {
             extractAssetAtomically(ASSET_STDLIB_PATH, stdlibZipFile)
             extractAssetAtomically(ASSET_CACERT_PATH, caCertFile)
+            extractAssetAtomically(ASSET_WORKER_SCRIPT_PATH, workerScriptFile)
             refreshDynloadSymlinks(nativeLibDir, dynloadDir)
             writeTextAtomically(markerFile, expectedStamp)
         }
@@ -179,8 +190,11 @@ class PythonRuntimeManager(
             stdlibZipFile = stdlibZipFile,
             dynloadDir = dynloadDir,
             caCertFile = caCertFile,
+            workerScriptFile = workerScriptFile,
             tempDir = tempDir,
-            homeDir = homeDir
+            homeDir = homeDir,
+            cacheDir = cacheDir,
+            pycacheDir = pycacheDir
         )
     }
 
@@ -191,9 +205,13 @@ class PythonRuntimeManager(
             paths.stdlibZipFile.length() > 0L &&
             paths.caCertFile.isFile &&
             paths.caCertFile.length() > 0L &&
+            paths.workerScriptFile.isFile &&
+            paths.workerScriptFile.length() > 0L &&
             paths.dynloadDir.isDirectory &&
             paths.tempDir.isDirectory &&
-            paths.homeDir.isDirectory
+            paths.homeDir.isDirectory &&
+            paths.cacheDir.isDirectory &&
+            paths.pycacheDir.isDirectory
 
     private fun extractAssetAtomically(assetPath: String, destination: File) {
         val parent = destination.parentFile
@@ -287,11 +305,13 @@ class PythonRuntimeManager(
     companion object {
         private const val TAG = "SDM_PY_RUNTIME"
         private const val REQUIRED_ABI = "arm64-v8a"
-        private const val RUNTIME_SCHEMA_VERSION = "py3.14.11-qjs0.18.0-v1"
+        private const val RUNTIME_SCHEMA_VERSION = "py3.14.11-qjs0.18.0-v2"
         private const val IO_BUFFER_BYTES = 64 * 1024
 
         const val PYTHON_EXECUTABLE_NAME = "libpython_exec.so"
         const val QUICKJS_EXECUTABLE_NAME = "libqjs.so"
+        const val YTDLP_CACHE_DIR_NAME = "ytdlp_cache"
+        const val PYCACHE_DIR_NAME = "pycache"
         private const val DYNLOAD_LIB_PREFIX = "libpydyn_"
         private const val SHARED_LIB_SUFFIX = ".so"
         private const val PYTHON_EXT_SUFFIX = ".cpython-314-aarch64-linux-android.so"
@@ -299,6 +319,7 @@ class PythonRuntimeManager(
         private const val PYTHON_RUNTIME_DIR_NAME = "python_runtime"
         private const val STDLIB_ZIP_NAME = "stdlib.zip"
         private const val CACERT_PEM_NAME = "cacert.pem"
+        private const val WORKER_SCRIPT_NAME = "ytdlp_worker.py"
         private const val VERSION_MARKER_NAME = ".runtime_version"
         private const val DYNLOAD_RELATIVE_PATH = "lib/python3.14/lib-dynload"
         private const val YTDLP_TMP_DIR_NAME = "ytdlp_tmp"
@@ -306,6 +327,7 @@ class PythonRuntimeManager(
 
         private const val ASSET_STDLIB_PATH = "python/stdlib.zip"
         private const val ASSET_CACERT_PATH = "python/cacert.pem"
+        private const val ASSET_WORKER_SCRIPT_PATH = "python/ytdlp_worker.py"
 
         fun isAbiListSupported(abis: Array<String>): Boolean =
             abis.any { it.equals(REQUIRED_ABI, ignoreCase = true) }
