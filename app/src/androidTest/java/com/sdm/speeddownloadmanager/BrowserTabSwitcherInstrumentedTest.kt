@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
@@ -283,6 +284,213 @@ class BrowserTabSwitcherInstrumentedTest {
         )
         assertEquals(listOf("tab_b", "tab_a", "tab_c"), latestOrder)
         assertEquals("Active tab must stay preserved after drag reorder", "tab_a", selectedTabId)
+    }
+
+    @Test
+    fun visualTabSwitcher_sixTabsMultiRowDragAcrossRowsAndColumns_andHorizontalSwipeToClose() {
+        val previewCache = TabPreviewCache()
+        val initialTabs = List(6) { index ->
+            BrowserTabState(
+                tabId = "tab_$index",
+                title = "Tab $index",
+                url = "https://tab$index.example",
+                isNewTabPage = false
+            )
+        }
+        var latestOrder = initialTabs.map { it.tabId }
+        val reorderCalls = mutableListOf<Pair<String, String>>()
+        val closedTabIds = mutableListOf<String>()
+        var selectedTabId = "tab_0"
+
+        composeTestRule.setContent {
+            var tabs by remember { mutableStateOf(initialTabs) }
+            SpeedDownloadManagerTheme(darkTheme = true, amoledBlack = true) {
+                BrowserTabSwitcherOverlay(
+                    tabs = tabs,
+                    activeTabId = selectedTabId,
+                    previewCache = previewCache,
+                    onSelectTab = { selectedTabId = it },
+                    onCloseTab = { id ->
+                        closedTabIds.add(id)
+                        tabs = tabs.filterNot { it.tabId == id }
+                        latestOrder = tabs.map { it.tabId }
+                    },
+                    onCreateNewTab = {},
+                    onCloseAllTabsInSegment = {},
+                    onReorderTab = { fromId, toId ->
+                        reorderCalls.add(fromId to toId)
+                        tabs = reorderTabsById(tabs, fromId, toId)
+                        latestOrder = tabs.map { it.tabId }
+                    },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        val gridNode = composeTestRule.onNodeWithTag(BROWSER_TAB_SWITCHER_GRID_TEST_TAG)
+        val gridBounds = gridNode.getUnclippedBoundsInRoot()
+        val density = composeTestRule.density
+
+        fun centerInGrid(tabId: String): Offset {
+            val bounds = composeTestRule.onNodeWithTag(browserTabCardTestTag(tabId))
+                .getUnclippedBoundsInRoot()
+            return with(density) {
+                Offset(
+                    x = ((bounds.left + bounds.right) / 2f - gridBounds.left).toPx(),
+                    y = ((bounds.top + bounds.bottom) / 2f - gridBounds.top).toPx()
+                )
+            }
+        }
+
+        // Verify all 3 rows exist and capture row 0 -> row 1 -> row 2 targets in grid coordinates
+        composeTestRule.onNodeWithTag(browserTabCardTestTag("tab_0")).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(browserTabCardTestTag("tab_2")).assertIsDisplayed()
+        composeTestRule.onNodeWithTag(browserTabCardTestTag("tab_3")).assertIsDisplayed()
+
+        val row0Col0 = centerInGrid("tab_0")
+        val row1Col0 = centerInGrid("tab_2")
+        val row1Col1 = centerInGrid("tab_3")
+        val gridHeightPx = with(density) { (gridBounds.bottom - gridBounds.top).toPx() }
+        val row2Col1Target = Offset(
+            x = row1Col1.x,
+            y = minOf(row1Col1.y + (row1Col0.y - row0Col0.y), gridHeightPx - with(density) { 40.dp.toPx() })
+        )
+
+        // 1. Long-press tab_0 (row 0, col 0), drag vertically to row 1 col 0 (tab_2),
+        //    then diagonally/horizontally to row 1 col 1 (tab_3), then down into row 2 (tab_4/tab_5)
+        gridNode.performTouchInput {
+            down(row0Col0)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 120L)
+
+            // Segment A: vertical drag row 0 col 0 -> row 1 col 0
+            val verticalSteps = 8
+            for (step in 1..verticalSteps) {
+                val t = step.toFloat() / verticalSteps.toFloat()
+                moveTo(
+                    Offset(
+                        x = row0Col0.x + (row1Col0.x - row0Col0.x) * t,
+                        y = row0Col0.y + (row1Col0.y - row0Col0.y) * t
+                    )
+                )
+                advanceEventTime(24L)
+            }
+            // Hold briefly so LazyVerticalGrid completes its row-0 -> row-1 remeasure
+            advanceEventTime(64L)
+
+            // Segment B: horizontal/diagonal drag row 1 col 0 -> row 1 col 1
+            val horizSteps = 8
+            for (step in 1..horizSteps) {
+                val t = step.toFloat() / horizSteps.toFloat()
+                moveTo(
+                    Offset(
+                        x = row1Col0.x + (row1Col1.x - row1Col0.x) * t,
+                        y = row1Col0.y + (row1Col1.y - row1Col0.y) * t
+                    )
+                )
+                advanceEventTime(24L)
+            }
+            advanceEventTime(64L)
+
+            // Segment C: vertical drag row 1 col 1 -> row 2 col 1 (with edge auto-scroll if near bottom)
+            val row2Steps = 10
+            for (step in 1..row2Steps) {
+                val t = step.toFloat() / row2Steps.toFloat()
+                moveTo(
+                    Offset(
+                        x = row1Col1.x + (row2Col1Target.x - row1Col1.x) * t,
+                        y = row1Col1.y + (row2Col1Target.y - row1Col1.y) * t
+                    )
+                )
+                advanceEventTime(32L)
+            }
+            advanceEventTime(160L)
+            up()
+        }
+
+        composeTestRule.waitForIdle()
+
+        assertTrue(
+            "Expected cross-row reorder from tab_0 to tab_2 (row 0 -> row 1). Calls: $reorderCalls, order: $latestOrder",
+            reorderCalls.any { it == ("tab_0" to "tab_2") }
+        )
+        assertTrue(
+            "Expected continued multi-step drag reorder after first cross-row swap (no deadlock). Calls: $reorderCalls, order: $latestOrder",
+            reorderCalls.any { it.first == "tab_0" && (it.second == "tab_3" || it.second == "tab_4" || it.second == "tab_5") }
+        )
+        assertEquals(6, latestOrder.size)
+        assertTrue(
+            "Expected tab_0 to finish in row 1 or row 2 (index >= 2), actual order: $latestOrder",
+            latestOrder.indexOf("tab_0") >= 2
+        )
+        assertEquals("Active tab must remain preserved after multi-row drag", "tab_0", selectedTabId)
+        assertTrue("Dragging must never trigger swipe-to-close", closedTabIds.isEmpty())
+
+        // 2. Diagonal upward cross-row drag: drag the card at row 1 col 1 diagonally up-left onto row 0 col 0
+        val topLeftTabId = latestOrder[0]
+        val row1RightTabId = latestOrder[3]
+        val startDiagUp = centerInGrid(row1RightTabId)
+        val targetDiagUp = centerInGrid(topLeftTabId)
+        val reorderCountBeforeDiag = reorderCalls.size
+
+        gridNode.performTouchInput {
+            down(startDiagUp)
+            advanceEventTime(viewConfiguration.longPressTimeoutMillis + 120L)
+            val diagSteps = 10
+            for (step in 1..diagSteps) {
+                val t = step.toFloat() / diagSteps.toFloat()
+                moveTo(
+                    Offset(
+                        x = startDiagUp.x + (targetDiagUp.x - startDiagUp.x) * t,
+                        y = startDiagUp.y + (targetDiagUp.y - startDiagUp.y) * t
+                    )
+                )
+                advanceEventTime(24L)
+            }
+            advanceEventTime(64L)
+            up()
+        }
+
+        composeTestRule.waitForIdle()
+
+        assertTrue(
+            "Expected diagonal upward drag from $row1RightTabId onto $topLeftTabId to invoke onReorderTab. Calls: ${reorderCalls.drop(reorderCountBeforeDiag)}, order: $latestOrder",
+            reorderCalls.drop(reorderCountBeforeDiag).any { it.first == row1RightTabId }
+        )
+        assertEquals(
+            "Expected $row1RightTabId to move to row 0 col 0 after diagonal upward drag, actual order: $latestOrder",
+            row1RightTabId,
+            latestOrder.first()
+        )
+        assertEquals("Active tab must stay preserved after diagonal upward drag", "tab_0", selectedTabId)
+
+        // 3. Verify normal horizontal swipe-to-close (no long press) still closes a tab cleanly
+        val reorderCountBeforeSwipe = reorderCalls.size
+        val tabToSwipe = latestOrder.first()
+        composeTestRule.onNodeWithTag(browserTabCardTestTag(tabToSwipe))
+            .assertIsDisplayed()
+            .performTouchInput {
+                val y = centerY
+                down(Offset(right - 8f, y))
+                val steps = 8
+                for (step in 1..steps) {
+                    val t = step.toFloat() / steps.toFloat()
+                    moveTo(Offset((right - 8f) * (1f - t), y))
+                    advanceEventTime(12L)
+                }
+                up()
+            }
+
+        composeTestRule.waitForIdle()
+
+        assertTrue(
+            "Expected normal horizontal swipe-to-close to close $tabToSwipe, closed: $closedTabIds",
+            tabToSwipe in closedTabIds
+        )
+        assertEquals(
+            "Horizontal swipe-to-close must not trigger drag reorder",
+            reorderCountBeforeSwipe,
+            reorderCalls.size
+        )
     }
 
     @Test
