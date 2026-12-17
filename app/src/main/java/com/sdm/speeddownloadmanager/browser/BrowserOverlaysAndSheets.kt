@@ -166,6 +166,7 @@ fun BrowserTopAddressBar(
     blockedAdsCount: Int,
     detectedMediaCount: Int,
     tabCount: Int,
+    isExtractorPlatform: Boolean = false,
     onAddressBarClick: () -> Unit,
     onShieldClick: () -> Unit,
     onReloadOrStopClick: () -> Unit,
@@ -346,6 +347,7 @@ fun BrowserTopAddressBar(
                 if (!isNewTabPage) {
                     // Dedicated Media & Files Grabber Button (48dp touch target + primary badge + subtle pulse)
                     val hasDetectedMedia = detectedMediaCount > 0
+                    val highlightGrabber = hasDetectedMedia || isExtractorPlatform
                     Surface(
                         onClick = onMediaGrabberClick,
                         modifier = Modifier
@@ -355,12 +357,12 @@ fun BrowserTopAddressBar(
                                 scaleY = mediaPulseScale.value
                             },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (hasDetectedMedia) {
+                        color = if (highlightGrabber) {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                         } else {
                             Color.Transparent
                         },
-                        border = if (hasDetectedMedia) {
+                        border = if (highlightGrabber) {
                             BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
                         } else {
                             null
@@ -388,7 +390,7 @@ fun BrowserTopAddressBar(
                                     imageVector = Icons.Rounded.CloudDownload,
                                     contentDescription = stringResource(R.string.cd_browser_grabber, detectedMediaCount),
                                     modifier = Modifier.size(21.dp),
-                                    tint = if (hasDetectedMedia) {
+                                    tint = if (highlightGrabber) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant

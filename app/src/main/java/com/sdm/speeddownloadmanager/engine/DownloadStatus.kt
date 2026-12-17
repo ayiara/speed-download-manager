@@ -4,7 +4,8 @@ enum class DownloadType {
     DIRECT,
     HLS,
     DASH,
-    REMOTE_ZIP_ENTRY
+    REMOTE_ZIP_ENTRY,
+    PAIRED_STREAM
 }
 
 enum class DownloadStatus {
@@ -41,7 +42,8 @@ data class DownloadRuntimeMetrics(
     val chunkProgresses: List<Float> = emptyList(),
     val threadBlocks: List<ThreadBlockProgress> = emptyList(),
     val speedHistoryBps: List<Long> = emptyList(),
-    val mergeProgressPercent: Int? = null
+    val mergeProgressPercent: Int? = null,
+    val statusMessage: String? = null
 )
 
 data class ProbeResult(

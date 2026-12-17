@@ -60,7 +60,7 @@ class YtDlpInstaller(
     private val filesDirProvider: () -> File = { context.filesDir },
     private val clockProvider: () -> Long = { System.currentTimeMillis() },
     private val versionResolver: (suspend (File) -> String?)? = null
-) {
+) : MediaExtractorInstaller {
 
     private data class StoredMetadata(
         val version: String,
@@ -70,7 +70,7 @@ class YtDlpInstaller(
 
     private val opMutex = Mutex()
     private val _state = MutableStateFlow<YtDlpInstallState>(readCurrentInstallStateFromDisk())
-    val state: StateFlow<YtDlpInstallState> = _state.asStateFlow()
+    override val state: StateFlow<YtDlpInstallState> = _state.asStateFlow()
 
     private val normalizedBaseUrl: String
         get() = if (baseDownloadUrl.endsWith('/')) baseDownloadUrl else "$baseDownloadUrl/"
@@ -79,7 +79,7 @@ class YtDlpInstaller(
      * Returns the current persisted status immediately without spawning Python or performing I/O
      * beyond checking the local script & metadata files.
      */
-    fun getStatus(): YtDlpInstallState {
+    override fun getStatus(): YtDlpInstallState {
         val current = _state.value
         if (current is YtDlpInstallState.Checking ||
             current is YtDlpInstallState.Downloading ||
@@ -95,7 +95,7 @@ class YtDlpInstaller(
     /**
      * Returns the persisted installed `yt-dlp` version, or `null` if not installed.
      */
-    fun getInstalledVersion(): String? =
+    override fun getInstalledVersion(): String? =
         (getStatus() as? YtDlpInstallState.Ready)?.version
 
     /**
@@ -113,7 +113,7 @@ class YtDlpInstaller(
      * upstream SHA-256 from `SHA2-256SUMS`, the download is skipped cleanly.
      * On SHA-256 mismatch or network error, any previously installed binary remains intact.
      */
-    suspend fun installOrUpdate(force: Boolean = false): Result<String> = withContext(Dispatchers.IO) {
+    override suspend fun installOrUpdate(force: Boolean): Result<String> = withContext(Dispatchers.IO) {
         opMutex.withLock {
             val previousMetadata = readMetadata()
             val existingScript = scriptFile()
@@ -207,7 +207,7 @@ class YtDlpInstaller(
     /**
      * Removes the locally installed `yt-dlp` binary and persisted metadata.
      */
-    suspend fun uninstall(): Unit = withContext(Dispatchers.IO) {
+    override suspend fun uninstall(): Unit = withContext(Dispatchers.IO) {
         opMutex.withLock {
             val dir = ytdlpDir()
             val script = scriptFile()

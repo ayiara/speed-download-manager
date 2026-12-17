@@ -251,12 +251,14 @@ private fun DownloadDetailSheetContent(
             val typeIcon = when (item.downloadType) {
                 DownloadType.HLS -> Icons.Rounded.Movie
                 DownloadType.DASH -> Icons.Rounded.Movie
+                DownloadType.PAIRED_STREAM -> Icons.Rounded.Movie
                 DownloadType.REMOTE_ZIP_ENTRY -> Icons.Rounded.FolderZip
                 DownloadType.DIRECT -> Icons.Rounded.Bolt
             }
             val typeLabel = when (item.downloadType) {
                 DownloadType.HLS -> stringResource(R.string.detail_type_hls)
                 DownloadType.DASH -> stringResource(R.string.detail_type_dash)
+                DownloadType.PAIRED_STREAM -> stringResource(R.string.detail_type_paired_stream)
                 DownloadType.REMOTE_ZIP_ENTRY -> stringResource(R.string.detail_type_zip_entry)
                 DownloadType.DIRECT -> stringResource(R.string.detail_type_direct)
             }
@@ -643,6 +645,8 @@ private fun DownloadDetailSheetContent(
             val resumeShort = when {
                 item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH ->
                     stringResource(R.string.detail_resume_segment_short)
+                item.downloadType == DownloadType.PAIRED_STREAM ->
+                    stringResource(R.string.detail_resume_paired_stream)
                 item.supportsRange ->
                     stringResource(R.string.detail_resume_supported_short)
                 item.totalBytes > 0L ->

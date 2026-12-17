@@ -67,6 +67,8 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -79,10 +81,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
 import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
+import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorEvent
+import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorSheet
+import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -132,15 +140,27 @@ fun MainScreen(
     downloadViewModel: DownloadViewModel,
     browserViewModel: BrowserViewModel,
     settingsViewModel: SettingsViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    videoExtractorViewModel: VideoExtractorViewModel? = null
 ) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     // Direct 0ms active tab flow bypassing the heavy uiState combine() pipeline
     val activeTab by downloadViewModel.activeMainTabFlow.collectAsState()
     val pendingSharedUrlEvent by downloadViewModel.pendingSharedUrlEvent.collectAsState()
 
     LaunchedEffect(pendingSharedUrlEvent?.id) {
         val event = pendingSharedUrlEvent ?: return@LaunchedEffect
-        downloadViewModel.consumeSharedUrlEvent(event.id)
+        if (videoExtractorViewModel != null &&
+            ExtractorUrlRouter.classifyUrl(event.url) == UrlRoute.EXTRACTOR_PLATFORM
+        ) {
+            val extractedUrl = downloadViewModel.consumeSharedUrlEventForExtractor(event.id)
+            if (extractedUrl != null) {
+                videoExtractorViewModel.openForUrl(extractedUrl)
+            }
+        } else {
+            downloadViewModel.consumeSharedUrlEvent(event.id)
+        }
     }
 
     // Isolate lightweight navigation/chrome state slices so 500ms download progress ticks
@@ -217,6 +237,20 @@ fun MainScreen(
     val onPeekZip = remember(downloadViewModel) {
         { url: String, cookie: String?, referer: String?, userAgent: String?, sourcePageUrl: String? ->
             downloadViewModel.peekZipArchive(url, cookie, referer, userAgent, sourcePageUrl)
+        }
+    }
+    val onOpenVideoExtractor = remember(downloadViewModel, videoExtractorViewModel) {
+        { url: String, headers: Map<String, String> ->
+            downloadViewModel.closeAddDialog()
+            videoExtractorViewModel?.openForUrl(url, headers)
+            Unit
+        }
+    }
+    val onOpenUrlInSpeedBrowser = remember(downloadViewModel, browserViewModel) {
+        { url: String ->
+            downloadViewModel.closeAddDialog()
+            downloadViewModel.selectMainTab(MainNavigationTab.BROWSER)
+            browserViewModel.navigateActiveTab(url)
         }
     }
 
@@ -357,6 +391,7 @@ fun MainScreen(
                 onRequestBatchDownload = onRequestBatchDownload,
                 onDownloadSubtitleAsSrt = onDownloadSubtitleAsSrt,
                 onPeekZip = onPeekZip,
+                onOpenVideoExtractor = onOpenVideoExtractor,
                 modifier = Modifier.tabLayer(
                     isActive = isBrowserTab,
                     alphaState = browserAlphaState
@@ -454,7 +489,76 @@ fun MainScreen(
         }
     }
 
-    MainDialogsHost(downloadViewModel = downloadViewModel)
+    MainDialogsHost(
+        downloadViewModel = downloadViewModel,
+        onOpenVideoExtractor = onOpenVideoExtractor,
+        onOpenInSpeedBrowser = onOpenUrlInSpeedBrowser
+    )
+
+    if (videoExtractorViewModel != null) {
+        val extractorUiState by videoExtractorViewModel.uiState.collectAsState()
+        val thumbnailClient = remember(context) {
+            (context.applicationContext as? SpeedDownloadApp)?.okHttpClientProvider?.resolveClient()
+        }
+
+        LaunchedEffect(extractorUiState.pendingEvent) {
+            when (val event = extractorUiState.pendingEvent) {
+                is VideoExtractorEvent.DownloadEnqueued -> {
+                    val message = when {
+                        event.count > 1 && event.startImmediately ->
+                            resources.getString(R.string.extractor_snackbar_batch_started, event.count)
+                        event.count > 1 ->
+                            resources.getString(R.string.extractor_snackbar_batch_saved, event.count)
+                        event.startImmediately ->
+                            resources.getString(
+                                R.string.extractor_snackbar_started,
+                                event.firstFileName.orEmpty()
+                            )
+                        else ->
+                            resources.getString(
+                                R.string.extractor_snackbar_saved,
+                                event.firstFileName.orEmpty()
+                            )
+                    }
+                    downloadViewModel.showMessage(message)
+                    videoExtractorViewModel.consumeEvent()
+                }
+
+                is VideoExtractorEvent.OpenInBrowserRequested -> {
+                    hasVisitedBrowser = true
+                    downloadViewModel.selectMainTab(MainNavigationTab.BROWSER)
+                    browserViewModel.navigateActiveTab(event.url)
+                    videoExtractorViewModel.consumeEvent()
+                }
+
+                null -> Unit
+            }
+        }
+
+        VideoExtractorSheet(
+            uiState = extractorUiState,
+            thumbnailClient = thumbnailClient,
+            onDismiss = videoExtractorViewModel::dismiss,
+            onInstallClick = videoExtractorViewModel::installYtDlp,
+            onCancelLookup = videoExtractorViewModel::cancelLookup,
+            onRetryLookup = videoExtractorViewModel::retryLookup,
+            onOpenInSpeedBrowser = videoExtractorViewModel::requestOpenInSpeedBrowser,
+            onFileNameChange = videoExtractorViewModel::updateFileName,
+            onSelectQualityPreset = videoExtractorViewModel::selectQualityPreset,
+            onDownloadSingleNow = { videoExtractorViewModel.downloadSingleVideo(startImmediately = true) },
+            onSaveSingleForLater = { videoExtractorViewModel.downloadSingleVideo(startImmediately = false) },
+            onTogglePlaylistItem = videoExtractorViewModel::togglePlaylistItem,
+            onSelectAllPlaylist = videoExtractorViewModel::selectAllPlaylistItems,
+            onDeselectAllPlaylist = videoExtractorViewModel::deselectAllPlaylistItems,
+            onLoadMorePlaylist = videoExtractorViewModel::loadMorePlaylistItems,
+            onDownloadSelectedPlaylist = {
+                videoExtractorViewModel.downloadSelectedPlaylistItems(startImmediately = true)
+            },
+            onSaveSelectedPlaylistForLater = {
+                videoExtractorViewModel.downloadSelectedPlaylistItems(startImmediately = false)
+            }
+        )
+    }
 }
 
 private fun Modifier.tabLayer(
@@ -742,7 +846,9 @@ private fun DetachedAddDownloadButton(
 
 @Composable
 private fun MainDialogsHost(
-    downloadViewModel: DownloadViewModel
+    downloadViewModel: DownloadViewModel,
+    onOpenVideoExtractor: (url: String, headers: Map<String, String>) -> Unit = { _, _ -> },
+    onOpenInSpeedBrowser: (url: String) -> Unit = {}
 ) {
     val dialogsStateFlow = remember(downloadViewModel) {
         downloadViewModel.uiState
@@ -773,7 +879,9 @@ private fun MainDialogsHost(
             autoCategorizeEnabled = dialogsState.autoCategorizeEnabled,
             onDismiss = downloadViewModel::closeAddDialog,
             onConfirm = downloadViewModel::addDownload,
-            onPeekZip = downloadViewModel::peekZipArchive
+            onPeekZip = downloadViewModel::peekZipArchive,
+            onOpenVideoExtractor = onOpenVideoExtractor,
+            onOpenInSpeedBrowser = onOpenInSpeedBrowser
         )
     }
 

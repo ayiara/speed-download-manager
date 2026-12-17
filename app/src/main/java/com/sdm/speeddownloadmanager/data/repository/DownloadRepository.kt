@@ -80,6 +80,7 @@ class DownloadRepository(
                 DownloadType.DASH -> inferDashFileNameFromUrl(cleanUrl)
                 DownloadType.REMOTE_ZIP_ENTRY -> remoteZipEntryName?.substringAfterLast('/')
                     ?.takeIf { it.isNotBlank() } ?: inferFileNameFromUrl(cleanUrl)
+                DownloadType.PAIRED_STREAM -> "video.mp4"
                 DownloadType.DIRECT -> inferFileNameFromUrl(cleanUrl)
             }
         val initialFileName = sanitizeFileName(rawFileName).let { sanitized ->
@@ -118,6 +119,12 @@ class DownloadRepository(
                 if (initialFileName.endsWith(".m4a", ignoreCase = true)) "audio/mp4" else "video/mp4"
             DownloadType.DASH ->
                 if (initialFileName.endsWith(".m4a", ignoreCase = true)) "audio/mp4" else "video/mp4"
+            DownloadType.PAIRED_STREAM ->
+                when {
+                    initialFileName.endsWith(".webm", ignoreCase = true) -> "video/webm"
+                    initialFileName.endsWith(".m4a", ignoreCase = true) -> "audio/mp4"
+                    else -> "video/mp4"
+                }
             else -> "application/octet-stream"
         }
         val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
@@ -132,6 +139,15 @@ class DownloadRepository(
                     }
                 DownloadType.DASH ->
                     if (initialFileName.endsWith(".m4a", ignoreCase = true)) {
+                        FileCategory.AUDIO.folderName
+                    } else {
+                        FileCategory.VIDEO.folderName
+                    }
+                DownloadType.PAIRED_STREAM ->
+                    if (initialFileName.endsWith(".m4a", ignoreCase = true) ||
+                        initialFileName.endsWith(".opus", ignoreCase = true) ||
+                        initialFileName.endsWith(".mp3", ignoreCase = true)
+                    ) {
                         FileCategory.AUDIO.folderName
                     } else {
                         FileCategory.VIDEO.folderName
@@ -152,7 +168,8 @@ class DownloadRepository(
             threadCount = clampedThreads,
             supportsRange = downloadType == DownloadType.HLS ||
                 downloadType == DownloadType.DASH ||
-                downloadType == DownloadType.REMOTE_ZIP_ENTRY,
+                downloadType == DownloadType.REMOTE_ZIP_ENTRY ||
+                downloadType == DownloadType.PAIRED_STREAM,
             status = DownloadStatus.QUEUED,
             cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
             referer = referer?.trim()?.takeIf { it.isNotEmpty() },

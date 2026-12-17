@@ -27,6 +27,7 @@ import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ProxyOkHttpFactory
 import com.sdm.speeddownloadmanager.engine.ProxyTestResult
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
@@ -122,7 +123,9 @@ data class SettingsUiState(
     val adBlockCustomAllowedCount: Int = 0,
     val isFilterListsSyncing: Boolean = false,
     val subscribedBlockedDomainCount: Int = 0,
-    val subscribedAllowedDomainCount: Int = 0
+    val subscribedAllowedDomainCount: Int = 0,
+    val ytDlpInstallState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
+    val isExtractorAbiSupported: Boolean = true
 )
 
 private data class SettingsDeviceState(
@@ -156,10 +159,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private var updateDownloadJob: Job? = null
     private var proxyTestJob: Job? = null
 
+    private val isExtractorAbiSupported: Boolean by lazy {
+        app.pythonRuntimeManager.isDeviceAbiSupported()
+    }
+    private var ytDlpOpJob: Job? = null
+
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
-        deviceState
-    ) { settings, device ->
+        deviceState,
+        app.ytDlpInstaller.state
+    ) { settings, device, ytDlpState ->
         SettingsUiState(
             settings = settings,
             storageInfo = device.storageInfo,
@@ -179,12 +188,18 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             adBlockCustomAllowedCount = device.adBlockCustomAllowedCount,
             isFilterListsSyncing = device.isFilterListsSyncing,
             subscribedBlockedDomainCount = device.subscribedBlockedDomainCount,
-            subscribedAllowedDomainCount = device.subscribedAllowedDomainCount
+            subscribedAllowedDomainCount = device.subscribedAllowedDomainCount,
+            ytDlpInstallState = ytDlpState,
+            isExtractorAbiSupported = isExtractorAbiSupported
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = SettingsUiState(settings = settingsRepository.currentSettings)
+        initialValue = SettingsUiState(
+            settings = settingsRepository.currentSettings,
+            ytDlpInstallState = app.ytDlpInstaller.getStatus(),
+            isExtractorAbiSupported = isExtractorAbiSupported
+        )
     )
 
     init {
@@ -247,6 +262,45 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setConnectTimeoutSec(value: Int) {
         viewModelScope.launch { settingsRepository.setConnectTimeoutSec(value) }
+    }
+
+    // =========================================================================
+    // Media Extractor (yt-dlp) Management — zero Python spawning
+    // =========================================================================
+
+    fun installOrUpdateYtDlp(onMessage: (String) -> Unit) {
+        if (ytDlpOpJob?.isActive == true) return
+        ytDlpOpJob = viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            val result = app.ytDlpInstaller.installOrUpdate(force = false)
+            result.fold(
+                onSuccess = { version ->
+                    onMessage(localizedCtx.getString(R.string.settings_extractor_installed_snackbar, version))
+                },
+                onFailure = { error ->
+                    if (error !is CancellationException) {
+                        val reason = error.message?.takeIf { it.isNotBlank() } ?: "Unknown error"
+                        onMessage(localizedCtx.getString(R.string.settings_extractor_error_snackbar, reason))
+                    }
+                }
+            )
+        }
+    }
+
+    fun uninstallYtDlp(onMessage: (String) -> Unit) {
+        if (ytDlpOpJob?.isActive == true) return
+        ytDlpOpJob = viewModelScope.launch {
+            val localizedCtx = LocaleHelper.localizedContext(app)
+            withContext(Dispatchers.IO) {
+                app.ytDlpInstaller.uninstall()
+                // Clean only yt-dlp temp cache, leaving embedded runtime & everything else intact
+                val ytdlpTempDir = File(app.cacheDir, "ytdlp_tmp")
+                if (ytdlpTempDir.exists()) {
+                    runCatching { ytdlpTempDir.deleteRecursively() }
+                }
+            }
+            onMessage(localizedCtx.getString(R.string.settings_extractor_uninstalled_snackbar))
+        }
     }
 
     fun saveProxyConfig(config: ProxyConfig, onMessage: (String) -> Unit) {

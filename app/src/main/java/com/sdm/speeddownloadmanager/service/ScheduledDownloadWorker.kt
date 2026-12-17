@@ -339,6 +339,15 @@ class ScheduledDownloadWorker(
                                 updateWorkerNotification(force = false)
                             }
                         }
+                        DownloadType.PAIRED_STREAM -> {
+                            app.pairedStreamTaskEngine.downloadTask(taskId) { snapshot ->
+                                val prev = latestSnapshots[taskId]
+                                latestSnapshots[taskId] = snapshot
+                                val forceUpdate = snapshot.isMerging &&
+                                    (prev?.isMerging != true || snapshot.mergeProgressPercent == 100)
+                                updateWorkerNotification(force = forceUpdate)
+                            }
+                        }
                         DownloadType.DIRECT -> {
                             app.downloadEngine.downloadTask(taskId) { snapshot ->
                                 latestSnapshots[taskId] = snapshot

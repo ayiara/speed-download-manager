@@ -7,6 +7,7 @@ enum class SettingsDestination {
     HUB,
     CONNECTIONS,
     NETWORK_POWER,
+    MEDIA_EXTRACTOR,
     APPEARANCE_LANGUAGE,
     BROWSER_PRIVACY,
     ADBLOCK_FILTERS,
@@ -28,6 +29,7 @@ object SettingsHighlightKeys {
     const val SPEED_LIMIT = "speed_limit"
     const val PROXY = "proxy"
     const val ADVANCED_CONNECTION = "advanced_connection"
+    const val MEDIA_EXTRACTOR = "media_extractor"
     const val WIFI_ONLY = "wifi_only"
     const val AUTO_RESUME = "auto_resume"
     const val LOW_BATTERY = "low_battery"
@@ -90,6 +92,16 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
         keywords = listOf("retry", "retries", "coba ulang", "timeout", "lanjutan", "advanced", "disconnect", "reconnect")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.MEDIA_EXTRACTOR,
+        titleRes = R.string.settings_hub_extractor_title,
+        categoryTitleRes = R.string.settings_hub_extractor_title,
+        destination = SettingsDestination.MEDIA_EXTRACTOR,
+        keywords = listOf(
+            "yt-dlp", "ytdlp", "youtube", "tiktok", "instagram", "video",
+            "extractor", "ekstraktor", "media", "playlist", "plugin", "install", "update"
+        )
     ),
 
     // Network & power

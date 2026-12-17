@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Wifi
@@ -93,11 +94,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.ui.settings.AboutScreen
 import com.sdm.speeddownloadmanager.ui.settings.AdBlockManagementScreen
 import com.sdm.speeddownloadmanager.ui.settings.AppearanceLanguageSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.BrowserPrivacySettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.ConnectionsSettingsScreen
+import com.sdm.speeddownloadmanager.ui.settings.MediaExtractorSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.NetworkPowerSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.SETTINGS_SEARCH_INDEX
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
@@ -401,6 +404,21 @@ fun SettingsRoute(
                                 )
                             }
 
+                            SettingsDestination.MEDIA_EXTRACTOR -> {
+                                MediaExtractorSettingsScreen(
+                                    uiState = uiState,
+                                    highlightKey = highlightKey,
+                                    onClearHighlight = onClearHighlight,
+                                    onNavigateBack = handleNavigateBack,
+                                    onInstallOrUpdateClick = {
+                                        viewModel.installOrUpdateYtDlp(onShowMessage)
+                                    },
+                                    onUninstallClick = {
+                                        viewModel.uninstallYtDlp(onShowMessage)
+                                    }
+                                )
+                            }
+
                             SettingsDestination.APPEARANCE_LANGUAGE -> {
                                 AppearanceLanguageSettingsScreen(
                                     settings = uiState.settings,
@@ -629,6 +647,18 @@ fun SettingsHubScreen(
         batteryStatus
     )
 
+    val extractorSubtitle = when (val ytState = uiState.ytDlpInstallState) {
+        is YtDlpInstallState.Ready ->
+            stringResource(R.string.settings_extractor_status_active, ytState.version)
+        is YtDlpInstallState.Checking,
+        is YtDlpInstallState.Downloading,
+        is YtDlpInstallState.Verifying ->
+            stringResource(R.string.settings_extractor_status_updating)
+        is YtDlpInstallState.NotInstalled,
+        is YtDlpInstallState.Error ->
+            stringResource(R.string.settings_extractor_status_not_installed)
+    }
+
     val appearanceSubtitle = stringResource(
         R.string.settings_hub_appearance_summary,
         themeModeLabel(settings.themeMode),
@@ -806,6 +836,15 @@ fun SettingsHubScreen(
                             icon = Icons.Rounded.Wifi,
                             showWarningDot = !uiState.isIgnoringBatteryOptimizations,
                             onClick = { onNavigateTo(SettingsDestination.NETWORK_POWER, null) }
+                        )
+
+                        SettingsGroupDivider(insetStart = true)
+
+                        SettingsHubRow(
+                            title = stringResource(R.string.settings_hub_extractor_title),
+                            subtitle = extractorSubtitle,
+                            icon = Icons.Rounded.SmartDisplay,
+                            onClick = { onNavigateTo(SettingsDestination.MEDIA_EXTRACTOR, null) }
                         )
                     }
                 }

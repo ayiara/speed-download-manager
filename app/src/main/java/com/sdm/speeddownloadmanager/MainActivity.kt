@@ -27,6 +27,7 @@ import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
 import com.sdm.speeddownloadmanager.ui.DownloadViewModel
 import com.sdm.speeddownloadmanager.ui.MainScreen
 import com.sdm.speeddownloadmanager.ui.SettingsViewModel
+import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel
 import com.sdm.speeddownloadmanager.ui.readHttpUrlFromClipboard
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
 import com.sdm.speeddownloadmanager.util.IntentUrlExtractor
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var downloadViewModel: DownloadViewModel
     private lateinit var browserViewModel: BrowserViewModel
     private lateinit var settingsViewModel: SettingsViewModel
+    private lateinit var videoExtractorViewModel: VideoExtractorViewModel
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
@@ -47,16 +49,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
+        val app = application as SpeedDownloadApp
         val viewModelProvider = ViewModelProvider(this)
         downloadViewModel = viewModelProvider[DownloadViewModel::class.java]
         browserViewModel = viewModelProvider[BrowserViewModel::class.java]
         settingsViewModel = viewModelProvider[SettingsViewModel::class.java]
+        videoExtractorViewModel = ViewModelProvider(
+            this,
+            VideoExtractorViewModel.factory(
+                installer = app.ytDlpInstaller,
+                extractor = app.ytDlpExtractor,
+                enqueuer = app.extractorDownloadEnqueuer,
+                isAbiSupportedProvider = app.pythonRuntimeManager::isDeviceAbiSupported
+            )
+        )[VideoExtractorViewModel::class.java]
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
         }
 
-        val settingsRepository = (application as SpeedDownloadApp).settingsRepository
+        val settingsRepository = app.settingsRepository
 
         setContent {
             val appSettings by settingsRepository.settingsFlow.collectAsState()
@@ -108,7 +120,8 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     downloadViewModel = downloadViewModel,
                     browserViewModel = browserViewModel,
-                    settingsViewModel = settingsViewModel
+                    settingsViewModel = settingsViewModel,
+                    videoExtractorViewModel = videoExtractorViewModel
                 )
             }
         }

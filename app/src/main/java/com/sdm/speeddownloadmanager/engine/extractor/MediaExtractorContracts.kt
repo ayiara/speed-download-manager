@@ -1,0 +1,56 @@
+package com.sdm.speeddownloadmanager.engine.extractor
+
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Abstraction over [YtDlpInstaller] enabling deterministic unit and Compose UI tests
+ * without touching the network or filesystem.
+ */
+interface MediaExtractorInstaller {
+    val state: StateFlow<YtDlpInstallState>
+
+    fun getStatus(): YtDlpInstallState
+
+    fun getInstalledVersion(): String?
+
+    suspend fun installOrUpdate(force: Boolean = false): Result<String>
+
+    suspend fun uninstall()
+}
+
+/**
+ * Abstraction over [YtDlpExtractor] enabling deterministic unit and Compose UI tests
+ * without spawning native Python subprocesses.
+ */
+interface MediaPageExtractor {
+    suspend fun extractSingleOrPlaylist(
+        url: String,
+        playlistStart: Int = 1,
+        playlistEnd: Int = 20,
+        headers: Map<String, String> = emptyMap()
+    ): Result<ExtractedPage>
+
+    suspend fun extractVideoFormats(
+        videoUrl: String,
+        headers: Map<String, String> = emptyMap()
+    ): Result<ExtractedVideo>
+}
+
+/**
+ * Contract bridging [com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel]
+ * to SDM's download enqueueing pipeline (single-stream, paired-stream, and lazy playlist batch).
+ */
+interface ExtractorDownloadEnqueuer {
+    suspend fun enqueueSingleVideo(
+        plan: ResolvedDownloadPlan,
+        sourcePageUrl: String,
+        startImmediately: Boolean = true
+    ): Result<Long>
+
+    suspend fun enqueuePlaylistItems(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean = true
+    ): Result<Int>
+}

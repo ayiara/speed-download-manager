@@ -17,9 +17,16 @@ import com.sdm.speeddownloadmanager.engine.dash.DashDownloadEngine
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer
 import com.sdm.speeddownloadmanager.engine.dns.DohDnsResolver
+import com.sdm.speeddownloadmanager.engine.extractor.PairedStreamTaskEngine
+import com.sdm.speeddownloadmanager.engine.extractor.PythonRuntimeManager
+import com.sdm.speeddownloadmanager.engine.extractor.SdmExtractorDownloadEnqueuer
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstaller
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpProcessRunner
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer
+import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamDownloadCoordinator
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipDownloadEngine
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipInspector
 import kotlinx.coroutines.CoroutineScope
@@ -93,6 +100,59 @@ class SpeedDownloadApp : Application() {
 
     lateinit var startupRecoveryJob: Job
         private set
+
+    // Strictly lazy extractor & paired-stream components — 0 ms startup impact in onCreate()
+    val pythonRuntimeManager: PythonRuntimeManager by lazy {
+        PythonRuntimeManager(applicationContext)
+    }
+
+    val ytDlpInstaller: YtDlpInstaller by lazy {
+        YtDlpInstaller(
+            context = applicationContext,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val ytDlpProcessRunner: YtDlpProcessRunner by lazy {
+        YtDlpProcessRunner(
+            runtimeManager = pythonRuntimeManager,
+            installer = ytDlpInstaller
+        )
+    }
+
+    val ytDlpExtractor: YtDlpExtractor by lazy {
+        YtDlpExtractor(processRunner = ytDlpProcessRunner)
+    }
+
+    val pairedStreamDownloadCoordinator: PairedStreamDownloadCoordinator by lazy {
+        PairedStreamDownloadCoordinator(
+            context = applicationContext,
+            okHttpClient = okHttpClient,
+            fileExporter = fileExporter,
+            settingsRepository = settingsRepository,
+            bandwidthLimiter = bandwidthLimiter,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val pairedStreamTaskEngine: PairedStreamTaskEngine by lazy {
+        PairedStreamTaskEngine(
+            context = applicationContext,
+            repository = repository,
+            settingsRepository = settingsRepository,
+            coordinator = pairedStreamDownloadCoordinator,
+            directDownloadEngine = downloadEngine,
+            extractorProvider = { ytDlpExtractor }
+        )
+    }
+
+    val extractorDownloadEnqueuer: SdmExtractorDownloadEnqueuer by lazy {
+        SdmExtractorDownloadEnqueuer(
+            appContext = applicationContext,
+            repository = repository,
+            settingsRepository = settingsRepository
+        )
+    }
 
     override fun onCreate() {
         super.onCreate()

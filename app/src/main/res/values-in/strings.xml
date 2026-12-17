@@ -1083,4 +1083,73 @@
     <string name="download_error_storage">Ruang penyimpanan di perangkat tidak mencukupi.</string>
     <string name="download_error_ssl">Koneksi aman gagal. Periksa jaringan atau pengaturan DNS Anda.</string>
     <string name="download_error_generic">Unduhan terganggu. Ketuk Coba unduh lagi atau Perbarui tautan.</string>
+
+    <!-- v1.3.0 Phase 3: Video Extractor (yt-dlp), Smart Routing & Paired Streams -->
+    <string name="extractor_sheet_title">Unduh Video dari Halaman</string>
+    <string name="extractor_install_title">Pasang yt-dlp</string>
+    <string name="extractor_install_desc">Unduh plugin resmi yt-dlp (~3 MB, terverifikasi SHA-256) untuk mengekstrak video dan playlist dari YouTube, TikTok, Instagram, X, dan lainnya.</string>
+    <string name="extractor_install_button">Pasang yt-dlp</string>
+    <string name="extractor_install_checking">Memeriksa rilis yt-dlp terbaru…</string>
+    <string name="extractor_install_downloading_bytes">Mengunduh yt-dlp… %1$s / %2$s</string>
+    <string name="extractor_install_downloading_generic">Mengunduh yt-dlp… %1$s</string>
+    <string name="extractor_install_verifying">Memverifikasi tanda tangan…</string>
+    <string name="extractor_install_error_title">Gagal memasang yt-dlp</string>
+    <string name="extractor_lookup_title">Memeriksa halaman…</string>
+    <string name="extractor_lookup_subtitle">Memeriksa kualitas video, trek audio, dan metadata yang tersedia</string>
+    <string name="extractor_unsupported_abi_title">Arsitektur perangkat tidak didukung</string>
+    <string name="extractor_unsupported_abi_desc">Ekstraktor yt-dlp bawaan memerlukan perangkat ARM 64-bit (arm64-v8a). Anda tetap dapat menggunakan Speed Browser untuk menangkap stream dari halaman web.</string>
+
+    <string name="extractor_filename_label">Nama file</string>
+    <string name="extractor_quality_label">Kualitas</string>
+    <string name="extractor_quality_dialog_title">Pilih kualitas</string>
+    <string name="extractor_quality_best">Kualitas terbaik</string>
+    <string name="extractor_quality_compatible">Paling kompatibel (H.264 + AAC)</string>
+    <string name="extractor_quality_up_to">Hingga %1$dp</string>
+    <string name="extractor_quality_audio_only">Audio saja</string>
+    <string name="extractor_quality_mux_hint">Video + audio digabung otomatis secara lokal</string>
+    <string name="extractor_estimated_size">Est. %1$s</string>
+    <string name="extractor_download_now">Unduh sekarang</string>
+    <string name="extractor_save_for_later">Simpan nanti</string>
+
+    <string name="extractor_playlist_items_count">%1$d video</string>
+    <string name="extractor_playlist_items_loaded">%1$d dari %2$d video dimuat</string>
+    <string name="extractor_playlist_select_all">Pilih semua</string>
+    <string name="extractor_playlist_deselect_all">Batal pilih semua</string>
+    <string name="extractor_playlist_load_more">Muat lainnya</string>
+    <string name="extractor_playlist_loading_more">Memuat lainnya…</string>
+    <string name="extractor_playlist_download_selected">Unduh terpilih (%1$d)</string>
+
+    <string name="extractor_error_title">Gagal mengekstrak video</string>
+    <string name="extractor_error_open_browser">Buka di Speed Browser untuk menangkap video</string>
+    <string name="extractor_snackbar_started">Mulai mengunduh %1$s</string>
+    <string name="extractor_snackbar_saved">%1$s disimpan untuk nanti</string>
+    <string name="extractor_snackbar_batch_started">%1$d video dimasukkan ke antrean unduhan</string>
+    <string name="extractor_snackbar_batch_saved">%1$d video disimpan untuk nanti</string>
+
+    <string name="dialog_add_platform_detected">Platform video terdeteksi. Pemilih kualitas akan dibuka.</string>
+    <string name="dialog_add_extract_video_chip">Ekstrak video dari halaman</string>
+    <string name="dialog_add_open_browser_chip">Buka di Speed Browser</string>
+    <string name="browser_detected_extract_page_title">Ekstrak video dengan yt-dlp</string>
+    <string name="browser_detected_extract_page_desc">Pilih kualitas HD, audio saja, atau playlist dari halaman ini</string>
+
+    <string name="paired_stream_downloading_streams">Mengunduh video &amp; audio…</string>
+    <string name="paired_stream_resolving_video">Memeriksa format video…</string>
+    <string name="detail_type_paired_stream">Video + audio adaptif</string>
+    <string name="detail_resume_paired_stream">Stream adaptif dapat dimulai ulang</string>
+    <string name="card_paired_badge">HD • MUX</string>
+
+    <!-- Settings: Media Extractor / yt-dlp -->
+    <string name="settings_hub_extractor_title">Ekstraktor Media (yt-dlp)</string>
+    <string name="settings_extractor_status_not_installed">Belum terpasang</string>
+    <string name="settings_extractor_status_active">Aktif • yt-dlp %1$s</string>
+    <string name="settings_extractor_status_updating">Memperbarui…</string>
+    <string name="settings_extractor_card_title">Ekstraktor Media yt-dlp</string>
+    <string name="settings_extractor_card_desc">Skrip yt-dlp mandiri sesuai permintaan (~3 MB, terverifikasi SHA-256) untuk mengekstrak video HD, audio, dan playlist dari YouTube dan platform sosial.</string>
+    <string name="settings_extractor_install_button">Pasang yt-dlp</string>
+    <string name="settings_extractor_update_button">Perbarui yt-dlp</string>
+    <string name="settings_extractor_uninstall_button">Copot yt-dlp</string>
+    <string name="settings_extractor_installed_snackbar">yt-dlp %1$s siap digunakan</string>
+    <string name="settings_extractor_uninstalled_snackbar">yt-dlp dicopot</string>
+    <string name="settings_extractor_error_snackbar">Kesalahan yt-dlp: %1$s</string>
+    <string name="settings_extractor_abi_unsupported">Tidak tersedia di perangkat ini (memerlukan arm64-v8a)</string>
 </resources>

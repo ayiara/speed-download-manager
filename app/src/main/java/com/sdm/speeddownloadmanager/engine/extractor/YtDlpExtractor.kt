@@ -6,7 +6,7 @@ package com.sdm.speeddownloadmanager.engine.extractor
  */
 class YtDlpExtractor(
     private val processRunner: YtDlpProcessRunner
-) {
+) : MediaPageExtractor {
 
     /**
      * Returns the installed `yt-dlp` version reported by `yt-dlp --version`.
@@ -18,11 +18,11 @@ class YtDlpExtractor(
      * Extracts either a single video (with full format metadata) or a paginated playlist
      * slice (`playlistStart..playlistEnd`) using `--flat-playlist --dump-single-json`.
      */
-    suspend fun extractSingleOrPlaylist(
+    override suspend fun extractSingleOrPlaylist(
         url: String,
-        playlistStart: Int = 1,
-        playlistEnd: Int = 20,
-        headers: Map<String, String> = emptyMap()
+        playlistStart: Int,
+        playlistEnd: Int,
+        headers: Map<String, String>
     ): Result<ExtractedPage> {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isEmpty()) {
@@ -69,9 +69,9 @@ class YtDlpExtractor(
     /**
      * Extracts full stream format metadata for a single video URL (`--no-playlist --dump-single-json`).
      */
-    suspend fun extractVideoFormats(
+    override suspend fun extractVideoFormats(
         videoUrl: String,
-        headers: Map<String, String> = emptyMap()
+        headers: Map<String, String>
     ): Result<ExtractedVideo> {
         val trimmedUrl = videoUrl.trim()
         if (trimmedUrl.isEmpty()) {

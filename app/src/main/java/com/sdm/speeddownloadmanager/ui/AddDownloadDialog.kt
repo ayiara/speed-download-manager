@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -67,6 +69,8 @@ import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -129,7 +133,12 @@ fun AddDownloadDialog(
         referer: String?,
         userAgent: String?,
         sourcePageUrl: String?
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    onOpenVideoExtractor: (
+        url: String,
+        headers: Map<String, String>
+    ) -> Unit = { _, _ -> },
+    onOpenInSpeedBrowser: (url: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var url by remember(prefilledRequest) {
@@ -177,6 +186,12 @@ fun AddDownloadDialog(
     val isHlsLink = remember(url) { HlsPlaylistParser.isHlsUrl(url) }
     val isDashLink = remember(url) { DashManifestParser.isDashUrl(url) }
     val isZipLink = remember(url) { FormatUtils.isValidHttpUrl(url) && FormatUtils.isZipUrl(url) }
+    val urlRoute = remember(url) {
+        val trimmed = url.trim()
+        if (FormatUtils.isValidHttpUrl(trimmed)) ExtractorUrlRouter.classifyUrl(trimmed) else null
+    }
+    val isExtractorPlatformLink = urlRoute == UrlRoute.EXTRACTOR_PLATFORM && !isHlsLink && !isDashLink
+    val isBrowserGrabberPageLink = urlRoute == UrlRoute.BROWSER_GRABBER_PAGE && !isHlsLink && !isDashLink && !isZipLink
     val autoDetectedCategory = remember(url, customFileName, isHlsLink, isDashLink) {
         if (isHlsLink || isDashLink) {
             FileCategory.VIDEO
@@ -280,6 +295,7 @@ fun AddDownloadDialog(
                             urlError != null -> Text(urlError!!)
                             isHlsLink -> Text(stringResource(R.string.dialog_add_hls_detected))
                             isDashLink -> Text(stringResource(R.string.dialog_add_dash_detected))
+                            isExtractorPlatformLink -> Text(stringResource(R.string.dialog_add_platform_detected))
                             detectedFromClipboard -> Text(stringResource(R.string.dialog_add_clipboard_detected))
                             preserveSessionHeaders && !prefilledRequest.sourceLabel.isNullOrBlank() ->
                                 Text(prefilledRequest.sourceLabel)
@@ -325,6 +341,59 @@ fun AddDownloadDialog(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(stringResource(R.string.action_peek_zip))
+                    }
+                }
+
+                if (isBrowserGrabberPageLink) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AssistChip(
+                            onClick = {
+                                val trimmed = url.trim()
+                                val nonEmptyRows = headerRows.filter { it.name.isNotBlank() || it.value.isNotBlank() }
+                                val headers = buildExtractorHeadersMap(
+                                    cookie = effectiveCookie,
+                                    referer = effectiveReferer,
+                                    userAgent = effectiveUserAgent,
+                                    customRows = nonEmptyRows
+                                )
+                                onOpenVideoExtractor(trimmed, headers)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.SmartDisplay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.dialog_add_extract_video_chip),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        )
+                        AssistChip(
+                            onClick = {
+                                onOpenInSpeedBrowser(url.trim())
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = stringResource(R.string.dialog_add_open_browser_chip),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        )
                     }
                 }
 
@@ -735,6 +804,20 @@ fun AddDownloadDialog(
                         CustomHeadersParser.sanitizePairs(nonEmptyRows.map { it.name to it.value })
                     )
 
+                    if (ExtractorUrlRouter.classifyUrl(trimmed) == UrlRoute.EXTRACTOR_PLATFORM &&
+                        !isHlsLink &&
+                        !isDashLink
+                    ) {
+                        val extractorHeaders = buildExtractorHeadersMap(
+                            cookie = effectiveCookie,
+                            referer = effectiveReferer,
+                            userAgent = effectiveUserAgent,
+                            customRows = nonEmptyRows
+                        )
+                        onOpenVideoExtractor(trimmed, extractorHeaders)
+                        return@Button
+                    }
+
                     val trimmedName = customFileName.trim().takeIf { it.isNotEmpty() }
                     val resolvedCategory = when (val choice = destinationChoice) {
                         DestinationFolderChoice.Auto -> autoDetectedCategory.folderName
@@ -790,6 +873,21 @@ internal fun readTextFromClipboard(context: Context): String? {
 internal fun readHttpUrlFromClipboard(context: Context): String? {
     val text = readTextFromClipboard(context) ?: return null
     return text.takeIf { FormatUtils.isValidHttpUrl(it) }
+}
+
+private fun buildExtractorHeadersMap(
+    cookie: String?,
+    referer: String?,
+    userAgent: String?,
+    customRows: List<EditableHeaderRow>
+): Map<String, String> {
+    val map = LinkedHashMap<String, String>()
+    userAgent?.trim()?.takeIf { it.isNotEmpty() }?.let { map["User-Agent"] = it }
+    referer?.trim()?.takeIf { it.isNotEmpty() }?.let { map["Referer"] = it }
+    cookie?.trim()?.takeIf { it.isNotEmpty() }?.let { map["Cookie"] = it }
+    val sanitizedCustom = CustomHeadersParser.sanitizePairs(customRows.map { it.name to it.value })
+    map.putAll(sanitizedCustom)
+    return map
 }
 
 private fun FileCategory.labelRes(): Int = when (this) {

@@ -1385,6 +1385,12 @@ private fun DownloadTaskCard(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        } else if (item.downloadType == DownloadType.PAIRED_STREAM) {
+                            MicroMetaChip(
+                                text = stringResource(R.string.card_paired_badge),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         if (item.isTrimmedHls) {
@@ -1426,7 +1432,8 @@ private fun DownloadTaskCard(
                             }
                             DownloadStatus.MERGING -> {
                                 Text(
-                                    text = stringResource(R.string.status_merging),
+                                    text = item.statusMessage?.takeIf { it.isNotBlank() }
+                                        ?: stringResource(R.string.status_merging),
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
@@ -2110,6 +2117,21 @@ private fun buildProgressSummaryText(item: DownloadItemUiModel): String {
                     R.string.card_loading_segments,
                     FormatUtils.formatBytes(item.downloadedBytes)
                 )
+        }
+    } else if (item.downloadType == DownloadType.PAIRED_STREAM) {
+        val bytesText = when {
+            item.totalBytes > 0L ->
+                "${FormatUtils.formatBytes(item.downloadedBytes)} / ${FormatUtils.formatBytes(item.totalBytes)}"
+            item.downloadedBytes > 0L ->
+                FormatUtils.formatBytes(item.downloadedBytes)
+            else -> null
+        }
+        val stageText = item.statusMessage?.takeIf { it.isNotBlank() }
+        when {
+            stageText != null && bytesText != null -> "$stageText • $bytesText"
+            stageText != null -> stageText
+            bytesText != null -> bytesText
+            else -> stringResource(R.string.paired_stream_downloading_streams)
         }
     } else {
         if (item.totalBytes > 0L) {

@@ -93,8 +93,12 @@ enum class DownloadCategoryFilter(@param:StringRes val labelRes: Int) {
         ): DownloadCategoryFilter {
             FileCategory.fromFolderName(storedCategory)?.let { return fromFileCategory(it) }
             if (downloadType == DownloadType.HLS) return VIDEO
-            if (downloadType == DownloadType.DASH) {
-                return if (fileName.endsWith(".m4a", ignoreCase = true)) AUDIO else VIDEO
+            if (downloadType == DownloadType.DASH || downloadType == DownloadType.PAIRED_STREAM) {
+                return if (
+                    fileName.endsWith(".m4a", ignoreCase = true) ||
+                    fileName.endsWith(".opus", ignoreCase = true) ||
+                    fileName.endsWith(".mp3", ignoreCase = true)
+                ) AUDIO else VIDEO
             }
             return fromFileCategory(FileCategoryMapper.resolveCategory(fileName, mimeType))
         }
@@ -144,6 +148,7 @@ data class DownloadItemUiModel(
     val threadBlocks: List<ThreadBlockProgress> = emptyList(),
     val speedHistoryBps: List<Long> = emptyList(),
     val mergeProgressPercent: Int? = null,
+    val statusMessage: String? = null,
     val category: DownloadCategoryFilter = DownloadCategoryFilter.classify(
         fileName = fileName,
         mimeType = mimeType,
@@ -933,6 +938,28 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 }
             )
         }
+    }
+
+    fun consumeSharedUrlEventForExtractor(eventId: Long): String? {
+        val current = _pendingSharedUrlEvent.value ?: return null
+        if (current.id != eventId) return null
+        _pendingSharedUrlEvent.value = null
+
+        val cleanUrl = current.url
+        dismissedClipboardUrls.add(cleanUrl)
+        _activeMainTab.value = MainNavigationTab.DOWNLOADS
+        localFlags.update { flags ->
+            flags.copy(
+                isAddDialogVisible = false,
+                prefilledAddRequest = null,
+                clipboardBannerUrl = if (flags.clipboardBannerUrl == cleanUrl) {
+                    null
+                } else {
+                    flags.clipboardBannerUrl
+                }
+            )
+        }
+        return cleanUrl
     }
 
     fun onClipboardUrlDetected(url: String?) {
@@ -2057,6 +2084,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             threadBlocks = metrics?.threadBlocks.orEmpty(),
             speedHistoryBps = metrics?.speedHistoryBps.orEmpty(),
             mergeProgressPercent = metrics?.mergeProgressPercent,
+            statusMessage = metrics?.statusMessage,
             category = DownloadCategoryFilter.classify(
                 fileName = fileName,
                 mimeType = mimeType,

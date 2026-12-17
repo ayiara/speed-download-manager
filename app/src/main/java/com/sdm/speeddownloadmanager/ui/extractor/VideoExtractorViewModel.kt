@@ -1,0 +1,923 @@
+package com.sdm.speeddownloadmanager.ui.extractor
+
+import android.os.Build
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPage
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedVideo
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorDownloadEnqueuer
+import com.sdm.speeddownloadmanager.engine.extractor.MediaExtractorInstaller
+import com.sdm.speeddownloadmanager.engine.extractor.MediaPageExtractor
+import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
+import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPresetSelector
+import com.sdm.speeddownloadmanager.engine.extractor.ResolvedDownloadPlan
+import com.sdm.speeddownloadmanager.engine.extractor.UnsupportedDeviceAbiException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExecutionException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * UI descriptor for a resolved quality option inside the MDM-style quality picker.
+ */
+data class QualityOptionUiModel(
+    val preset: MediaQualityPreset,
+    val plan: ResolvedDownloadPlan,
+    val resolutionTag: String?,
+    val containerTag: String,
+    val codecSummary: String?,
+    val estimatedBytes: Long?,
+    val isPairedMux: Boolean
+) {
+    /**
+     * Concise badge text shown next to presets such as `1080p60 • MP4` or `M4A`.
+     */
+    val summaryBadge: String
+        get() = buildString {
+            if (!resolutionTag.isNullOrBlank()) {
+                append(resolutionTag)
+                append(" • ")
+            }
+            append(containerTag)
+        }
+}
+
+sealed interface ExtractorPhase {
+    data object Idle : ExtractorPhase
+
+    data object UnsupportedAbi : ExtractorPhase
+
+    data object InstallRequired : ExtractorPhase
+
+    data class LookingUp(
+        val url: String
+    ) : ExtractorPhase
+
+    data class SingleVideoReady(
+        val video: ExtractedVideo,
+        val availableOptions: List<QualityOptionUiModel>,
+        val selectedPreset: MediaQualityPreset,
+        val resolvedPlan: ResolvedDownloadPlan,
+        val editableFileName: String,
+        val isEnqueuing: Boolean = false,
+        val enqueueError: String? = null
+    ) : ExtractorPhase {
+        val selectedOption: QualityOptionUiModel?
+            get() = availableOptions.firstOrNull { it.preset == selectedPreset }
+    }
+
+    data class PlaylistReady(
+        val playlistId: String?,
+        val title: String,
+        val uploader: String?,
+        val webpageUrl: String?,
+        val totalCount: Int?,
+        val items: List<ExtractedPlaylistItem>,
+        val selectedIds: Set<String>,
+        val selectedPreset: MediaQualityPreset,
+        val nextStartIndex: Int,
+        val hasMore: Boolean,
+        val isLoadingMore: Boolean = false,
+        val loadMoreError: String? = null,
+        val isEnqueuing: Boolean = false,
+        val enqueueError: String? = null
+    ) : ExtractorPhase {
+        val selectedCount: Int
+            get() = items.count { it.id in selectedIds }
+
+        val allSelected: Boolean
+            get() = items.isNotEmpty() && selectedCount == items.size
+    }
+
+    data class Error(
+        val url: String,
+        val message: String,
+        val canOpenInBrowser: Boolean = true
+    ) : ExtractorPhase
+}
+
+sealed interface VideoExtractorEvent {
+    data class DownloadEnqueued(
+        val count: Int,
+        val startImmediately: Boolean,
+        val firstFileName: String? = null
+    ) : VideoExtractorEvent
+
+    data class OpenInBrowserRequested(
+        val url: String
+    ) : VideoExtractorEvent
+}
+
+data class VideoExtractorUiState(
+    val isVisible: Boolean = false,
+    val sourceUrl: String = "",
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val installState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
+    val phase: ExtractorPhase = ExtractorPhase.Idle,
+    val pendingEvent: VideoExtractorEvent? = null
+)
+
+/**
+ * State machine driving SDM's "Download Video from a Page" modal flow:
+ * `NotInstalled -> Install yt-dlp -> Downloading -> Verifying -> Auto-Lookup -> SingleVideoReady / PlaylistReady`.
+ */
+class VideoExtractorViewModel(
+    private val installer: MediaExtractorInstaller,
+    private val extractor: MediaPageExtractor,
+    private val enqueuer: ExtractorDownloadEnqueuer,
+    private val isAbiSupportedProvider: () -> Boolean,
+    private val apiLevelProvider: () -> Int = { Build.VERSION.SDK_INT }
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        VideoExtractorUiState(installState = installer.getStatus())
+    )
+    val uiState: StateFlow<VideoExtractorUiState> = _uiState.asStateFlow()
+
+    private var installJob: Job? = null
+    private var lookupJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var enqueueJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            installer.state.collect { installState ->
+                val shouldAutoProceed = _uiState.value.let { current ->
+                    current.isVisible &&
+                        current.phase is ExtractorPhase.InstallRequired &&
+                        installState is YtDlpInstallState.Ready
+                }
+                _uiState.update { it.copy(installState = installState) }
+                if (shouldAutoProceed) {
+                    startLookup()
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the extractor modal for [url] and immediately determines whether to prompt
+     * for `yt-dlp` installation, show unsupported ABI notice, or start page lookup.
+     */
+    fun openForUrl(
+        url: String,
+        headers: Map<String, String> = emptyMap()
+    ) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+
+        cancelActiveWork()
+
+        if (!isAbiSupportedProvider()) {
+            _uiState.update {
+                it.copy(
+                    isVisible = true,
+                    sourceUrl = cleanUrl,
+                    requestHeaders = headers,
+                    installState = installer.getStatus(),
+                    phase = ExtractorPhase.UnsupportedAbi
+                )
+            }
+            return
+        }
+
+        val currentInstall = installer.getStatus()
+        when (currentInstall) {
+            is YtDlpInstallState.Ready -> {
+                _uiState.update {
+                    it.copy(
+                        isVisible = true,
+                        sourceUrl = cleanUrl,
+                        requestHeaders = headers,
+                        installState = currentInstall,
+                        phase = ExtractorPhase.LookingUp(cleanUrl)
+                    )
+                }
+                startLookup()
+            }
+
+            is YtDlpInstallState.NotInstalled,
+            is YtDlpInstallState.Checking,
+            is YtDlpInstallState.Downloading,
+            is YtDlpInstallState.Verifying,
+            is YtDlpInstallState.Error -> {
+                _uiState.update {
+                    it.copy(
+                        isVisible = true,
+                        sourceUrl = cleanUrl,
+                        requestHeaders = headers,
+                        installState = currentInstall,
+                        phase = ExtractorPhase.InstallRequired
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Triggers on-demand `yt-dlp` download and SHA-256 verification.
+     * Upon transitioning to [YtDlpInstallState.Ready], automatically proceeds to page lookup.
+     */
+    fun installYtDlp() {
+        if (installJob?.isActive == true) return
+        if (!isAbiSupportedProvider()) {
+            _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
+            return
+        }
+
+        installJob = viewModelScope.launch {
+            val result = installer.installOrUpdate(force = false)
+            if (result.isSuccess) {
+                val latestState = installer.getStatus()
+                _uiState.update { it.copy(installState = latestState) }
+                if (_uiState.value.isVisible && _uiState.value.phase is ExtractorPhase.InstallRequired) {
+                    startLookup()
+                }
+            } else {
+                val error = result.exceptionOrNull()
+                val latest = installer.getStatus()
+                val errorState = if (latest is YtDlpInstallState.Error) {
+                    latest
+                } else {
+                    YtDlpInstallState.Error(
+                        message = error?.message?.takeIf { it.isNotBlank() } ?: "Installation failed",
+                        retryable = true
+                    )
+                }
+                _uiState.update { it.copy(installState = errorState) }
+            }
+        }
+    }
+
+    /**
+     * Retries page lookup after a lookup error.
+     */
+    fun retryLookup() {
+        val current = _uiState.value
+        if (!current.isVisible || current.sourceUrl.isBlank()) return
+        if (!isAbiSupportedProvider()) {
+            _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
+            return
+        }
+        val install = installer.getStatus()
+        if (install !is YtDlpInstallState.Ready) {
+            _uiState.update {
+                it.copy(
+                    installState = install,
+                    phase = ExtractorPhase.InstallRequired
+                )
+            }
+            return
+        }
+        startLookup()
+    }
+
+    /**
+     * Cancels an in-flight lookup (immediately killing any active Python subprocess via
+     * coroutine cancellation) and dismisses the sheet cleanly.
+     */
+    fun cancelLookup() {
+        lookupJob?.cancel()
+        lookupJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        _uiState.update {
+            it.copy(
+                isVisible = false,
+                phase = ExtractorPhase.Idle
+            )
+        }
+    }
+
+    /**
+     * Closes the sheet and cancels all active lookup or pagination jobs.
+     */
+    fun dismiss() {
+        cancelActiveWork()
+        _uiState.update {
+            it.copy(
+                isVisible = false,
+                phase = ExtractorPhase.Idle
+            )
+        }
+    }
+
+    /**
+     * Updates the editable filename in [ExtractorPhase.SingleVideoReady].
+     */
+    fun updateFileName(newName: String) {
+        _uiState.update { state ->
+            val single = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
+            state.copy(
+                phase = single.copy(
+                    editableFileName = newName,
+                    enqueueError = null
+                )
+            )
+        }
+    }
+
+    /**
+     * Switches the selected quality preset.
+     * In single-video mode, updates both [ExtractorPhase.SingleVideoReady.resolvedPlan]
+     * and the extension of [ExtractorPhase.SingleVideoReady.editableFileName] while preserving
+     * any custom base name edited by the user.
+     */
+    fun selectQualityPreset(preset: MediaQualityPreset) {
+        _uiState.update { state ->
+            when (val phase = state.phase) {
+                is ExtractorPhase.SingleVideoReady -> {
+                    val option = phase.availableOptions.firstOrNull { it.preset == preset }
+                    val newPlan = option?.plan
+                        ?: MediaQualityPresetSelector.select(
+                            video = phase.video,
+                            preset = preset,
+                            apiLevel = apiLevelProvider()
+                        )
+                        ?: return@update state
+
+                    val updatedName = swapFileExtensionPreservingBase(
+                        currentFileName = phase.editableFileName,
+                        targetPlanFileName = newPlan.filename
+                    )
+                    state.copy(
+                        phase = phase.copy(
+                            selectedPreset = preset,
+                            resolvedPlan = newPlan,
+                            editableFileName = updatedName,
+                            enqueueError = null
+                        )
+                    )
+                }
+
+                is ExtractorPhase.PlaylistReady -> {
+                    state.copy(
+                        phase = phase.copy(
+                            selectedPreset = preset,
+                            enqueueError = null
+                        )
+                    )
+                }
+
+                else -> state
+            }
+        }
+    }
+
+    fun togglePlaylistItem(itemId: String) {
+        _uiState.update { state ->
+            val playlist = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+            val nextSelection = if (itemId in playlist.selectedIds) {
+                playlist.selectedIds - itemId
+            } else {
+                playlist.selectedIds + itemId
+            }
+            state.copy(phase = playlist.copy(selectedIds = nextSelection, enqueueError = null))
+        }
+    }
+
+    fun selectAllPlaylistItems() {
+        _uiState.update { state ->
+            val playlist = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+            val allIds = playlist.items.mapTo(LinkedHashSet()) { it.id }
+            state.copy(phase = playlist.copy(selectedIds = allIds, enqueueError = null))
+        }
+    }
+
+    fun deselectAllPlaylistItems() {
+        _uiState.update { state ->
+            val playlist = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+            state.copy(phase = playlist.copy(selectedIds = emptySet(), enqueueError = null))
+        }
+    }
+
+    /**
+     * Fetches the next paginated playlist slice (`nextStartIndex..nextStartIndex + pageSize - 1`)
+     * when `hasMore == true`.
+     */
+    fun loadMorePlaylistItems() {
+        val current = _uiState.value
+        val playlist = current.phase as? ExtractorPhase.PlaylistReady ?: return
+        if (!playlist.hasMore || playlist.isLoadingMore) return
+
+        loadMoreJob?.cancel()
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+            state.copy(phase = p.copy(isLoadingMore = true, loadMoreError = null))
+        }
+
+        val start = playlist.nextStartIndex.coerceAtLeast(1)
+        val end = start + PLAYLIST_PAGE_SIZE - 1
+        val targetUrl = playlist.webpageUrl?.takeIf { it.isNotBlank() } ?: current.sourceUrl
+
+        loadMoreJob = viewModelScope.launch {
+            try {
+                val result = extractor.extractSingleOrPlaylist(
+                    url = targetUrl,
+                    playlistStart = start,
+                    playlistEnd = end,
+                    headers = current.requestHeaders
+                )
+                result.fold(
+                    onSuccess = { page ->
+                        when (page) {
+                            is ExtractedPage.Playlist -> {
+                                _uiState.update { state ->
+                                    val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+                                    val existingIds = p.items.mapTo(HashSet()) { it.id }
+                                    val newItems = page.items.filter { it.id !in existingIds }
+                                    val mergedItems = p.items + newItems
+                                    val nextSelected = if (p.allSelected) {
+                                        p.selectedIds + newItems.map { it.id }
+                                    } else {
+                                        p.selectedIds
+                                    }
+                                    state.copy(
+                                        phase = p.copy(
+                                            totalCount = page.totalCount ?: p.totalCount,
+                                            items = mergedItems,
+                                            selectedIds = nextSelected,
+                                            nextStartIndex = page.nextStartIndex,
+                                            hasMore = page.hasMore && newItems.isNotEmpty(),
+                                            isLoadingMore = false,
+                                            loadMoreError = null
+                                        )
+                                    )
+                                }
+                            }
+
+                            is ExtractedPage.Single -> {
+                                _uiState.update { state ->
+                                    val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+                                    state.copy(phase = p.copy(hasMore = false, isLoadingMore = false))
+                                }
+                            }
+                        }
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        _uiState.update { state ->
+                            val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+                            state.copy(
+                                phase = p.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = formatUserFacingError(error)
+                                )
+                            )
+                        }
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+        }
+    }
+
+    /**
+     * Enqueues the resolved single-video plan into SDM's download engine.
+     */
+    fun downloadSingleVideo(startImmediately: Boolean = true) {
+        val current = _uiState.value
+        val single = current.phase as? ExtractorPhase.SingleVideoReady ?: return
+        if (single.isEnqueuing) return
+
+        val finalPlan = applyEditableFileName(single.resolvedPlan, single.editableFileName)
+        val sourcePage = single.video.webpageUrl.ifBlank { current.sourceUrl }
+
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
+            state.copy(phase = p.copy(isEnqueuing = true, enqueueError = null))
+        }
+
+        enqueueJob?.cancel()
+        enqueueJob = viewModelScope.launch {
+            val result = enqueuer.enqueueSingleVideo(
+                plan = finalPlan,
+                sourcePageUrl = sourcePage,
+                startImmediately = startImmediately
+            )
+            result.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isVisible = false,
+                            phase = ExtractorPhase.Idle,
+                            pendingEvent = VideoExtractorEvent.DownloadEnqueued(
+                                count = 1,
+                                startImmediately = startImmediately,
+                                firstFileName = finalPlan.filename
+                            )
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        val p = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
+                        state.copy(
+                            phase = p.copy(
+                                isEnqueuing = false,
+                                enqueueError = formatUserFacingError(error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Enqueues the user-selected playlist items for lazy resolution + download.
+     */
+    fun downloadSelectedPlaylistItems(startImmediately: Boolean = true) {
+        val current = _uiState.value
+        val playlist = current.phase as? ExtractorPhase.PlaylistReady ?: return
+        if (playlist.isEnqueuing) return
+
+        val selectedItems = playlist.items.filter { it.id in playlist.selectedIds }
+        if (selectedItems.isEmpty()) return
+
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+            state.copy(phase = p.copy(isEnqueuing = true, enqueueError = null))
+        }
+
+        enqueueJob?.cancel()
+        enqueueJob = viewModelScope.launch {
+            val result = enqueuer.enqueuePlaylistItems(
+                items = selectedItems,
+                preset = playlist.selectedPreset,
+                headers = current.requestHeaders,
+                startImmediately = startImmediately
+            )
+            result.fold(
+                onSuccess = { count ->
+                    _uiState.update {
+                        it.copy(
+                            isVisible = false,
+                            phase = ExtractorPhase.Idle,
+                            pendingEvent = VideoExtractorEvent.DownloadEnqueued(
+                                count = count,
+                                startImmediately = startImmediately,
+                                firstFileName = selectedItems.firstOrNull()?.title
+                            )
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
+                        state.copy(
+                            phase = p.copy(
+                                isEnqueuing = false,
+                                enqueueError = formatUserFacingError(error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    /**
+     * Fallback action from the Error screen to switch directly to Speed Browser
+     * so SDM's Media Grabber can capture iframe/streaming video links.
+     */
+    fun requestOpenInSpeedBrowser() {
+        val targetUrl = _uiState.value.sourceUrl.trim()
+        cancelActiveWork()
+        _uiState.update {
+            it.copy(
+                isVisible = false,
+                phase = ExtractorPhase.Idle,
+                pendingEvent = if (targetUrl.isNotEmpty()) {
+                    VideoExtractorEvent.OpenInBrowserRequested(targetUrl)
+                } else {
+                    null
+                }
+            )
+        }
+    }
+
+    fun consumeEvent() {
+        _uiState.update { it.copy(pendingEvent = null) }
+    }
+
+    private fun startLookup() {
+        val current = _uiState.value
+        val targetUrl = current.sourceUrl.trim()
+        if (targetUrl.isEmpty()) return
+
+        lookupJob?.cancel()
+        _uiState.update { it.copy(phase = ExtractorPhase.LookingUp(targetUrl)) }
+
+        lookupJob = viewModelScope.launch {
+            try {
+                val result = extractor.extractSingleOrPlaylist(
+                    url = targetUrl,
+                    playlistStart = 1,
+                    playlistEnd = PLAYLIST_PAGE_SIZE,
+                    headers = current.requestHeaders
+                )
+                result.fold(
+                    onSuccess = { page ->
+                        handleExtractedPage(targetUrl, page)
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        if (error is UnsupportedDeviceAbiException) {
+                            _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    phase = ExtractorPhase.Error(
+                                        url = targetUrl,
+                                        message = formatUserFacingError(error),
+                                        canOpenInBrowser = true
+                                    )
+                                )
+                            }
+                        }
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            }
+        }
+    }
+
+    private fun handleExtractedPage(targetUrl: String, page: ExtractedPage) {
+        when (page) {
+            is ExtractedPage.Single -> {
+                val apiLevel = apiLevelProvider()
+                val options = buildQualityOptions(page.video, apiLevel)
+                val initialOption = options.firstOrNull { it.preset == MediaQualityPreset.BEST_QUALITY }
+                    ?: options.firstOrNull()
+
+                if (initialOption == null) {
+                    _uiState.update {
+                        it.copy(
+                            phase = ExtractorPhase.Error(
+                                url = targetUrl,
+                                message = "No compatible downloadable video or audio streams were found on this page.",
+                                canOpenInBrowser = true
+                            )
+                        )
+                    }
+                    return
+                }
+
+                _uiState.update {
+                    it.copy(
+                        phase = ExtractorPhase.SingleVideoReady(
+                            video = page.video,
+                            availableOptions = options,
+                            selectedPreset = initialOption.preset,
+                            resolvedPlan = initialOption.plan,
+                            editableFileName = initialOption.plan.filename
+                        )
+                    )
+                }
+            }
+
+            is ExtractedPage.Playlist -> {
+                if (page.items.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            phase = ExtractorPhase.Error(
+                                url = targetUrl,
+                                message = "No videos were found in this playlist.",
+                                canOpenInBrowser = true
+                            )
+                        )
+                    }
+                    return
+                }
+
+                val initialSelection = page.items.mapTo(LinkedHashSet()) { it.id }
+                _uiState.update {
+                    it.copy(
+                        phase = ExtractorPhase.PlaylistReady(
+                            playlistId = page.id,
+                            title = page.title,
+                            uploader = page.uploader,
+                            webpageUrl = page.webpageUrl ?: targetUrl,
+                            totalCount = page.totalCount,
+                            items = page.items,
+                            selectedIds = initialSelection,
+                            selectedPreset = MediaQualityPreset.BEST_QUALITY,
+                            nextStartIndex = page.nextStartIndex,
+                            hasMore = page.hasMore
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun cancelActiveWork() {
+        lookupJob?.cancel()
+        lookupJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        enqueueJob?.cancel()
+        enqueueJob = null
+    }
+
+    override fun onCleared() {
+        cancelActiveWork()
+        super.onCleared()
+    }
+
+    companion object {
+        const val PLAYLIST_PAGE_SIZE = 20
+
+        val PLAYLIST_PRESETS: List<MediaQualityPreset> = listOf(
+            MediaQualityPreset.BEST_QUALITY,
+            MediaQualityPreset.MOST_COMPATIBLE,
+            MediaQualityPreset.UP_TO_1080P,
+            MediaQualityPreset.UP_TO_720P,
+            MediaQualityPreset.UP_TO_480P,
+            MediaQualityPreset.UP_TO_360P,
+            MediaQualityPreset.AUDIO_ONLY
+        )
+
+        fun buildQualityOptions(
+            video: ExtractedVideo,
+            apiLevel: Int = Build.VERSION.SDK_INT
+        ): List<QualityOptionUiModel> {
+            val presets = MediaQualityPresetSelector.availablePresets(video, apiLevel)
+            return presets.mapNotNull { preset ->
+                val plan = MediaQualityPresetSelector.select(video, preset, apiLevel) ?: return@mapNotNull null
+                describeOption(preset, plan)
+            }
+        }
+
+        internal fun describeOption(
+            preset: MediaQualityPreset,
+            plan: ResolvedDownloadPlan
+        ): QualityOptionUiModel {
+            return when (plan) {
+                is ResolvedDownloadPlan.SingleStream -> {
+                    val isAudioOnly = preset == MediaQualityPreset.AUDIO_ONLY || plan.format.isAudioOnly
+                    val resTag = if (isAudioOnly) {
+                        null
+                    } else {
+                        formatResolutionTag(plan.format.height, plan.format.fps)
+                    }
+                    val container = plan.ext.uppercase(Locale.US).ifBlank { "MP4" }
+                    val codec = if (isAudioOnly) {
+                        formatShortAudioCodec(plan.format.acodec, plan.ext)
+                    } else {
+                        val v = formatShortVideoCodec(plan.format.vcodec)
+                        val a = formatShortAudioCodec(plan.format.acodec, plan.ext)
+                        listOfNotNull(v, a).joinToString(" + ").takeIf { it.isNotEmpty() }
+                    }
+                    QualityOptionUiModel(
+                        preset = preset,
+                        plan = plan,
+                        resolutionTag = resTag,
+                        containerTag = container,
+                        codecSummary = codec,
+                        estimatedBytes = plan.estimatedBytes,
+                        isPairedMux = false
+                    )
+                }
+
+                is ResolvedDownloadPlan.PairedStreams -> {
+                    val resTag = formatResolutionTag(plan.videoFormat.height, plan.videoFormat.fps)
+                    val container = plan.targetContainer.fileExtension.uppercase(Locale.US)
+                    val v = formatShortVideoCodec(plan.videoFormat.vcodec)
+                    val a = formatShortAudioCodec(plan.audioFormat.acodec, plan.audioFormat.ext)
+                    val codec = listOfNotNull(v, a).joinToString(" + ").takeIf { it.isNotEmpty() }
+                    QualityOptionUiModel(
+                        preset = preset,
+                        plan = plan,
+                        resolutionTag = resTag,
+                        containerTag = container,
+                        codecSummary = codec,
+                        estimatedBytes = plan.estimatedBytes,
+                        isPairedMux = true
+                    )
+                }
+            }
+        }
+
+        internal fun swapFileExtensionPreservingBase(
+            currentFileName: String,
+            targetPlanFileName: String
+        ): String {
+            val targetExt = targetPlanFileName.substringAfterLast('.', "").trim()
+            val cleanedCurrent = currentFileName.trim()
+            if (cleanedCurrent.isEmpty()) return targetPlanFileName
+            if (targetExt.isEmpty()) return cleanedCurrent
+            val base = cleanedCurrent.substringBeforeLast('.', cleanedCurrent).trim()
+            if (base.isEmpty()) return targetPlanFileName
+            return "$base.$targetExt"
+        }
+
+        internal fun applyEditableFileName(
+            plan: ResolvedDownloadPlan,
+            editableFileName: String
+        ): ResolvedDownloadPlan {
+            val targetExt = plan.filename.substringAfterLast('.', "mp4")
+            val trimmed = editableFileName.trim()
+            val finalName = if (trimmed.isEmpty()) {
+                plan.filename
+            } else {
+                val base = trimmed.substringBeforeLast('.', trimmed)
+                    .ifBlank { plan.filename.substringBeforeLast('.', "video") }
+                MediaQualityPresetSelector.buildSafeFilename(base, targetExt)
+            }
+            return when (plan) {
+                is ResolvedDownloadPlan.SingleStream -> plan.copy(filename = finalName)
+                is ResolvedDownloadPlan.PairedStreams -> plan.copy(filename = finalName)
+            }
+        }
+
+        internal fun formatResolutionTag(height: Int?, fps: Double?): String? {
+            if (height == null || height <= 0) return null
+            val roundedFps = fps?.roundToInt()
+            return if (roundedFps != null && roundedFps >= 48) {
+                "${height}p$roundedFps"
+            } else {
+                "${height}p"
+            }
+        }
+
+        private fun formatShortVideoCodec(vcodec: String): String? {
+            val c = vcodec.trim().lowercase(Locale.ROOT)
+            return when {
+                c.isEmpty() || c == "none" || c == "unknown" -> null
+                c.startsWith("avc") || c.contains("h264") -> "H.264"
+                c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc") -> "HEVC"
+                c.startsWith("av01") || c == "av1" -> "AV1"
+                c.startsWith("vp9") || c.startsWith("vp09") -> "VP9"
+                c.startsWith("vp8") || c.startsWith("vp08") -> "VP8"
+                else -> c.substringBefore('.').uppercase(Locale.US).take(8)
+            }
+        }
+
+        private fun formatShortAudioCodec(acodec: String, ext: String): String? {
+            val c = acodec.trim().lowercase(Locale.ROOT)
+            return when {
+                c.isEmpty() || c == "none" -> null
+                c.startsWith("mp4a") || c.contains("aac") -> "AAC"
+                c.startsWith("opus") -> "Opus"
+                c.startsWith("vorbis") -> "Vorbis"
+                c.startsWith("mp3") -> "MP3"
+                c == "unknown" -> ext.uppercase(Locale.US).takeIf { it.isNotEmpty() }
+                else -> c.substringBefore('.').uppercase(Locale.US).take(8)
+            }
+        }
+
+        private fun formatUserFacingError(error: Throwable): String {
+            return when (error) {
+                is YtDlpExecutionException -> {
+                    val stderrLine = error.stderr
+                        .lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .lastOrNull()
+                        ?.removePrefix("ERROR:")
+                        ?.trim()
+                    stderrLine?.takeIf { it.isNotEmpty() } ?: (error.message ?: "Extraction failed")
+                }
+
+                else -> error.message?.takeIf { it.isNotBlank() } ?: "Could not extract video from this page"
+            }
+        }
+
+        fun factory(
+            installer: MediaExtractorInstaller,
+            extractor: MediaPageExtractor,
+            enqueuer: ExtractorDownloadEnqueuer,
+            isAbiSupportedProvider: () -> Boolean,
+            apiLevelProvider: () -> Int = { Build.VERSION.SDK_INT }
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                if (modelClass.isAssignableFrom(VideoExtractorViewModel::class.java)) {
+                    return VideoExtractorViewModel(
+                        installer = installer,
+                        extractor = extractor,
+                        enqueuer = enqueuer,
+                        isAbiSupportedProvider = isAbiSupportedProvider,
+                        apiLevelProvider = apiLevelProvider
+                    ) as T
+                }
+                throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
+            }
+        }
+    }
+}

@@ -133,6 +133,8 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.grabber.ProbeRequestContext
 import com.sdm.speeddownloadmanager.browser.sw.SpeedBrowserServiceWorkerManager
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.ui.PrefilledDownloadRequest
 import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -174,7 +176,11 @@ fun InAppBrowserScreen(
         referer: String?,
         userAgent: String?,
         sourcePageUrl: String?
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    onOpenVideoExtractor: (
+        url: String,
+        headers: Map<String, String>
+    ) -> Unit = { _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val activeTab = uiState.activeTab
@@ -585,6 +591,44 @@ fun InAppBrowserScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // 1. Clean Top Address Bar (hidden during fullscreen video)
+                val isActiveTabExtractorPlatform = remember(
+                    activeTab.url,
+                    activeTab.isNewTabPage,
+                    reAuthTarget
+                ) {
+                    !activeTab.isNewTabPage &&
+                        reAuthTarget == null &&
+                        ExtractorUrlRouter.classifyUrl(activeTab.url) == UrlRoute.EXTRACTOR_PLATFORM
+                }
+
+                fun openExtractorForActiveTab() {
+                    val pageUrl = activeTab.url.trim()
+                    if (pageUrl.isEmpty()) return
+                    val headers = LinkedHashMap<String, String>()
+                    val ua = tabUserAgentByTab[activeTab.tabId]
+                        ?: BrowserUserAgentProvider.getMobileUserAgent(context)
+                    if (ua.isNotBlank()) {
+                        headers["User-Agent"] = ua
+                    }
+                    headers["Referer"] = pageUrl
+                    val cookieString = runCatching {
+                        if (activeTab.isPrivate &&
+                            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                        ) {
+                            ProfileStore.getInstance()
+                                .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+                                ?.cookieManager
+                                ?.getCookie(pageUrl)
+                        } else {
+                            CookieManager.getInstance().getCookie(pageUrl)
+                        }
+                    }.getOrNull()
+                    if (!cookieString.isNullOrBlank()) {
+                        headers["Cookie"] = cookieString
+                    }
+                    onOpenVideoExtractor(pageUrl, headers)
+                }
+
                 if (fullscreenCustomView == null) {
                     BrowserTopAddressBar(
                         url = activeTab.url,
@@ -597,6 +641,7 @@ fun InAppBrowserScreen(
                         blockedAdsCount = activeTab.blockedAdsCount,
                         detectedMediaCount = activeTab.detectedLinks.size,
                         tabCount = uiState.tabs.size,
+                        isExtractorPlatform = isActiveTabExtractorPlatform,
                         onAddressBarClick = { isAddressOverlayOpen = true },
                         onShieldClick = viewModel::openSiteShield,
                         onReloadOrStopClick = {
@@ -618,7 +663,13 @@ fun InAppBrowserScreen(
                                 }
                             }
                         },
-                        onMediaGrabberClick = viewModel::openDetectedSheet,
+                        onMediaGrabberClick = {
+                            if (isActiveTabExtractorPlatform) {
+                                openExtractorForActiveTab()
+                            } else {
+                                viewModel.openDetectedSheet()
+                            }
+                        },
                         onOpenTabSwitcher = ::openTabSwitcherWithCapture,
                         onOpenGridMenu = viewModel::openGridMenu
                     )
@@ -1169,9 +1220,40 @@ fun InAppBrowserScreen(
 
     // Detected Media Grabber BottomSheet
     if (isVisible && uiState.isDetectedSheetVisible) {
+        val isSheetPlatformUrl = !activeTab.isNewTabPage &&
+            reAuthTarget == null &&
+            ExtractorUrlRouter.classifyUrl(activeTab.url) == UrlRoute.EXTRACTOR_PLATFORM
         DetectedMediaBottomSheet(
             items = activeTab.detectedLinks,
             isReAuthMode = reAuthTarget != null,
+            extractorPlatformUrl = if (isSheetPlatformUrl) activeTab.url else null,
+            onExtractPageVideo = if (isSheetPlatformUrl) {
+                {
+                    viewModel.closeDetectedSheet()
+                    val pageUrl = activeTab.url.trim()
+                    val headers = LinkedHashMap<String, String>()
+                    val ua = tabUserAgentByTab[activeTab.tabId]
+                        ?: BrowserUserAgentProvider.getMobileUserAgent(context)
+                    if (ua.isNotBlank()) headers["User-Agent"] = ua
+                    headers["Referer"] = pageUrl
+                    val cookieString = runCatching {
+                        if (activeTab.isPrivate &&
+                            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                        ) {
+                            ProfileStore.getInstance()
+                                .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+                                ?.cookieManager
+                                ?.getCookie(pageUrl)
+                        } else {
+                            CookieManager.getInstance().getCookie(pageUrl)
+                        }
+                    }.getOrNull()
+                    if (!cookieString.isNullOrBlank()) headers["Cookie"] = cookieString
+                    onOpenVideoExtractor(pageUrl, headers)
+                }
+            } else {
+                null
+            },
             onDismiss = viewModel::closeDetectedSheet,
             onDownloadItem = { mediaItem ->
                 viewModel.closeDetectedSheet()
