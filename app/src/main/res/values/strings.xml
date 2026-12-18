@@ -437,7 +437,7 @@
 
     <string name="settings_default_threads">Default connections</string>
     <string name="settings_default_threads_desc">4–8 connections provide the best balance of speed and server stability.</string>
-    <string name="settings_max_concurrent">Max concurrent downloads</string>
+    <string name="settings_max_concurrent">Simultaneous downloads</string>
     <string name="settings_max_concurrent_desc">Extra tasks stay queued and start automatically as slots free up.</string>
     <string name="settings_speed_limit">Global speed limit</string>
     <string name="settings_speed_limit_active">Active: %1$s (applies live)</string>
@@ -449,7 +449,7 @@
     <string name="settings_advanced_toggle">Advanced connection settings</string>
     <string name="settings_max_retries">Auto-retry limit</string>
     <string name="settings_max_retries_value">%1$d retries</string>
-    <string name="settings_max_retries_desc">Automatic retry attempts when a chunk or segment disconnects.</string>
+    <string name="settings_max_retries_desc">Automatic retry attempts when a download drops or stalls.</string>
     <string name="settings_connect_timeout">Connection timeout</string>
     <string name="settings_connect_timeout_value">%1$d sec</string>
     <string name="settings_connect_timeout_desc">Time to wait for initial server response before retrying.</string>
@@ -858,9 +858,9 @@
 
     <!-- v1.1.0 JSON Backup & Restore -->
     <string name="settings_backup_restore_title">Backup &amp; Restore</string>
-    <string name="settings_backup_restore_desc">Export or restore your app settings and browser bookmarks as a JSON file.</string>
-    <string name="settings_backup_export_button">Export Backup (.json)</string>
-    <string name="settings_backup_restore_button">Restore Backup (.json)</string>
+    <string name="settings_backup_restore_desc">Save or restore your settings and bookmarks</string>
+    <string name="settings_backup_export_button">Export backup</string>
+    <string name="settings_backup_restore_button">Restore backup</string>
     <string name="settings_backup_busy">Processing…</string>
     <string name="settings_backup_export_success">Backup exported (%1$d settings, %2$d bookmarks)</string>
     <string name="settings_backup_export_failed">Failed to export backup file.</string>
@@ -910,9 +910,9 @@
     <string name="cd_toggle_password_visibility">Toggle password visibility</string>
 
     <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
-    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_section">Private DNS (DoH)</string>
     <string name="settings_doh_title">Encrypted DNS</string>
-    <string name="settings_doh_desc">Resolve domains via HTTPS for downloads and Speed Browser to bypass ISP DNS blocks</string>
+    <string name="settings_doh_desc">Protect privacy and bypass network blocks in downloads and Speed Browser</string>
     <string name="settings_doh_mode_off">Off</string>
     <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
     <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
@@ -1046,8 +1046,8 @@
     <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Updated %2$s</string>
     <string name="settings_adblock_filter_lists_update_button">Update lists</string>
     <string name="settings_adblock_filter_lists_updating">Updating…</string>
-    <string name="settings_adblock_filter_lists_adguard_desc">Official AdGuard DNS filter including mobile ads, trackers &amp; ABPindo</string>
-    <string name="settings_adblock_filter_lists_oisd_desc">Compact ad-focused domain blocklist with minimal false positives</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Blocks mobile ads and trackers</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Lightweight ad blocker that rarely breaks websites</string>
     <string name="settings_adblock_filter_lists_update_success">Updated filter lists (%1$s domains active)</string>
     <string name="settings_adblock_filter_lists_update_partial">Updated %1$d list(s), %2$d failed</string>
     <string name="settings_adblock_filter_lists_update_failed">Filter list update failed: %1$s</string>
@@ -1139,21 +1139,22 @@
     <string name="browser_detected_extract_page_desc">Choose HD quality, audio-only, or playlists from this page</string>
 
     <string name="paired_stream_downloading_streams">Downloading video &amp; audio…</string>
+    <string name="paired_stream_paused_tap_to_resume">Paused • Tap to resume</string>
     <string name="paired_stream_resolving_video">Resolving video formats…</string>
     <string name="detail_type_paired_stream">Adaptive video + audio</string>
     <string name="detail_resume_paired_stream">Restartable adaptive stream</string>
-    <string name="card_paired_badge">HD • MUX</string>
+    <string name="card_paired_badge">HD • %1$s</string>
 
-    <!-- Settings: Media Extractor / yt-dlp -->
-    <string name="settings_hub_extractor_title">Media Extractor (yt-dlp)</string>
+    <!-- Settings: Video Downloader (yt-dlp) -->
+    <string name="settings_hub_extractor_title">Video Downloader</string>
     <string name="settings_extractor_status_not_installed">Not installed</string>
     <string name="settings_extractor_status_active">Active • yt-dlp %1$s</string>
     <string name="settings_extractor_status_updating">Updating…</string>
-    <string name="settings_extractor_card_title">yt-dlp Media Extractor</string>
-    <string name="settings_extractor_card_desc">On-demand standalone yt-dlp script (~3 MB, SHA-256 verified) for extracting HD video, audio, and playlists from YouTube and social platforms.</string>
-    <string name="settings_extractor_install_button">Install yt-dlp</string>
-    <string name="settings_extractor_update_button">Update yt-dlp</string>
-    <string name="settings_extractor_uninstall_button">Uninstall yt-dlp</string>
+    <string name="settings_extractor_card_title">Video Downloader</string>
+    <string name="settings_extractor_card_desc">Download HD videos, audio, and playlists from YouTube, TikTok, Instagram, and 1,000+ sites. Official verified plugin (~3 MB).</string>
+    <string name="settings_extractor_install_button">Install</string>
+    <string name="settings_extractor_update_button">Update</string>
+    <string name="settings_extractor_uninstall_button">Uninstall</string>
     <string name="settings_extractor_installed_snackbar">yt-dlp %1$s is ready</string>
     <string name="settings_extractor_uninstalled_snackbar">yt-dlp uninstalled</string>
     <string name="settings_extractor_error_snackbar">yt-dlp error: %1$s</string>

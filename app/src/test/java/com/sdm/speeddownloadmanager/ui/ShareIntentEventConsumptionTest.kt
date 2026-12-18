@@ -141,4 +141,36 @@ class ShareIntentEventConsumptionTest {
         viewModel.handleExternalUrl("   ")
         assertNull(viewModel.pendingSharedUrlEvent.value)
     }
+
+    @Test
+    fun downloadFromClipboardBanner_routesExtractorPlatformUrlsDirectlyToExtractor() = runTest(testDispatcher) {
+        val viewModel = DownloadViewModel(app)
+        val collectorJob = backgroundScope.launch(testDispatcher) {
+            viewModel.uiState.collect {}
+        }
+
+        val routedExtractorUrls = mutableListOf<String>()
+        val tiktokUrl = "https://vt.tiktok.com/ZSGHNKEUk/"
+        viewModel.onClipboardUrlDetected(tiktokUrl)
+        assertEquals(tiktokUrl, viewModel.uiState.first { it.clipboardBannerUrl == tiktokUrl }.clipboardBannerUrl)
+
+        viewModel.downloadFromClipboardBanner { url -> routedExtractorUrls.add(url) }
+        assertEquals(listOf(tiktokUrl), routedExtractorUrls)
+        val afterExtractorRoute = viewModel.uiState.first { it.clipboardBannerUrl == null }
+        assertNull(afterExtractorRoute.clipboardBannerUrl)
+        assertFalse(
+            "Clipboard TikTok link must not open AddDownloadDialog when extractor callback is wired",
+            afterExtractorRoute.isAddDialogVisible
+        )
+
+        val directZipUrl = "https://files.example.com/archive.zip"
+        viewModel.onClipboardUrlDetected(directZipUrl)
+        viewModel.downloadFromClipboardBanner { url -> routedExtractorUrls.add(url) }
+        assertEquals(listOf(tiktokUrl), routedExtractorUrls)
+        val addDialogState = viewModel.uiState.first { it.isAddDialogVisible }
+        assertTrue(addDialogState.isAddDialogVisible)
+        assertEquals(directZipUrl, addDialogState.prefilledAddRequest?.url)
+
+        collectorJob.cancel()
+    }
 }

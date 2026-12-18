@@ -53,9 +53,12 @@ class SdmExtractorDownloadEnqueuer(
 
             is ResolvedDownloadPlan.PairedStreams -> {
                 val videoHeaders = PairedStreamTaskEngine.splitHeaders(
-                    plan.headers + plan.videoFormat.httpHeaders
+                    YtDlpJsonParser.mergeHttpHeaders(plan.headers, plan.videoFormat.httpHeaders)
                 )
-                val audioHeaders = plan.headers + plan.audioFormat.httpHeaders
+                val audioHeaders = YtDlpJsonParser.mergeHttpHeaders(
+                    plan.headers,
+                    plan.audioFormat.httpHeaders
+                )
                 val descriptor = PairedStreamTaskDescriptor.Paired(
                     audioUrl = plan.audioUrl,
                     videoMimeType = plan.videoMimeType,

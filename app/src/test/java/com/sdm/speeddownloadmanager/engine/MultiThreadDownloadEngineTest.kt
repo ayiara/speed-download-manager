@@ -13,6 +13,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.muxer.MuxContainer
+import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamDownloadCoordinator
+import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamRequest
+import com.sdm.speeddownloadmanager.engine.muxer.StreamSourceSpec
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType
@@ -22,6 +26,10 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import okio.BufferedSource
 import okio.Source
@@ -41,6 +49,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowStatFs
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -249,6 +258,236 @@ class MultiThreadDownloadEngineTest {
             assertEquals("Unknown-size retry must truncate stale tail bytes", finalPayload.size, actualBytes.size)
             assertArrayEquals("Exported unknown-size content must match 100%", finalPayload, actualBytes)
         } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun mockWebServer_strictTikTokHeaders_forwardsCookieUserAgentRefererAndFallsBackFrom403ProbeAndRange() = runBlocking {
+        val payload = ByteArray(128_000) { idx -> ((idx * 29 + 11) and 0xFF).toByte() }
+        val expectedCookie = "tt_chain_token=tok_xyz; ttwid=tw_123"
+        val expectedReferer = "https://www.tiktok.com/"
+        val expectedUserAgent = "Mozilla/5.0 TikTokStrict/1.0"
+        val recordedMethods = CopyOnWriteArrayList<String>()
+
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val cookie = request.getHeader("Cookie")
+                val referer = request.getHeader("Referer")
+                val ua = request.getHeader("User-Agent")
+                if (cookie != expectedCookie || referer != expectedReferer || ua != expectedUserAgent) {
+                    return MockResponse().setResponseCode(403).setBody("Missing TikTok session headers")
+                }
+
+                val range = request.getHeader("Range")
+                recordedMethods.add("${request.method}:${range ?: "NO_RANGE"}")
+
+                // Simulate CDN that rejects HEAD and rejects Range requests with 403,
+                // while plain GET with full headers succeeds with 200 OK.
+                if (request.method.equals("HEAD", ignoreCase = true)) {
+                    // A real HEAD response never carries a body; sending one would desync
+                    // the keep-alive connection for the following request.
+                    return MockResponse().setResponseCode(403)
+                }
+                if (range != null) {
+                    return MockResponse().setResponseCode(403).setBody("Range forbidden")
+                }
+
+                val bodyBuffer = Buffer().write(payload)
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Length", payload.size.toString())
+                    .setHeader("Content-Type", "video/mp4")
+                    .setBody(bodyBuffer)
+            }
+        }
+        server.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+
+            val repository = DownloadRepository(
+                downloadDao = db.downloadDao(),
+                appContext = context,
+                fileExporter = fileExporter
+            )
+            val client = OkHttpClient.Builder().build()
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository)
+            )
+
+            val taskId = repository.createTask(
+                url = server.url("/video/tiktok.mp4").toString(),
+                customFileName = "tiktok_clip.mp4",
+                threadCount = 4,
+                cookie = expectedCookie,
+                referer = expectedReferer,
+                userAgent = expectedUserAgent
+            )
+
+            engine.downloadTask(taskId)
+
+            val completedTask = repository.getTask(taskId)!!
+            assertEquals(DownloadStatus.COMPLETED, completedTask.status)
+            assertEquals(payload.size.toLong(), completedTask.downloadedBytes)
+            assertTrue("Should have attempted HEAD then Range probe then plain GET", recordedMethods.any { it == "GET:NO_RANGE" })
+
+            val exportedFile = File(exportedFilesDir, completedTask.fileName)
+            assertTrue("Exported file must exist", exportedFile.exists())
+            assertArrayEquals(payload, exportedFile.readBytes())
+        } finally {
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun mockWebServer_multiThreadRange403Fallback_andPairedStreamCoordinatorStrictHeaders() = runBlocking {
+        // > MIN_MULTITHREAD_BYTES so the paired-stream coordinator really enters its
+        // multi-thread Range path and has to fall back to a single non-Range GET.
+        val videoPayload = ByteArray(1_200_000) { idx -> ((idx * 7 + 1) and 0xFF).toByte() }
+        val audioPayload = ByteArray(40_000) { idx -> ((idx * 13 + 5) and 0xFF).toByte() }
+        val expectedCookie = "tt_chain_token=pair_tok"
+        val expectedReferer = "https://www.tiktok.com/"
+        val expectedUserAgent = "Mozilla/5.0 PairedStrict/1.0"
+        val rejectedHeaders = CopyOnWriteArrayList<String>()
+
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val cookie = request.getHeader("Cookie")
+                val referer = request.getHeader("Referer")
+                val ua = request.getHeader("User-Agent")
+                if (cookie != expectedCookie || referer != expectedReferer || ua != expectedUserAgent) {
+                    rejectedHeaders.add("${request.path} cookie=$cookie referer=$referer ua=$ua")
+                    return MockResponse().setResponseCode(403).setBody("Forbidden")
+                }
+
+                val path = request.path ?: "/"
+                val payload = when {
+                    path.startsWith("/video") -> videoPayload
+                    path.startsWith("/audio") -> audioPayload
+                    else -> return MockResponse().setResponseCode(404)
+                }
+
+                if (request.method.equals("HEAD", ignoreCase = true)) {
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Length", payload.size.toString())
+                        .setHeader("Accept-Ranges", "bytes")
+                }
+
+                // Reject Range splits with 403 to exercise multi-thread Range 403 -> single-stream GET fallback
+                if (request.getHeader("Range") != null) {
+                    return MockResponse().setResponseCode(403).setBody("Range blocked")
+                }
+
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Length", payload.size.toString())
+                    .setBody(Buffer().write(payload))
+            }
+        }
+        server.start()
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+            val repository = DownloadRepository(
+                downloadDao = db.downloadDao(),
+                appContext = context,
+                fileExporter = fileExporter
+            )
+            val client = OkHttpClient.Builder().build()
+
+            // 1. MultiThreadDownloadEngine with HEAD advertising Accept-Ranges: bytes, then GET Range returning 403
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository)
+            ).apply {
+                minMultithreadBytes = 1_024L
+                rampUpIntervalMs = 5L
+            }
+
+            val directTaskId = repository.createTask(
+                url = server.url("/video.mp4").toString(),
+                customFileName = "range_fallback.mp4",
+                threadCount = 4,
+                cookie = expectedCookie,
+                referer = expectedReferer,
+                userAgent = expectedUserAgent
+            )
+            engine.downloadTask(directTaskId)
+            val completedDirect = repository.getTask(directTaskId)!!
+            assertEquals(DownloadStatus.COMPLETED, completedDirect.status)
+            assertArrayEquals(videoPayload, File(exportedFilesDir, completedDirect.fileName).readBytes())
+
+            // 2. PairedStreamDownloadCoordinator sends exact headers on both video & audio and falls back cleanly
+            val coordinator = PairedStreamDownloadCoordinator(
+                context = context,
+                okHttpClient = client,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                muxer = { videoFile, audioFile, outputFile, _ ->
+                    outputFile.writeBytes(videoFile.readBytes() + audioFile.readBytes())
+                    Result.success(outputFile)
+                },
+                containerInspector = { _, _ -> MuxContainer.MP4 }
+            )
+
+            val pairedResult = coordinator.downloadAndMux(
+                PairedStreamRequest(
+                    videoSpec = StreamSourceSpec(
+                        url = server.url("/video.mp4").toString(),
+                        mimeType = "video/avc",
+                        expectedBytes = videoPayload.size.toLong(),
+                        cookie = expectedCookie,
+                        referer = expectedReferer,
+                        userAgent = expectedUserAgent
+                    ),
+                    audioSpec = StreamSourceSpec(
+                        url = server.url("/audio.m4a").toString(),
+                        mimeType = "audio/mp4a-latm",
+                        expectedBytes = audioPayload.size.toLong(),
+                        cookie = expectedCookie,
+                        referer = expectedReferer,
+                        userAgent = expectedUserAgent
+                    ),
+                    outputBaseFileName = "paired_strict_test",
+                    threadCount = 4
+                )
+            )
+            assertTrue("Paired coordinator should succeed: ${pairedResult.exceptionOrNull()}", pairedResult.isSuccess)
+            assertTrue("No request should ever lack exact headers: $rejectedHeaders", rejectedHeaders.isEmpty())
+            assertEquals(
+                (videoPayload.size + audioPayload.size).toLong(),
+                pairedResult.getOrThrow().outputBytes
+            )
+        } finally {
+            server.shutdown()
             db.close()
         }
     }

@@ -61,6 +61,8 @@ class NonRetryableDownloadException(message: String) : IOException(message)
 
 class ConnectionLimitException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+private class RangeAccessDeniedException(message: String) : IOException(message)
+
 private enum class ChunkWorkerOutcome {
     COMPLETED,
     SCALED_DOWN
@@ -151,10 +153,10 @@ class MultiThreadDownloadEngine(
             val tempFile = prepared.tempFile
             val chunks = prepared.chunks
             val totalBytes = prepared.totalBytes
-            val supportsRange = prepared.supportsRange
+            var supportsRange = prepared.supportsRange
             val fileName = prepared.fileName
             val mimeType = prepared.mimeType
-            val targetThreads = prepared.targetThreads
+            var targetThreads = prepared.targetThreads
 
             val trackedChunks = CopyOnWriteArrayList(
                 chunks.map { entity ->
@@ -172,7 +174,7 @@ class MultiThreadDownloadEngine(
             totalDownloadedAtomic.set(chunks.sumOf { it.downloadedBytes })
 
             val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
-            val useDirectPositional = supportsRange && totalBytes > 0L
+            var useDirectPositional = supportsRange && totalBytes > 0L
 
             if (incompleteStates.isNotEmpty()) {
                 val preallocateBytes = if (useDirectPositional) totalBytes else -1L
@@ -255,23 +257,86 @@ class MultiThreadDownloadEngine(
 
                         try {
                             val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
-                            runAdaptiveWorkerPool(
-                                sessionClient = sessionClient,
-                                taskId = taskId,
-                                url = initialTask.url,
-                                cookie = initialTask.cookie,
-                                referer = initialTask.referer,
-                                userAgent = initialTask.userAgent,
-                                customHeaders = customHeaders,
-                                writer = positionalWriter,
-                                totalBytes = totalBytes,
-                                trackedChunks = trackedChunks,
-                                incompleteStates = incompleteStates,
-                                targetThreads = targetThreads,
-                                supportsRange = supportsRange,
-                                totalDownloadedAtomic = totalDownloadedAtomic,
-                                activeThreadsAtomic = activeThreadsAtomic
-                            )
+                            try {
+                                runAdaptiveWorkerPool(
+                                    sessionClient = sessionClient,
+                                    taskId = taskId,
+                                    url = initialTask.url,
+                                    cookie = initialTask.cookie,
+                                    referer = initialTask.referer,
+                                    userAgent = initialTask.userAgent,
+                                    customHeaders = customHeaders,
+                                    writer = positionalWriter,
+                                    totalBytes = totalBytes,
+                                    trackedChunks = trackedChunks,
+                                    incompleteStates = incompleteStates,
+                                    targetThreads = targetThreads,
+                                    supportsRange = supportsRange,
+                                    totalDownloadedAtomic = totalDownloadedAtomic,
+                                    activeThreadsAtomic = activeThreadsAtomic
+                                )
+                            } catch (rangeDenied: RangeAccessDeniedException) {
+                                if (!supportsRange) {
+                                    throw NonRetryableDownloadException(
+                                        rangeDenied.message ?: localizedString(R.string.error_link_expired_reauth, 403)
+                                    )
+                                }
+                                val discardedBytes = totalDownloadedAtomic.getAndSet(0L)
+                                AppLog.d(
+                                    DEBUG_TAG,
+                                    "Task #$taskId: Range request rejected with 403 (discarded=$discardedBytes B); " +
+                                        "restarting as single-stream non-Range GET"
+                                )
+                                supportsRange = false
+                                targetThreads = 1
+                                useDirectPositional = false
+                                repository.updateTaskProgress(taskId, 0L)
+                                val singleChunkDefs = createChunkDefinitions(
+                                    taskId = taskId,
+                                    totalBytes = totalBytes,
+                                    supportsRange = false,
+                                    threadCount = 1
+                                )
+                                repository.updateTaskMetadata(
+                                    taskId = taskId,
+                                    fileName = fileName,
+                                    mimeType = mimeType,
+                                    tempFilePath = tempFile.absolutePath,
+                                    totalBytes = totalBytes,
+                                    supportsRange = false,
+                                    threadCount = 1
+                                )
+                                val persistedSingle = repository.replaceChunks(taskId, singleChunkDefs)
+                                val singleStates = persistedSingle.map { entity ->
+                                    TrackedChunkState(
+                                        chunkId = entity.id,
+                                        chunkIndex = entity.chunkIndex,
+                                        startByte = entity.startByte,
+                                        initialEndByte = entity.endByte,
+                                        initialDownloadedBytes = entity.downloadedBytes,
+                                        initialCompleted = entity.isCompleted
+                                    )
+                                }
+                                trackedChunks.clear()
+                                trackedChunks.addAll(singleStates)
+                                runAdaptiveWorkerPool(
+                                    sessionClient = sessionClient,
+                                    taskId = taskId,
+                                    url = initialTask.url,
+                                    cookie = initialTask.cookie,
+                                    referer = initialTask.referer,
+                                    userAgent = initialTask.userAgent,
+                                    customHeaders = customHeaders,
+                                    writer = positionalWriter,
+                                    totalBytes = totalBytes,
+                                    trackedChunks = trackedChunks,
+                                    incompleteStates = singleStates,
+                                    targetThreads = 1,
+                                    supportsRange = false,
+                                    totalDownloadedAtomic = totalDownloadedAtomic,
+                                    activeThreadsAtomic = activeThreadsAtomic
+                                )
+                            }
                         } finally {
                             tickerJob.cancel()
                         }
@@ -933,6 +998,7 @@ class MultiThreadDownloadEngine(
         var supportsRange = false
         var suggestedFileName: String? = null
         var mimeType: String? = null
+        var headSucceeded = false
 
         val headRequest = Request.Builder()
             .url(url)
@@ -952,6 +1018,7 @@ class MultiThreadDownloadEngine(
         try {
             headCall.execute().use { response ->
                 if (response.isSuccessful) {
+                    headSucceeded = true
                     totalBytes = response.header("Content-Length")?.toLongOrNull() ?: -1L
                     supportsRange = response.header("Accept-Ranges")
                         ?.contains("bytes", ignoreCase = true) == true
@@ -984,6 +1051,7 @@ class MultiThreadDownloadEngine(
                 .header("Range", "bytes=0-0")
                 .build()
 
+            var shouldTryPlainGetProbe = false
             val probeCall = client.newCall(rangeProbeRequest)
             val probeHandle = currentCoroutineContext().job.invokeOnCompletion { probeCall.cancel() }
             try {
@@ -1018,6 +1086,9 @@ class MultiThreadDownloadEngine(
                             if (mimeType.isNullOrBlank()) {
                                 mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
                             }
+                            if (contentLength < 0L || contentLength > 65_536L) {
+                                probeCall.cancel()
+                            }
                         }
                         416 -> {
                             supportsRange = false
@@ -1026,7 +1097,14 @@ class MultiThreadDownloadEngine(
                                 totalBytes = parsedTotal
                             }
                         }
-                        401, 403, 404, 410 -> {
+                        403, 405, 501 -> {
+                            if (headSucceeded && totalBytes > 0L) {
+                                supportsRange = false
+                            } else {
+                                shouldTryPlainGetProbe = true
+                            }
+                        }
+                        401, 404, 410 -> {
                             throw NonRetryableDownloadException(
                                 localizedString(R.string.error_server_rejected_link, response.code)
                             )
@@ -1042,6 +1120,62 @@ class MultiThreadDownloadEngine(
                 throw e
             } finally {
                 probeHandle.dispose()
+            }
+
+            if (shouldTryPlainGetProbe) {
+                val plainGetRequest = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Accept-Encoding", "identity")
+                    .header("Cache-Control", "no-cache")
+                    .applySessionHeaders(
+                        cookie = cookie,
+                        referer = referer,
+                        userAgent = userAgent,
+                        customHeaders = customHeaders
+                    )
+                    .build()
+
+                val plainGetCall = client.newCall(plainGetRequest)
+                val plainGetHandle = currentCoroutineContext().job.invokeOnCompletion { plainGetCall.cancel() }
+                try {
+                    plainGetCall.execute().use { response ->
+                        when (response.code) {
+                            in 200..299 -> {
+                                supportsRange = false
+                                val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                                if (contentLength > 0L) {
+                                    totalBytes = contentLength
+                                }
+                                if (suggestedFileName == null) {
+                                    suggestedFileName = parseFileNameFromContentDisposition(
+                                        response.header("Content-Disposition")
+                                    )
+                                }
+                                if (mimeType.isNullOrBlank()) {
+                                    mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
+                                }
+                                if (contentLength < 0L || contentLength > 65_536L) {
+                                    plainGetCall.cancel()
+                                }
+                            }
+                            401, 403, 404, 410 -> {
+                                throw NonRetryableDownloadException(
+                                    localizedString(R.string.error_server_rejected_link, response.code)
+                                )
+                            }
+                            else -> {
+                                throw IOException(
+                                    localizedString(R.string.error_read_metadata_failed, response.code)
+                                )
+                            }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } finally {
+                    plainGetHandle.dispose()
+                }
             }
         }
 
@@ -1108,6 +1242,14 @@ class MultiThreadDownloadEngine(
                 return ChunkWorkerOutcome.COMPLETED
             } catch (e: CancellationException) {
                 AppLog.d(DEBUG_TAG, "Task #$taskId Worker #$workerIndex Chunk #${chunkState.chunkIndex} cancelled")
+                throw e
+            } catch (e: RangeAccessDeniedException) {
+                if (workerIndex > 0) {
+                    onConnectionLimitHit(e)
+                    if (tryScaleDown(chunkState, e)) {
+                        return ChunkWorkerOutcome.SCALED_DOWN
+                    }
+                }
                 throw e
             } catch (e: NonRetryableDownloadException) {
                 AppLog.d(
@@ -1481,6 +1623,11 @@ class MultiThreadDownloadEngine(
                     )
                 }
                 return
+            }
+            code == 403 && requestingRange -> {
+                throw RangeAccessDeniedException(
+                    localizedString(R.string.error_link_expired_reauth, code)
+                )
             }
             code == 401 || code == 403 || code == 404 || code == 410 -> {
                 throw NonRetryableDownloadException(

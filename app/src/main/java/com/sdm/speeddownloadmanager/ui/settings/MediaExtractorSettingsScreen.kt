@@ -358,10 +358,11 @@ fun YtDlpManagementCard(
                 is YtDlpInstallState.Ready -> Unit
             }
 
-            // Action Buttons
+            // Action Buttons - deliberately terse single-word labels so both fit
+            // side-by-side on narrow (~360dp) screens in English and Indonesian.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = onInstallOrUpdateClick,
@@ -370,14 +371,15 @@ fun YtDlpManagementCard(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag(MediaExtractorSettingsTestTags.INSTALL_OR_UPDATE_BUTTON),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp)
                 ) {
                     Icon(
                         imageVector = if (isInstalled) Icons.Rounded.Refresh else Icons.Rounded.Download,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = if (isInstalled) {
                             stringResource(R.string.settings_extractor_update_button)
@@ -386,6 +388,7 @@ fun YtDlpManagementCard(
                         },
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -398,19 +401,23 @@ fun YtDlpManagementCard(
                             contentColor = MaterialTheme.colorScheme.error
                         ),
                         modifier = Modifier
+                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag(MediaExtractorSettingsTestTags.UNINSTALL_BUTTON),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(R.string.settings_extractor_uninstall_button),
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

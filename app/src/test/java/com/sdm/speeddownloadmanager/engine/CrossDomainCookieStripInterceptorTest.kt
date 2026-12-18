@@ -65,6 +65,32 @@ class CrossDomainCookieStripInterceptorTest {
                 "https://site-b.co.id/file".toHttpUrl()
             )
         )
+        assertTrue(
+            CrossDomainCookieStripInterceptor.shouldStripCookie(
+                "https://site-a.co.id/file".toHttpUrl(),
+                "https://site-b.co.id/file".toHttpUrl()
+            )
+        )
+
+        // TikTok sibling CDN domains -> preserve Cookie across 302 CDN hops, strip Authorization
+        assertFalse(
+            CrossDomainCookieStripInterceptor.shouldStripCookie(
+                "https://v16-webapp-prime.tiktok.com/video.mp4".toHttpUrl(),
+                "https://v16m-default.tiktokcdn.com/video.mp4".toHttpUrl()
+            )
+        )
+        assertFalse(
+            CrossDomainCookieStripInterceptor.shouldStripCookie(
+                "https://v16-webapp-prime.tiktokv.com/video.mp4".toHttpUrl(),
+                "https://pull-f5.byteoversea.com/video.mp4".toHttpUrl()
+            )
+        )
+        assertTrue(
+            CrossDomainCookieStripInterceptor.shouldStripSensitiveHeaders(
+                "https://v16-webapp-prime.tiktok.com/video.mp4".toHttpUrl(),
+                "https://v16m-default.tiktokcdn.com/video.mp4".toHttpUrl()
+            )
+        )
     }
 
     @Test
@@ -77,7 +103,7 @@ class CrossDomainCookieStripInterceptorTest {
         val serverThread = thread(isDaemon = true) {
             serverReady.countDown()
             try {
-                repeat(4) {
+                repeat(6) {
                     val socket = serverSocket.accept()
                     socket.use { client ->
                         val reader = BufferedReader(InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8))
@@ -106,6 +132,12 @@ class CrossDomainCookieStripInterceptorTest {
                             "/to-subdomain" -> (
                                 "HTTP/1.1 307 Temporary Redirect\r\n" +
                                     "Location: http://cdn.example.com:$port/final-subdomain\r\n" +
+                                    "Content-Length: 0\r\n" +
+                                    "Connection: close\r\n\r\n"
+                                ).toByteArray(StandardCharsets.UTF_8)
+                            "/to-tiktok-cdn" -> (
+                                "HTTP/1.1 302 Found\r\n" +
+                                    "Location: http://v16m-default.tiktokcdn.com:$port/final-tiktok-cdn\r\n" +
                                     "Content-Length: 0\r\n" +
                                     "Connection: close\r\n\r\n"
                                 ).toByteArray(StandardCharsets.UTF_8)
@@ -159,6 +191,19 @@ class CrossDomainCookieStripInterceptorTest {
                 assertEquals("OK", resp.body?.string())
             }
 
+            // 3. TikTok CDN-family 302 redirect: Cookie survives the hop, Authorization does not.
+            val tiktokCdnReq = Request.Builder()
+                .url("http://v16-webapp-prime.tiktok.com:$port/to-tiktok-cdn")
+                .header("Cookie", "ttwid=session-cookie")
+                .header("Authorization", "Bearer tiktok-secret")
+                .header("Referer", "https://www.tiktok.com/")
+                .header("User-Agent", "Mozilla/5.0 TikTokTest")
+                .build()
+            client.newCall(tiktokCdnReq).execute().use { resp ->
+                assertEquals(200, resp.code)
+                assertEquals("OK", resp.body?.string())
+            }
+
             val reqToOriginCross = capturedRequests.first { it.path == "/to-thirdparty" }
             assertEquals("session=secret-token-123", reqToOriginCross.headers["cookie"])
             assertEquals("Bearer top-secret", reqToOriginCross.headers["authorization"])
@@ -169,6 +214,19 @@ class CrossDomainCookieStripInterceptorTest {
 
             val reqToSubdomain = capturedRequests.first { it.path == "/final-subdomain" }
             assertEquals("Cookie MUST be preserved for same-registrable-domain subdomain", "session=secret-token-123", reqToSubdomain.headers["cookie"])
+
+            val reqToTikTokCdn = capturedRequests.first { it.path == "/final-tiktok-cdn" }
+            assertEquals(
+                "TikTok session cookie MUST be preserved across TikTok CDN sibling domains",
+                "ttwid=session-cookie",
+                reqToTikTokCdn.headers["cookie"]
+            )
+            assertNull(
+                "Authorization MUST still be stripped across TikTok CDN sibling domains",
+                reqToTikTokCdn.headers["authorization"]
+            )
+            assertEquals("https://www.tiktok.com/", reqToTikTokCdn.headers["referer"])
+            assertEquals("Mozilla/5.0 TikTokTest", reqToTikTokCdn.headers["user-agent"])
         } finally {
             runCatching { serverSocket.close() }
             serverThread.join(1_000L)

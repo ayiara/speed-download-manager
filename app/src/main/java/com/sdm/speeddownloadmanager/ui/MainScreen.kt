@@ -15,6 +15,7 @@ import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,25 +23,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -62,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,6 +108,9 @@ private val FloatingDockCapsuleMaxWidth = 336.dp
 private val FloatingDockMaxRowWidth =
     FloatingDockCapsuleMaxWidth + FloatingDockGap + FloatingDockHeight
 private val MainBottomNavHeight = 84.dp
+private const val FLOATING_NAV_HIGHLIGHT_ALPHA = 0.16f
+private val FloatingNavBadgeHeight = 16.dp
+private val FloatingNavBadgeCutoutWidth = 1.5.dp
 private val MainNavEmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
 
 private data class MainChromeState(
@@ -364,6 +371,9 @@ fun MainScreen(
                 DownloadListRoute(
                     viewModel = downloadViewModel,
                     onOpenBrowser = onOpenBrowserTab,
+                    onOpenVideoExtractor = videoExtractorViewModel?.let { vm ->
+                        { url: String -> vm.openForUrl(url) }
+                    },
                     listState = downloadListState,
                     showDialogsAndSnackbar = false,
                     isTabActive = isDownloadsTab,
@@ -746,6 +756,7 @@ private fun FloatingNavTabItem(
     val primaryColor = MaterialTheme.colorScheme.primary
     val onSurfaceVariantColor = MaterialTheme.colorScheme.onSurfaceVariant
     val contentColor = lerpColor(onSurfaceVariantColor, primaryColor, clampedProgress)
+    val dockSurfaceColor = MaterialTheme.colorScheme.surfaceContainer
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
@@ -753,7 +764,7 @@ private fun FloatingNavTabItem(
             .clip(CircleShape)
             .drawBehind {
                 if (clampedProgress > 0.001f) {
-                    drawRect(color = primaryColor.copy(alpha = 0.16f * clampedProgress))
+                    drawRect(color = primaryColor.copy(alpha = FLOATING_NAV_HIGHLIGHT_ALPHA * clampedProgress))
                 }
             }
             .selectable(
@@ -772,35 +783,28 @@ private fun FloatingNavTabItem(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
         ) {
-            BadgedBox(
-                badge = {
-                    if (badgeCount > 0) {
-                        Badge(
-                            containerColor = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.error
-                            },
-                            contentColor = if (isSelected) {
-                                MaterialTheme.colorScheme.onPrimary
-                            } else {
-                                MaterialTheme.colorScheme.onError
-                            }
-                        ) {
-                            Text(
-                                text = if (badgeCount > 99) "99+" else badgeCount.toString(),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            ) {
+            Box(modifier = Modifier.wrapContentSize(Alignment.Center)) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier.size(20.dp)
                 )
+
+                if (badgeCount > 0) {
+                    FloatingNavCountBadge(
+                        count = badgeCount,
+                        isSelected = isSelected,
+                        backdropColor = floatingNavBackdropColor(
+                            primaryColor = primaryColor,
+                            selectionProgress = clampedProgress,
+                            dockSurfaceColor = dockSurfaceColor
+                        ),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 6.dp, y = (-4).dp)
+                    )
+                }
             }
 
             Text(
@@ -817,6 +821,86 @@ private fun FloatingNavTabItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/**
+ * Resolves the exact color painted behind a tab icon so the badge can cut a crisp halo
+ * out of it: the dock surface, blended with the translucent pill highlight as the tab
+ * selection animates in.
+ */
+private fun floatingNavBackdropColor(
+    primaryColor: Color,
+    selectionProgress: Float,
+    dockSurfaceColor: Color
+): Color {
+    val highlightOpacity = FLOATING_NAV_HIGHLIGHT_ALPHA * selectionProgress.coerceIn(0f, 1f)
+    // Source-over composite of the translucent pill highlight on top of the dock surface.
+    return blendOver(
+        overlay = primaryColor.copy(alpha = highlightOpacity),
+        backdrop = dockSurfaceColor
+    )
+}
+
+private fun blendOver(overlay: Color, backdrop: Color): Color {
+    val overlayAlpha = overlay.alpha
+    if (overlayAlpha <= 0f) return backdrop
+    if (overlayAlpha >= 1f) return overlay.copy(alpha = 1f)
+    val backdropWeight = 1f - overlayAlpha
+    return Color(
+        red = overlay.red * overlayAlpha + backdrop.red * backdropWeight,
+        green = overlay.green * overlayAlpha + backdrop.green * backdropWeight,
+        blue = overlay.blue * overlayAlpha + backdrop.blue * backdropWeight,
+        alpha = 1f
+    )
+}
+
+/**
+ * Compact count pill pinned to the top-right corner of a dock icon. It is oversized relative
+ * to the 20dp glyph and pushed outward so the trailing corner of the icon stays readable, and
+ * it paints a 1.5dp cutout border matching the surface directly behind it.
+ */
+@Composable
+private fun FloatingNavCountBadge(
+    count: Int,
+    isSelected: Boolean,
+    backdropColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (isSelected) {
+        // High-contrast fill on the selected pill: the badge must never blend into the blue icon.
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    val contentColor = if (isSelected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.onError
+    }
+    val pillShape = RoundedCornerShape(percent = 50)
+
+    Box(
+        modifier = modifier
+            .defaultMinSize(minWidth = FloatingNavBadgeHeight)
+            .height(FloatingNavBadgeHeight)
+            .border(FloatingNavBadgeCutoutWidth, backdropColor, pillShape)
+            .background(containerColor, pillShape)
+            .padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                letterSpacing = 0.sp
+            ),
+            fontWeight = FontWeight.Bold,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

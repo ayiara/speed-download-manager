@@ -39,6 +39,8 @@ import java.nio.ByteBuffer
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
+private class RangeRequestForbiddenException(message: String) : IOException(message)
+
 /**
  * Specification for a single adaptive media stream (video or audio) to download
  * prior to local remuxing.
@@ -420,28 +422,47 @@ class PairedStreamDownloadCoordinator(
         val downloadedAtomic = AtomicLong(0L)
         try {
             if (useMultiThread) {
-                val chunkSize = totalBytes / effectiveThreads
-                val ranges = (0 until effectiveThreads).map { idx ->
-                    val start = idx * chunkSize
-                    val end = if (idx == effectiveThreads - 1) totalBytes - 1L else ((idx + 1) * chunkSize) - 1L
-                    start to end
-                }
+                try {
+                    val chunkSize = totalBytes / effectiveThreads
+                    val ranges = (0 until effectiveThreads).map { idx ->
+                        val start = idx * chunkSize
+                        val end = if (idx == effectiveThreads - 1) totalBytes - 1L else ((idx + 1) * chunkSize) - 1L
+                        start to end
+                    }
 
-                coroutineScope {
-                    ranges.map { (startByte, endByte) ->
-                        launch(Dispatchers.IO) {
-                            downloadRangeWithRetry(
-                                sessionClient = sessionClient,
-                                spec = spec,
-                                writer = writer,
-                                startByte = startByte,
-                                endByte = endByte,
-                                requestingRange = true,
-                                downloadedAtomic = downloadedAtomic,
-                                onBytesDownloaded = onBytesDownloaded
-                            )
-                        }
-                    }.joinAll()
+                    coroutineScope {
+                        ranges.map { (startByte, endByte) ->
+                            launch(Dispatchers.IO) {
+                                downloadRangeWithRetry(
+                                    sessionClient = sessionClient,
+                                    spec = spec,
+                                    writer = writer,
+                                    startByte = startByte,
+                                    endByte = endByte,
+                                    requestingRange = true,
+                                    downloadedAtomic = downloadedAtomic,
+                                    onBytesDownloaded = onBytesDownloaded
+                                )
+                            }
+                        }.joinAll()
+                    }
+                } catch (e: RangeRequestForbiddenException) {
+                    val discardedBytes = downloadedAtomic.getAndSet(0L)
+                    AppLog.d(
+                        TAG,
+                        "Multi-thread Range returned 403 for ${spec.url} (discarded=$discardedBytes B); " +
+                            "restarting as single-stream GET"
+                    )
+                    downloadRangeWithRetry(
+                        sessionClient = sessionClient,
+                        spec = spec,
+                        writer = writer,
+                        startByte = 0L,
+                        endByte = totalBytes - 1L,
+                        requestingRange = false,
+                        downloadedAtomic = downloadedAtomic,
+                        onBytesDownloaded = onBytesDownloaded
+                    )
                 }
             } else {
                 downloadRangeWithRetry(
@@ -570,6 +591,9 @@ class PairedStreamDownloadCoordinator(
                                 )
                             }
                         }
+                        code == 403 && sendRange -> {
+                            throw RangeRequestForbiddenException("HTTP 403 for ranged stream ${spec.url}")
+                        }
                         code == 401 || code == 403 || code == 404 || code == 410 -> {
                             throw NonRetryableDownloadException("HTTP $code for stream ${spec.url}")
                         }
@@ -610,6 +634,8 @@ class PairedStreamDownloadCoordinator(
                 return
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (rf: RangeRequestForbiddenException) {
+                throw rf
             } catch (nr: NonRetryableDownloadException) {
                 throw nr
             } catch (e: IOException) {

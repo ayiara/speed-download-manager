@@ -20,6 +20,8 @@ import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
 import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
@@ -987,15 +989,30 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun downloadFromClipboardBanner() {
+    fun downloadFromClipboardBanner(onOpenExtractor: ((String) -> Unit)? = null) {
         val bannerUrl = localFlags.value.clipboardBannerUrl ?: return
         dismissedClipboardUrls.add(bannerUrl)
-        if (HlsPlaylistParser.isHlsUrl(bannerUrl)) {
+        val isHls = HlsPlaylistParser.isHlsUrl(bannerUrl)
+        val isDash = DashManifestParser.isDashUrl(bannerUrl)
+        if (isHls) {
             localFlags.update { it.copy(clipboardBannerUrl = null) }
             inspectHlsPlaylist(
                 url = bannerUrl,
                 initialThreadCount = settingsRepository.currentSettings.defaultThreadCount
             )
+        } else if (
+            onOpenExtractor != null &&
+            !isDash &&
+            ExtractorUrlRouter.classifyUrl(bannerUrl) == UrlRoute.EXTRACTOR_PLATFORM
+        ) {
+            localFlags.update {
+                it.copy(
+                    clipboardBannerUrl = null,
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null
+                )
+            }
+            onOpenExtractor(bannerUrl)
         } else {
             localFlags.update { current ->
                 current.copy(

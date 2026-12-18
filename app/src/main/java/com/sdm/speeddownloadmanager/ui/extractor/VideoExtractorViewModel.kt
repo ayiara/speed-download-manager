@@ -792,7 +792,11 @@ class VideoExtractorViewModel(
                         formatShortAudioCodec(plan.format.acodec, plan.ext)
                     } else {
                         val v = formatShortVideoCodec(plan.format.vcodec)
-                        val a = formatShortAudioCodec(plan.format.acodec, plan.ext)
+                        val a = if (plan.format.acodec.equals("unknown", ignoreCase = true)) {
+                            null
+                        } else {
+                            formatShortAudioCodec(plan.format.acodec, plan.ext)
+                        }
                         listOfNotNull(v, a).joinToString(" + ").takeIf { it.isNotEmpty() }
                     }
                     QualityOptionUiModel(
@@ -872,7 +876,7 @@ class VideoExtractorViewModel(
             return when {
                 c.isEmpty() || c == "none" || c == "unknown" -> null
                 c.startsWith("avc") || c.contains("h264") -> "H.264"
-                c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc") -> "HEVC"
+                c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc") || c.contains("bytevc") -> "HEVC"
                 c.startsWith("av01") || c == "av1" -> "AV1"
                 c.startsWith("vp9") || c.startsWith("vp09") -> "VP9"
                 c.startsWith("vp8") || c.startsWith("vp08") -> "VP8"

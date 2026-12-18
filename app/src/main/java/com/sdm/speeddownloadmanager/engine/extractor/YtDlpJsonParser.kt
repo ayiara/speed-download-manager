@@ -20,9 +20,11 @@ data class ExtractedFormat(
     val filesizeBytes: Long?,
     val protocol: String,
     val httpHeaders: Map<String, String> = emptyMap(),
-    val isVideoOnly: Boolean = hasCodec(vcodec) && !hasCodec(acodec),
+    val isVideoOnly: Boolean = hasCodec(vcodec) && isExplicitNone(acodec),
     val isAudioOnly: Boolean = hasCodec(acodec) && !hasCodec(vcodec),
-    val isProgressive: Boolean = hasCodec(vcodec) && hasCodec(acodec)
+    val isProgressive: Boolean = hasCodec(vcodec) &&
+        !isExplicitNone(acodec) &&
+        (hasCodec(acodec) || isProgressiveHttpContainer(ext, protocol))
 ) {
     val hasVideo: Boolean
         get() = hasCodec(vcodec)
@@ -37,9 +39,24 @@ data class ExtractedFormat(
         }
 
     companion object {
+        private val PROGRESSIVE_CONTAINER_EXTENSIONS = setOf(
+            "mp4", "m4v", "webm", "mov", "3gp", "mkv", "flv", "avi"
+        )
+
         internal fun hasCodec(codec: String): Boolean {
             val normalized = codec.trim().lowercase(Locale.ROOT)
             return normalized.isNotEmpty() && normalized != "none" && normalized != "null"
+        }
+
+        internal fun isExplicitNone(codec: String): Boolean =
+            codec.trim().lowercase(Locale.ROOT) == "none"
+
+        internal fun isProgressiveHttpContainer(ext: String, protocol: String): Boolean {
+            val normProtocol = protocol.trim().lowercase(Locale.ROOT)
+            if (normProtocol == "http_dash_segments" || normProtocol == "dash") return false
+            val normExt = ext.trim().lowercase(Locale.ROOT)
+            val isDirectHttp = normProtocol.isEmpty() || normProtocol == "http" || normProtocol == "https"
+            return isDirectHttp && (normExt.isEmpty() || normExt in PROGRESSIVE_CONTAINER_EXTENSIONS)
         }
     }
 }
@@ -231,7 +248,15 @@ object YtDlpJsonParser {
             ?: obj.optCleanString("original_url")
             ?: obj.optCleanString("url")
             ?: ""
-        val rootHeaders = parseHeaders(obj.optJSONObject("http_headers"))
+        val rawRootHeaders = parseHeaders(obj.optJSONObject("http_headers"))
+        val rootCookiesField = obj.optCleanString("cookies")
+        val rootHeaders = if (rootCookiesField != null) {
+            // The explicit `http_headers.Cookie` is already the enriched header from the
+            // worker; treat the top-level `cookies` field as a fallback for missing names.
+            mergeHttpHeaders(mapOf("Cookie" to rootCookiesField), rawRootHeaders)
+        } else {
+            rawRootHeaders
+        }
 
         val parsedFormats = mutableListOf<ExtractedFormat>()
         val formatsArray = obj.optJSONArray("formats")
@@ -278,14 +303,22 @@ object YtDlpJsonParser {
         val protocol = obj.optCleanString("protocol")?.lowercase(Locale.ROOT).orEmpty()
         if (ext == "mhtml" || protocol == "mhtml") return null
 
-        val vcodec = obj.optCleanString("vcodec") ?: "none"
-        val acodec = obj.optCleanString("acodec") ?: "none"
+        val rawVcodec = obj.optCleanString("vcodec")
+        val rawAcodec = obj.optCleanString("acodec")
+        val container = obj.optCleanString("container")?.lowercase(Locale.ROOT).orEmpty()
+        val isDashManifest = protocol == "http_dash_segments" ||
+            protocol == "dash" ||
+            container.endsWith("_dash")
 
-        val hasV = ExtractedFormat.hasCodec(vcodec)
-        val hasA = ExtractedFormat.hasCodec(acodec)
+        val hasV = rawVcodec != null && ExtractedFormat.hasCodec(rawVcodec)
+        val hasA = rawAcodec != null && ExtractedFormat.hasCodec(rawAcodec)
+        val explicitNoVideo = rawVcodec != null && ExtractedFormat.isExplicitNone(rawVcodec)
+        val explicitNoAudio = rawAcodec != null && ExtractedFormat.isExplicitNone(rawAcodec)
+
         if (!hasV && !hasA) {
             // Skip storyboard / metadata-only entries unless a real media extension is present
             if (ext !in FALLBACK_MEDIA_EXTENSIONS) return null
+            if (explicitNoVideo && explicitNoAudio) return null
         }
 
         val formatId = obj.optCleanString("format_id") ?: "default"
@@ -297,18 +330,36 @@ object YtDlpJsonParser {
             ?: obj.optCleanDouble("abr")?.takeIf { it > 0.0 }
         val filesize = obj.optCleanLong("filesize")?.takeIf { it > 0L }
             ?: obj.optCleanLong("filesize_approx")?.takeIf { it > 0L }
-        val ownHeaders = parseHeaders(obj.optJSONObject("http_headers"))
-        val mergedHeaders = if (ownHeaders.isNotEmpty()) {
-            fallbackHeaders + ownHeaders
+        val ownHeadersRaw = parseHeaders(obj.optJSONObject("http_headers"))
+        val ownCookiesField = obj.optCleanString("cookies")
+        val ownHeaders = if (ownCookiesField != null) {
+            mergeHttpHeaders(mapOf("Cookie" to ownCookiesField), ownHeadersRaw)
         } else {
-            fallbackHeaders
+            ownHeadersRaw
         }
+        val mergedHeaders = mergeHttpHeaders(fallbackHeaders, ownHeaders)
 
-        val effectiveVcodec = if (!hasV && !hasA && ext in VIDEO_FALLBACK_EXTENSIONS) "unknown" else vcodec
-        val effectiveAcodec = if (!hasV && !hasA && ext in AUDIO_FALLBACK_EXTENSIONS) "unknown" else acodec
-        val isVideoOnly = ExtractedFormat.hasCodec(effectiveVcodec) && !ExtractedFormat.hasCodec(effectiveAcodec)
-        val isAudioOnly = ExtractedFormat.hasCodec(effectiveAcodec) && !ExtractedFormat.hasCodec(effectiveVcodec)
-        val isProgressive = ExtractedFormat.hasCodec(effectiveVcodec) && ExtractedFormat.hasCodec(effectiveAcodec)
+        val effectiveVcodec = when {
+            rawVcodec != null -> rawVcodec
+            !hasA && ext in VIDEO_FALLBACK_EXTENSIONS -> "unknown"
+            else -> "none"
+        }
+        val effectiveAcodec = when {
+            rawAcodec != null -> rawAcodec
+            ExtractedFormat.hasCodec(effectiveVcodec) &&
+                !isDashManifest &&
+                ExtractedFormat.isProgressiveHttpContainer(ext, protocol) -> "unknown"
+            !hasV && ext in AUDIO_FALLBACK_EXTENSIONS -> "unknown"
+            else -> "none"
+        }
+        val isVideoOnly = ExtractedFormat.hasCodec(effectiveVcodec) &&
+            ExtractedFormat.isExplicitNone(effectiveAcodec)
+        val isAudioOnly = ExtractedFormat.hasCodec(effectiveAcodec) &&
+            !ExtractedFormat.hasCodec(effectiveVcodec)
+        val isProgressive = ExtractedFormat.hasCodec(effectiveVcodec) &&
+            !ExtractedFormat.isExplicitNone(effectiveAcodec) &&
+            (ExtractedFormat.hasCodec(effectiveAcodec) ||
+                (!isDashManifest && ExtractedFormat.isProgressiveHttpContainer(ext, protocol)))
 
         return ExtractedFormat(
             formatId = formatId,
@@ -408,6 +459,62 @@ object YtDlpJsonParser {
             is String -> raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
             else -> null
         }
+    }
+
+    internal fun mergeHttpHeaders(
+        base: Map<String, String>,
+        override: Map<String, String>
+    ): Map<String, String> {
+        if (base.isEmpty() && override.isEmpty()) return emptyMap()
+        val canonicalKeys = LinkedHashMap<String, String>()
+        val valuesByLowerKey = LinkedHashMap<String, String>()
+
+        fun putHeader(rawKey: String, rawValue: String) {
+            val key = rawKey.trim()
+            val value = rawValue.trim()
+            if (key.isEmpty() || value.isEmpty()) return
+            val lower = key.lowercase(Locale.ROOT)
+            if (lower == "cookie") {
+                val existing = valuesByLowerKey[lower]
+                canonicalKeys.putIfAbsent(lower, "Cookie")
+                valuesByLowerKey[lower] = if (existing.isNullOrEmpty()) {
+                    value
+                } else {
+                    mergeCookieHeaders(existing, value)
+                }
+            } else {
+                canonicalKeys[lower] = key
+                valuesByLowerKey[lower] = value
+            }
+        }
+
+        for ((k, v) in base) putHeader(k, v)
+        for ((k, v) in override) putHeader(k, v)
+
+        val result = LinkedHashMap<String, String>(canonicalKeys.size)
+        for ((lower, canonical) in canonicalKeys) {
+            result[canonical] = valuesByLowerKey[lower].orEmpty()
+        }
+        return result
+    }
+
+    private fun mergeCookieHeaders(first: String, second: String): String {
+        val pairs = LinkedHashMap<String, String>()
+        fun collect(raw: String, overwrite: Boolean) {
+            for (part in raw.split(';')) {
+                val trimmed = part.trim()
+                val eq = trimmed.indexOf('=')
+                if (eq <= 0) continue
+                val name = trimmed.substring(0, eq).trim()
+                val value = trimmed.substring(eq + 1).trim()
+                if (name.isNotEmpty() && (overwrite || !pairs.containsKey(name))) {
+                    pairs[name] = value
+                }
+            }
+        }
+        collect(first, overwrite = false)
+        collect(second, overwrite = true)
+        return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private val VIDEO_FALLBACK_EXTENSIONS = setOf("mp4", "m4v", "webm", "mov", "3gp")

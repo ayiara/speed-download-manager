@@ -70,7 +70,7 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_max_concurrent,
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
-        keywords = listOf("concurrent", "max", "queue", "antrean", "bersamaan", "slot", "simultaneous", "maksimal")
+        keywords = listOf("concurrent", "max", "queue", "antrean", "bersamaan", "slot", "simultaneous", "maksimal", "simultan", "parallel", "paralel")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.SPEED_LIMIT,
@@ -91,7 +91,7 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_advanced_toggle,
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
-        keywords = listOf("retry", "retries", "coba ulang", "timeout", "lanjutan", "advanced", "disconnect", "reconnect")
+        keywords = listOf("retry", "retries", "coba ulang", "timeout", "lanjutan", "advanced", "disconnect", "reconnect", "chunk", "segment", "terputus", "macet")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.MEDIA_EXTRACTOR,
@@ -100,7 +100,8 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         destination = SettingsDestination.MEDIA_EXTRACTOR,
         keywords = listOf(
             "yt-dlp", "ytdlp", "youtube", "tiktok", "instagram", "video",
-            "extractor", "ekstraktor", "media", "playlist", "plugin", "install", "update"
+            "extractor", "ekstraktor", "media", "playlist", "plugin", "install", "update",
+            "video downloader", "pengunduh video", "pasang", "perbarui", "1,000+ sites"
         )
     ),
 
@@ -133,7 +134,8 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         destination = SettingsDestination.NETWORK_POWER,
         keywords = listOf(
             "dns", "doh", "https", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
-            "adguard", "quad9", "isp", "block", "blokir", "unblock", "privacy", "privasi", "encrypted"
+            "adguard", "quad9", "isp", "block", "blokir", "unblock", "privacy", "privasi", "encrypted",
+            "private dns", "dns pribadi", "dns-over-https", "lindungi privasi"
         )
     ),
     SettingsSearchEntry(
@@ -190,7 +192,8 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf(
             "adblock", "adguard", "oisd", "dns", "filter", "list", "lists",
             "subscription", "langganan", "easylist", "hosts", "rules", "manual",
-            "custom", "kustom", "aturan", "daftar", "blokir", "iklan"
+            "custom", "kustom", "aturan", "daftar", "blokir", "iklan",
+            "abp", "abpindo", "false positives", "salah blokir", "tracker", "pelacak"
         )
     ),
     SettingsSearchEntry(
@@ -242,7 +245,7 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_backup_restore_title,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
-        keywords = listOf("backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor", "import", "impor", "json", "bookmark", "bookmarks", "markah", "settings", "pengaturan")
+        keywords = listOf("backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor", "import", "impor", "json", "bookmark", "bookmarks", "markah", "settings", "pengaturan", ".json", "file json", "simpan", "save")
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLEAR_CACHE,

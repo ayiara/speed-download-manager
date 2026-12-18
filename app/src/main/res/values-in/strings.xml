@@ -437,7 +437,7 @@
 
     <string name="settings_default_threads">Default jumlah thread</string>
     <string name="settings_default_threads_desc">4–8 koneksi memberikan keseimbangan terbaik antara kecepatan dan stabilitas server.</string>
-    <string name="settings_max_concurrent">Maksimal unduhan bersamaan</string>
+    <string name="settings_max_concurrent">Unduhan bersamaan</string>
     <string name="settings_max_concurrent_desc">Tugas tambahan tetap berada di Antrean dan mulai otomatis saat slot kosong.</string>
     <string name="settings_speed_limit">Batas kecepatan global</string>
     <string name="settings_speed_limit_active">Aktif: %1$s (berlaku real-time)</string>
@@ -449,7 +449,7 @@
     <string name="settings_advanced_toggle">Pengaturan lanjutan</string>
     <string name="settings_max_retries">Batas coba ulang</string>
     <string name="settings_max_retries_value">%1$d kali</string>
-    <string name="settings_max_retries_desc">Jumlah percobaan ulang otomatis saat koneksi terputus.</string>
+    <string name="settings_max_retries_desc">Jumlah percobaan ulang otomatis saat unduhan terputus atau macet.</string>
     <string name="settings_connect_timeout">Timeout koneksi</string>
     <string name="settings_connect_timeout_value">%1$d dtk</string>
     <string name="settings_connect_timeout_desc">Batas waktu menunggu respons awal dari server sebelum mencoba ulang.</string>
@@ -858,9 +858,9 @@
 
     <!-- v1.1.0 JSON Backup & Restore -->
     <string name="settings_backup_restore_title">Cadangkan &amp; Pulihkan</string>
-    <string name="settings_backup_restore_desc">Ekspor atau pulihkan pengaturan aplikasi dan markah peramban sebagai file JSON.</string>
-    <string name="settings_backup_export_button">Ekspor Cadangan (.json)</string>
-    <string name="settings_backup_restore_button">Pulihkan Cadangan (.json)</string>
+    <string name="settings_backup_restore_desc">Simpan atau pulihkan pengaturan dan bookmark Anda</string>
+    <string name="settings_backup_export_button">Ekspor cadangan</string>
+    <string name="settings_backup_restore_button">Pulihkan cadangan</string>
     <string name="settings_backup_busy">Memproses…</string>
     <string name="settings_backup_export_success">Cadangan diekspor (%1$d pengaturan, %2$d markah)</string>
     <string name="settings_backup_export_failed">Gagal mengekspor file cadangan.</string>
@@ -910,9 +910,9 @@
     <string name="cd_toggle_password_visibility">Tampilkan atau sembunyikan kata sandi</string>
 
     <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
-    <string name="settings_doh_section">DNS-over-HTTPS (DoH)</string>
+    <string name="settings_doh_section">DNS Pribadi (DoH)</string>
     <string name="settings_doh_title">DNS terenkripsi</string>
-    <string name="settings_doh_desc">Resolusi domain melalui HTTPS untuk unduhan dan Speed Browser guna melewati pemblokiran DNS ISP</string>
+    <string name="settings_doh_desc">Lindungi privasi dan lewati pemblokiran jaringan di unduhan dan Speed Browser</string>
     <string name="settings_doh_mode_off">Mati</string>
     <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
     <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
@@ -1046,8 +1046,8 @@
     <string name="settings_adblock_filter_lists_summary_with_time">%1$s · Diperbarui %2$s</string>
     <string name="settings_adblock_filter_lists_update_button">Perbarui daftar</string>
     <string name="settings_adblock_filter_lists_updating">Memperbarui…</string>
-    <string name="settings_adblock_filter_lists_adguard_desc">Filter resmi AdGuard DNS termasuk iklan seluler, pelacak &amp; ABPindo</string>
-    <string name="settings_adblock_filter_lists_oisd_desc">Daftar blokir domain iklan ringkas dengan minim salah blokir</string>
+    <string name="settings_adblock_filter_lists_adguard_desc">Memblokir iklan seluler dan pelacak</string>
+    <string name="settings_adblock_filter_lists_oisd_desc">Pemblokir iklan ringan yang jarang mengganggu tampilan situs</string>
     <string name="settings_adblock_filter_lists_update_success">Daftar filter diperbarui (%1$s domain aktif)</string>
     <string name="settings_adblock_filter_lists_update_partial">%1$d daftar diperbarui, %2$d gagal</string>
     <string name="settings_adblock_filter_lists_update_failed">Pembaruan daftar filter gagal: %1$s</string>
@@ -1139,21 +1139,22 @@
     <string name="browser_detected_extract_page_desc">Pilih kualitas HD, audio saja, atau playlist dari halaman ini</string>
 
     <string name="paired_stream_downloading_streams">Mengunduh video &amp; audio…</string>
+    <string name="paired_stream_paused_tap_to_resume">Dijeda • Ketuk untuk melanjutkan</string>
     <string name="paired_stream_resolving_video">Memeriksa format video…</string>
     <string name="detail_type_paired_stream">Video + audio adaptif</string>
     <string name="detail_resume_paired_stream">Stream adaptif dapat dimulai ulang</string>
-    <string name="card_paired_badge">HD • MUX</string>
+    <string name="card_paired_badge">HD • %1$s</string>
 
-    <!-- Settings: Media Extractor / yt-dlp -->
-    <string name="settings_hub_extractor_title">Ekstraktor Media (yt-dlp)</string>
+    <!-- Settings: Video Downloader (yt-dlp) -->
+    <string name="settings_hub_extractor_title">Pengunduh Video</string>
     <string name="settings_extractor_status_not_installed">Belum terpasang</string>
     <string name="settings_extractor_status_active">Aktif • yt-dlp %1$s</string>
     <string name="settings_extractor_status_updating">Memperbarui…</string>
-    <string name="settings_extractor_card_title">Ekstraktor Media yt-dlp</string>
-    <string name="settings_extractor_card_desc">Skrip yt-dlp mandiri sesuai permintaan (~3 MB, terverifikasi SHA-256) untuk mengekstrak video HD, audio, dan playlist dari YouTube dan platform sosial.</string>
-    <string name="settings_extractor_install_button">Pasang yt-dlp</string>
-    <string name="settings_extractor_update_button">Perbarui yt-dlp</string>
-    <string name="settings_extractor_uninstall_button">Copot yt-dlp</string>
+    <string name="settings_extractor_card_title">Pengunduh Video</string>
+    <string name="settings_extractor_card_desc">Unduh video HD, audio, dan playlist dari YouTube, TikTok, Instagram, dan 1.000+ situs. Plugin resmi terverifikasi (~3 MB).</string>
+    <string name="settings_extractor_install_button">Pasang</string>
+    <string name="settings_extractor_update_button">Perbarui</string>
+    <string name="settings_extractor_uninstall_button">Hapus</string>
     <string name="settings_extractor_installed_snackbar">yt-dlp %1$s siap digunakan</string>
     <string name="settings_extractor_uninstalled_snackbar">yt-dlp dicopot</string>
     <string name="settings_extractor_error_snackbar">Kesalahan yt-dlp: %1$s</string>

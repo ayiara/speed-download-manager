@@ -156,12 +156,14 @@ import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Date
+import java.util.Locale
 
 @Composable
 fun DownloadListRoute(
     viewModel: DownloadViewModel,
     modifier: Modifier = Modifier,
     onOpenBrowser: () -> Unit = {},
+    onOpenVideoExtractor: ((String) -> Unit)? = null,
     listState: LazyListState = rememberLazyListState(),
     showDialogsAndSnackbar: Boolean = true,
     isTabActive: Boolean = true,
@@ -201,7 +203,7 @@ fun DownloadListRoute(
         onConfirmAddDownload = viewModel::addDownload,
         onPeekZip = viewModel::peekZipArchive,
         onOpenBrowser = onOpenBrowser,
-        onClipboardDownloadClick = viewModel::downloadFromClipboardBanner,
+        onClipboardDownloadClick = { viewModel.downloadFromClipboardBanner(onOpenVideoExtractor) },
         onClipboardDismissClick = viewModel::dismissClipboardBanner,
         onPauseClick = viewModel::pauseDownload,
         onResumeClick = viewModel::resumeDownload,
@@ -1387,7 +1389,10 @@ private fun DownloadTaskCard(
                             )
                         } else if (item.downloadType == DownloadType.PAIRED_STREAM) {
                             MicroMetaChip(
-                                text = stringResource(R.string.card_paired_badge),
+                                text = stringResource(
+                                    R.string.card_paired_badge,
+                                    pairedStreamContainerLabel(item.fileName, item.mimeType)
+                                ),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2066,6 +2071,37 @@ private data class QuickActionSpec(
     val onClick: () -> Unit
 )
 
+/**
+ * Resolves the human-friendly media container label (e.g. `MP4`, `WebM`) for a paired
+ * adaptive-stream task, based on the task's target output file extension / MIME type.
+ *
+ * Purely presentational: the underlying muxing and paired-stream pipeline is untouched.
+ */
+internal fun pairedStreamContainerLabel(fileName: String, mimeType: String): String {
+    val ext = fileName
+        .substringAfterLast('.', "")
+        .trim()
+        .lowercase(Locale.ROOT)
+        .takeIf { it.isNotEmpty() && it.length <= 5 && it.all { ch -> ch.isLetterOrDigit() } }
+
+    return when (ext) {
+        "mp4", "m4v" -> "MP4"
+        "webm" -> "WebM"
+        "mkv" -> "MKV"
+        "mov" -> "MOV"
+        "ts" -> "TS"
+        "m4a" -> "M4A"
+        "opus" -> "OPUS"
+        else -> when (mimeType.trim().lowercase(Locale.ROOT)) {
+            "video/mp4" -> "MP4"
+            "video/webm" -> "WebM"
+            "video/x-matroska" -> "MKV"
+            "video/quicktime" -> "MOV"
+            else -> "VIDEO"
+        }
+    }
+}
+
 @Composable
 private fun MicroMetaChip(
     text: String,
@@ -2126,7 +2162,14 @@ private fun buildProgressSummaryText(item: DownloadItemUiModel): String {
                 FormatUtils.formatBytes(item.downloadedBytes)
             else -> null
         }
-        val stageText = item.statusMessage?.takeIf { it.isNotBlank() }
+        val isPaused = item.status == DownloadStatus.PAUSED
+        // A paused task keeps the last streaming stage label (",Downloading video & audio…") in
+        // runtime metrics, so fall back to an explicit paused subtitle instead of showing it.
+        val stageText = if (isPaused) {
+            stringResource(R.string.paired_stream_paused_tap_to_resume)
+        } else {
+            item.statusMessage?.takeIf { it.isNotBlank() }
+        }
         when {
             stageText != null && bytesText != null -> "$stageText • $bytesText"
             stageText != null -> stageText

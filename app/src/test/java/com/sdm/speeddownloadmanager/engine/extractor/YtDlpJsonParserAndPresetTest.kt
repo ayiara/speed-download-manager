@@ -2,6 +2,7 @@ package com.sdm.speeddownloadmanager.engine.extractor
 
 import android.app.Application
 import com.sdm.speeddownloadmanager.engine.muxer.MuxContainer
+import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -154,6 +155,164 @@ class YtDlpJsonParserAndPresetTest {
         ) as ExtractedPage.Playlist
         assertFalse(lastPage.hasMore)
         assertEquals(6, lastPage.nextStartIndex)
+    }
+
+    @Test
+    fun parseTikTokProgressiveJson_withOmittedAndNullAcodec_resolvesToSingleStreamAndPreservesHeaders() {
+        val page = YtDlpJsonParser.parsePage(TIKTOK_PROGRESSIVE_SINGLE_JSON)
+        assertTrue(page is ExtractedPage.Single)
+        val video = (page as ExtractedPage.Single).video
+
+        assertEquals("7400112233445566778", video.id)
+        val h264Fmt = video.formats.first { it.formatId == "h264_540p_0" }
+        assertTrue("h264 with acodec=null on https mp4 must be progressive", h264Fmt.isProgressive)
+        assertFalse("h264 with acodec=null must NOT be video-only", h264Fmt.isVideoOnly)
+
+        val bytevcFmt = video.formats.first { it.formatId == "bytevc1_1080p_0" }
+        assertTrue("bytevc1 with omitted acodec on https mp4 must be progressive", bytevcFmt.isProgressive)
+        assertFalse("bytevc1 with omitted acodec must NOT be video-only", bytevcFmt.isVideoOnly)
+
+        val h264HdFmt = video.formats.first { it.formatId == "h264_1080p_0" }
+        assertTrue("h264 with acodec=aac must be progressive", h264HdFmt.isProgressive)
+        assertFalse(h264HdFmt.isVideoOnly)
+
+        // Even if an audio-only track exists in formats, progressive MP4 must resolve to SingleStream (NOT PairedStreams / MUX)
+        val bestPlan = MediaQualityPresetSelector.select(video, MediaQualityPreset.BEST_QUALITY, apiLevel = 36)
+        assertTrue("Expected SingleStream for TikTok progressive MP4, got $bestPlan", bestPlan is ResolvedDownloadPlan.SingleStream)
+        bestPlan as ResolvedDownloadPlan.SingleStream
+        assertEquals("mp4", bestPlan.ext)
+        assertTrue(bestPlan.filename.endsWith(".mp4"))
+        assertEquals(
+            "tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789",
+            bestPlan.headers["Cookie"]
+        )
+        assertEquals("https://www.tiktok.com/", bestPlan.headers["Referer"])
+        assertEquals("Mozilla/5.0 TikTok-Test/1.0", bestPlan.headers["User-Agent"])
+
+        val bestUiOption = VideoExtractorViewModel.describeOption(MediaQualityPreset.BEST_QUALITY, bestPlan)
+        assertFalse("TikTok progressive stream must not show MUX badge", bestUiOption.isPairedMux)
+
+        val compatPlan = MediaQualityPresetSelector.select(video, MediaQualityPreset.MOST_COMPATIBLE, apiLevel = 36)
+        assertTrue("MOST_COMPATIBLE must also resolve to SingleStream", compatPlan is ResolvedDownloadPlan.SingleStream)
+        compatPlan as ResolvedDownloadPlan.SingleStream
+        assertEquals("h264_1080p_0", compatPlan.format.formatId)
+        assertEquals("tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789", compatPlan.headers["Cookie"])
+
+        val cap720 = MediaQualityPresetSelector.select(video, MediaQualityPreset.UP_TO_720P, apiLevel = 36)
+        assertTrue("UP_TO_720P must resolve to SingleStream", cap720 is ResolvedDownloadPlan.SingleStream)
+    }
+
+    @Test
+    fun parseDashManifestWithNullAcodec_remainsVideoOnly() {
+        val video = YtDlpJsonParser.parseVideo(
+            """
+            {
+              "id": "dash_only",
+              "title": "DASH Video Track",
+              "formats": [
+                {
+                  "format_id": "dash_v",
+                  "url": "https://cdn.example.com/seg.m4s",
+                  "ext": "mp4",
+                  "vcodec": "avc1.640028",
+                  "acodec": null,
+                  "width": 1920,
+                  "height": 1080,
+                  "protocol": "http_dash_segments"
+                },
+                {
+                  "format_id": "explicit_none",
+                  "url": "https://cdn.example.com/v1080.mp4",
+                  "ext": "mp4",
+                  "vcodec": "avc1.640028",
+                  "acodec": "none",
+                  "width": 1920,
+                  "height": 1080,
+                  "protocol": "https"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val dashFmt = video.formats.first { it.formatId == "dash_v" }
+        assertTrue(dashFmt.isVideoOnly)
+        assertFalse(dashFmt.isProgressive)
+
+        val explicitNoneFmt = video.formats.first { it.formatId == "explicit_none" }
+        assertTrue(explicitNoneFmt.isVideoOnly)
+        assertFalse(explicitNoneFmt.isProgressive)
+    }
+
+    @Test
+    fun parseDirectMp4WithEmptyAcodec_isProgressive_andFormatCookiesMergeWithRootWithoutLosingEither() {
+        val video = YtDlpJsonParser.parseVideo(
+            """
+            {
+              "id": "ig_progressive",
+              "title": "Progressive MP4",
+              "http_headers": {
+                "User-Agent": "Mozilla/5.0 RootUA",
+                "Referer": "https://www.instagram.com/",
+                "Cookie": "root_only=1; shared=root; csrf=rootcsrf"
+              },
+              "cookies": "field_only=field; csrf=fieldcsrf",
+              "formats": [
+                {
+                  "format_id": "progressive_empty_acodec",
+                  "url": "https://scontent.cdninstagram.com/v/video.mp4",
+                  "ext": "mp4",
+                  "vcodec": "avc1.64001F",
+                  "acodec": "",
+                  "width": 1080,
+                  "height": 1920,
+                  "protocol": "https"
+                },
+                {
+                  "format_id": "progressive_null_acodec_with_own_cookie",
+                  "url": "https://scontent.cdninstagram.com/v/video2.mp4",
+                  "ext": "mp4",
+                  "vcodec": "avc1.64001F",
+                  "acodec": null,
+                  "width": 720,
+                  "height": 1280,
+                  "protocol": "https",
+                  "http_headers": {
+                    "Cookie": "shared=format; format_only=2"
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val emptyAcodec = video.formats.first { it.formatId == "progressive_empty_acodec" }
+        assertTrue("acodec=\"\" on direct https mp4 must be progressive", emptyAcodec.isProgressive)
+        assertFalse(emptyAcodec.isVideoOnly)
+        val rootCookie = video.httpHeaders["Cookie"].orEmpty()
+        assertTrue(rootCookie.contains("root_only=1"))
+        assertTrue(rootCookie.contains("shared=root"))
+        assertTrue(rootCookie.contains("csrf=rootcsrf"))
+        assertFalse("http_headers.Cookie must win over the cookies fallback field", rootCookie.contains("csrf=fieldcsrf"))
+        assertTrue(rootCookie.contains("field_only=field"))
+
+        val withOwnCookie = video.formats.first { it.formatId == "progressive_null_acodec_with_own_cookie" }
+        assertTrue(withOwnCookie.isProgressive)
+        // Format-level http_headers.Cookie wins for duplicate names, while every root/field name survives.
+        val formatCookie = withOwnCookie.httpHeaders["Cookie"].orEmpty()
+        assertTrue(formatCookie.contains("root_only=1"))
+        assertTrue(formatCookie.contains("shared=format"))
+        assertFalse(formatCookie.contains("shared=root"))
+        assertTrue(formatCookie.contains("csrf=rootcsrf"))
+        assertTrue(formatCookie.contains("field_only=field"))
+        assertTrue(formatCookie.contains("format_only=2"))
+        assertEquals("Mozilla/5.0 RootUA", withOwnCookie.httpHeaders["User-Agent"])
+        assertEquals("https://www.instagram.com/", withOwnCookie.httpHeaders["Referer"])
+
+        val plan = MediaQualityPresetSelector.select(video, MediaQualityPreset.BEST_QUALITY, apiLevel = 36)
+        assertTrue(plan is ResolvedDownloadPlan.SingleStream)
+        plan as ResolvedDownloadPlan.SingleStream
+        assertEquals("progressive_empty_acodec", plan.format.formatId)
+        assertEquals(emptyAcodec.httpHeaders["Cookie"], plan.headers["Cookie"])
     }
 
     companion object {
@@ -371,6 +530,88 @@ class YtDlpJsonParserAndPresetTest {
                   "duration": 1200,
                   "playlist_index": 2,
                   "thumbnail": "https://i.ytimg.com/vi/vidB2/hqdefault.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        private val TIKTOK_PROGRESSIVE_SINGLE_JSON = """
+            {
+              "id": "7400112233445566778",
+              "title": "TikTok Sample Clip #fyp",
+              "uploader": "creator_handle",
+              "duration": 18,
+              "webpage_url": "https://www.tiktok.com/@creator_handle/video/7400112233445566778",
+              "original_url": "https://vt.tiktok.com/ZSGHNKEUk/",
+              "http_headers": {
+                "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                "Referer": "https://www.tiktok.com/",
+                "Accept": "*/*",
+                "Cookie": "tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789"
+              },
+              "formats": [
+                {
+                  "format_id": "h264_540p_0",
+                  "url": "https://v16-webapp-prime.tiktok.com/video/tos/useast2a/540p.mp4",
+                  "ext": "mp4",
+                  "vcodec": "h264",
+                  "acodec": null,
+                  "width": 576,
+                  "height": 1024,
+                  "fps": 30,
+                  "tbr": 950.0,
+                  "filesize": 2200000,
+                  "protocol": "https",
+                  "http_headers": {
+                    "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                    "Referer": "https://www.tiktok.com/",
+                    "Cookie": "tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789"
+                  }
+                },
+                {
+                  "format_id": "bytevc1_1080p_0",
+                  "url": "https://v16m-default.tiktokcdn.com/video/tos/useast2a/1080p_hevc.mp4",
+                  "ext": "mp4",
+                  "vcodec": "bytevc1",
+                  "width": 1080,
+                  "height": 1920,
+                  "fps": 30,
+                  "tbr": 1850.0,
+                  "filesize": 4200000,
+                  "protocol": "https",
+                  "http_headers": {
+                    "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                    "Referer": "https://www.tiktok.com/",
+                    "Cookie": "tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789"
+                  }
+                },
+                {
+                  "format_id": "h264_1080p_0",
+                  "url": "https://v16-webapp-prime.tiktok.com/video/tos/useast2a/1080p_h264.mp4",
+                  "ext": "mp4",
+                  "vcodec": "h264",
+                  "acodec": "aac",
+                  "width": 1080,
+                  "height": 1920,
+                  "fps": 30,
+                  "tbr": 2100.0,
+                  "filesize": 4800000,
+                  "protocol": "https",
+                  "http_headers": {
+                    "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                    "Referer": "https://www.tiktok.com/",
+                    "Cookie": "tt_chain_token=chain123; ttwid=ttwid456; msToken=ms789"
+                  }
+                },
+                {
+                  "format_id": "audio_only_track",
+                  "url": "https://sf16-ies-music-va.tiktokcdn.com/obj/ies-music/audio.m4a",
+                  "ext": "m4a",
+                  "vcodec": "none",
+                  "acodec": "aac",
+                  "tbr": 128.0,
+                  "filesize": 320000,
+                  "protocol": "https"
                 }
               ]
             }

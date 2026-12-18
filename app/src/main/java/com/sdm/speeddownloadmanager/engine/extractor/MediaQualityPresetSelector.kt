@@ -63,8 +63,8 @@ sealed interface ResolvedDownloadPlan {
             targetSubdir: String? = null,
             threadCount: Int = 4
         ): PairedStreamRequest {
-            val videoHeaders = headers + videoFormat.httpHeaders
-            val audioHeaders = headers + audioFormat.httpHeaders
+            val videoHeaders = YtDlpJsonParser.mergeHttpHeaders(headers, videoFormat.httpHeaders)
+            val audioHeaders = YtDlpJsonParser.mergeHttpHeaders(headers, audioFormat.httpHeaders)
             return PairedStreamRequest(
                 videoSpec = buildStreamSpec(
                     url = videoUrl,
@@ -228,7 +228,7 @@ object MediaQualityPresetSelector {
         return ResolvedDownloadPlan.SingleStream(
             url = chosen.url,
             filename = buildSafeFilename(video.title, outputExt),
-            headers = video.httpHeaders + chosen.httpHeaders,
+            headers = YtDlpJsonParser.mergeHttpHeaders(video.httpHeaders, chosen.httpHeaders),
             ext = outputExt,
             mimeType = mime,
             needsSingleTrackRemux = needsRemux,
@@ -350,10 +350,10 @@ object MediaQualityPresetSelector {
         val best = filtered.sortedWith(
             compareByDescending<VideoCandidate> { it.height }
                 .thenByDescending { if (it.container == MuxContainer.MP4) 1 else 0 }
+                .thenByDescending { it.isProgressiveTieBreak }
                 .thenByDescending { it.audioCompatRank }
                 .thenByDescending { it.videoCodecRank }
                 .thenByDescending { it.fps }
-                .thenByDescending { it.isProgressiveTieBreak }
                 .thenByDescending { it.totalBitrateKbps }
         ).first()
 
@@ -458,7 +458,7 @@ object MediaQualityPresetSelector {
         return ResolvedDownloadPlan.SingleStream(
             url = fmt.url,
             filename = buildSafeFilename(video.title, ext),
-            headers = video.httpHeaders + fmt.httpHeaders,
+            headers = YtDlpJsonParser.mergeHttpHeaders(video.httpHeaders, fmt.httpHeaders),
             ext = ext,
             mimeType = mime,
             needsSingleTrackRemux = false,
@@ -474,11 +474,10 @@ object MediaQualityPresetSelector {
         audioMime: String,
         container: MuxContainer
     ): ResolvedDownloadPlan.PairedStreams {
-        val mergedHeaders = LinkedHashMap<String, String>().apply {
-            putAll(video.httpHeaders)
-            putAll(audioFmt.httpHeaders)
-            putAll(videoFmt.httpHeaders)
-        }
+        val mergedHeaders = YtDlpJsonParser.mergeHttpHeaders(
+            YtDlpJsonParser.mergeHttpHeaders(video.httpHeaders, audioFmt.httpHeaders),
+            videoFmt.httpHeaders
+        )
         return ResolvedDownloadPlan.PairedStreams(
             videoUrl = videoFmt.url,
             audioUrl = audioFmt.url,
@@ -542,7 +541,7 @@ object MediaQualityPresetSelector {
         return when {
             c.isEmpty() || c == "none" -> null
             c.startsWith("avc") || c.contains("h264") || c.contains("x264") -> MIME_AVC
-            c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc") || c.contains("h265") -> MIME_HEVC
+            c.startsWith("hev") || c.startsWith("hvc") || c.contains("hevc") || c.contains("h265") || c.contains("bytevc") -> MIME_HEVC
             c.startsWith("av01") || c == "av1" -> MIME_AV1
             c.startsWith("vp9") || c.startsWith("vp09") -> MIME_VP9
             c.startsWith("vp8") || c.startsWith("vp08") -> MIME_VP8
@@ -566,7 +565,7 @@ object MediaQualityPresetSelector {
             c.startsWith("vorbis") -> MIME_VORBIS
             c.startsWith("mp3") || c.startsWith("mp4a.69") || c.startsWith("mp4a.6b") -> MIME_MP3
             c == "unknown" -> when (ext.lowercase(Locale.ROOT)) {
-                "m4a", "mp4", "aac" -> MIME_AAC
+                "m4a", "mp4", "aac", "mov", "m4v", "3gp" -> MIME_AAC
                 "webm", "opus" -> MIME_OPUS
                 "mp3" -> MIME_MP3
                 else -> null
