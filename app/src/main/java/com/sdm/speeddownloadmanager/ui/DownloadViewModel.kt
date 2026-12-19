@@ -21,6 +21,7 @@ import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
 import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
 import com.sdm.speeddownloadmanager.engine.hls.HlsInspectionResult
@@ -31,6 +32,7 @@ import com.sdm.speeddownloadmanager.engine.zip.ZipPeekError
 import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
+import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -113,6 +115,13 @@ enum class DownloadSortOrder(@param:StringRes val labelRes: Int) {
     SIZE_DESC(R.string.sort_size_desc)
 }
 
+/**
+ * Fallback percentage used while a task already reports `MERGING` but its mux progress has
+ * not been published yet. Keeps the card's progress bar determinate instead of collapsing
+ * it back to an empty/indeterminate state when the phase transitions.
+ */
+internal const val MERGING_PROGRESS_DEFAULT_PERCENT = 100
+
 data class SmartReAuthTarget(
     val taskId: Long,
     val fileName: String,
@@ -160,7 +169,8 @@ data class DownloadItemUiModel(
     val percent: Int
         get() = when {
             status == DownloadStatus.COMPLETED -> 100
-            status == DownloadStatus.MERGING -> (mergeProgressPercent ?: 0).coerceIn(0, 100)
+            status == DownloadStatus.MERGING ->
+                (mergeProgressPercent ?: MERGING_PROGRESS_DEFAULT_PERCENT).coerceIn(0, 100)
             downloadType == DownloadType.HLS || downloadType == DownloadType.DASH -> {
                 if (totalSegments > 0) {
                     ((completedSegments * 100L) / totalSegments.toLong()).toInt().coerceIn(0, 100)
@@ -175,7 +185,25 @@ data class DownloadItemUiModel(
     val progressFraction: Float?
         get() = when {
             status == DownloadStatus.COMPLETED -> 1f
-            status == DownloadStatus.MERGING -> mergeProgressPercent?.let { (it / 100f).coerceIn(0f, 1f) }
+            status == DownloadStatus.MERGING -> {
+                // A paired-stream task flips to MERGING the moment the last byte of video/audio lands.
+                // Keep the determinate bar visible instead of collapsing to null while mux progress
+                // is still unknown, so the card never drops its progress bar mid-task.
+                (mergeProgressPercent ?: MERGING_PROGRESS_DEFAULT_PERCENT)
+                    .let { (it / 100f).coerceIn(0f, 1f) }
+            }
+            downloadType == DownloadType.PAIRED_STREAM -> {
+                // Paired-stream downloads know their total only once the server probe returns
+                // Content-Length/Content-Range. Until then fall back to indeterminate (null);
+                // after that the fraction must stay stable and never reset to null.
+                if (totalBytes > 0L) {
+                    (downloadedBytes.toDouble() / totalBytes.toDouble())
+                        .toFloat()
+                        .coerceIn(0f, 1f)
+                } else {
+                    null
+                }
+            }
             downloadType == DownloadType.HLS || downloadType == DownloadType.DASH -> {
                 if (totalSegments > 0) {
                     (completedSegments.toFloat() / totalSegments.toFloat()).coerceIn(0f, 1f)
@@ -872,6 +900,18 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * Completes Smart Re-Auth with a candidate captured by Speed Browser's Media Grabber.
+     *
+     * The candidate is the *fresh signed URL* produced by the browser session that just loaded
+     * the source page, together with the `Cookie`, `Referer` and `User-Agent` of that very
+     * session. Both must be written to the task **before** the resume is dispatched, otherwise
+     * the engine restarts the download against the expired URL and the stale headers, which is
+     * exactly the HTTP 403 loop (`v16-webapp-prime.tiktok.com`) this flow exists to break.
+     *
+     * A candidate is rejected - and the re-auth banner stays up - when it is not a playable
+     * media stream, so a snagged thumbnail can never replace a real link.
+     */
     fun completeSmartReAuth(
         newUrl: String,
         cookie: String?,
@@ -882,6 +922,14 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         val cleanUrl = newUrl.trim()
         if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
             showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+        if (!TikTokMediaCandidate.isUsableVideoStream(cleanUrl)) {
+            AppLog.d(
+                TAG,
+                "Smart Re-Auth ignored non-stream candidate for task #${target.taskId}: ${cleanUrl.take(80)}"
+            )
+            showSnackbar(app.getString(R.string.reauth_candidate_rejected_snackbar))
             return
         }
 
@@ -2112,6 +2160,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     }
 
     companion object {
+        private const val TAG = "SDM_VIEW_MODEL"
         private const val GLOBAL_SPARKLINE_SAMPLE_INTERVAL_MS = 450L
         private const val DEFAULT_QUICK_SPEED_LIMIT_KBPS = 1024
     }

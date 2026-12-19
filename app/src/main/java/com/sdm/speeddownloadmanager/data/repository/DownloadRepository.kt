@@ -370,7 +370,8 @@ class DownloadRepository(
         newUrl: String,
         cookie: String?,
         referer: String?,
-        userAgent: String?
+        userAgent: String?,
+        customHeadersJson: String? = null
     ) {
         val task = downloadDao.getTaskById(taskId) ?: return
         val nextStatus = if (task.status == DownloadStatus.COMPLETED) {
@@ -386,12 +387,16 @@ class DownloadRepository(
             deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
             downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
         }
+        val resolvedCustomHeaders = customHeadersJson
+            ?.let { CustomHeadersParser.normalizeJson(it) }
+            ?: task.customHeadersJson
         downloadDao.updateTaskUrlAndSession(
             taskId = taskId,
             newUrl = trimmedUrl,
             cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
             referer = referer?.trim()?.takeIf { it.isNotEmpty() },
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
+            customHeadersJson = resolvedCustomHeaders,
             newStatus = nextStatus
         )
     }

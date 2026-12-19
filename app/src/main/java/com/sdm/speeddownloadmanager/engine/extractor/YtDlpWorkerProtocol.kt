@@ -21,7 +21,12 @@ data class YtDlpExtractOptions(
     val socketTimeoutSec: Int = DEFAULT_SOCKET_TIMEOUT_SEC,
     val skipTranslatedSubs: Boolean = YtDlpWorkerProtocol.isYouTubeUrl(url),
     val writeSubtitles: Boolean = false,
-    val allSubtitles: Boolean = false
+    val allSubtitles: Boolean = false,
+    /**
+     * Optional Netscape-format cookie file (`--cookies`) used to seed lookups for sites that
+     * serve stub formats to cookieless clients (notably TikTok).
+     */
+    val cookieFile: File? = null
 ) {
     companion object {
         const val DEFAULT_SOCKET_TIMEOUT_SEC = 10
@@ -132,6 +137,12 @@ object YtDlpWorkerProtocol {
             put("quickjs_path", quickJsExecutable.absolutePath)
             put("write_subtitles", options.writeSubtitles)
             put("all_subtitles", options.allSubtitles)
+
+            options.cookieFile?.let { cookieFile ->
+                if (cookieFile.isFile && cookieFile.length() > 0L) {
+                    put("cookie_file", cookieFile.absolutePath)
+                }
+            }
 
             if (options.headers.isNotEmpty()) {
                 val headersObj = JSONObject()

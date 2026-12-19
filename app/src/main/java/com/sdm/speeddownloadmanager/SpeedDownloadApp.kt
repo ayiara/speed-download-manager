@@ -17,10 +17,12 @@ import com.sdm.speeddownloadmanager.engine.dash.DashDownloadEngine
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer
 import com.sdm.speeddownloadmanager.engine.dns.DohDnsResolver
+import com.sdm.speeddownloadmanager.engine.extractor.ExpiredExtractorLinkRefresher
 import com.sdm.speeddownloadmanager.engine.extractor.PairedStreamTaskEngine
 import com.sdm.speeddownloadmanager.engine.extractor.PythonRuntimeManager
 import com.sdm.speeddownloadmanager.engine.extractor.SdmExtractorDownloadEnqueuer
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstaller
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpProcessRunner
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
@@ -121,7 +123,10 @@ class SpeedDownloadApp : Application() {
     }
 
     val ytDlpExtractor: YtDlpExtractor by lazy {
-        YtDlpExtractor(processRunner = ytDlpProcessRunner)
+        YtDlpExtractor(
+            processRunner = ytDlpProcessRunner,
+            cookieCacheDir = cacheDir
+        )
     }
 
     val pairedStreamDownloadCoordinator: PairedStreamDownloadCoordinator by lazy {
@@ -151,6 +156,18 @@ class SpeedDownloadApp : Application() {
             appContext = applicationContext,
             repository = repository,
             settingsRepository = settingsRepository
+        )
+    }
+
+    /**
+     * Re-resolves expired signed CDN URLs (TikTok, YouTube, ...) from a task's `sourcePageUrl`.
+     * Strictly lazy so app startup pays nothing until a download actually fails with HTTP 401/403.
+     */
+    val expiredExtractorLinkRefresher: ExpiredExtractorLinkRefresher by lazy {
+        ExpiredExtractorLinkRefresher(
+            repository = repository,
+            extractorProvider = { ytDlpExtractor },
+            isExtractorInstalled = { ytDlpInstaller.getStatus() is YtDlpInstallState.Ready }
         )
     }
 

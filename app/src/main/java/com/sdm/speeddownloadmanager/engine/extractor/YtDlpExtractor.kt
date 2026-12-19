@@ -1,11 +1,28 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
+import android.webkit.CookieManager
+import com.sdm.speeddownloadmanager.util.AppLog
+import java.io.File
+import java.util.Locale
+
+/**
+ * Reads the web session cookie string for a URL. Wrapped behind a functional interface so pure
+ * JVM unit tests can inject canned cookie values instead of touching the Android [CookieManager].
+ */
+fun interface CookieReader {
+    fun get(url: String): String?
+}
+
 /**
  * High-level headless media extractor facade powered by [YtDlpProcessRunner] (persistent warm
  * worker) and [YtDlpJsonParser].
  */
 class YtDlpExtractor(
-    private val processRunner: YtDlpProcessRunner
+    private val processRunner: YtDlpProcessRunner,
+    private val cookieReader: CookieReader = CookieReader { url ->
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+    },
+    private val cookieCacheDir: File? = null
 ) : MediaPageExtractor {
 
     /**
@@ -47,7 +64,7 @@ class YtDlpExtractor(
             playlistStart = safeStart,
             playlistEnd = safeEnd,
             headers = headers
-        )
+        ).withTikTokCookies(url = trimmedUrl)
 
         val workerResult = processRunner.extractInfoJson(
             options = options
@@ -77,7 +94,7 @@ class YtDlpExtractor(
         val options = buildVideoFormatsOptions(
             videoUrl = trimmedUrl,
             headers = headers
-        )
+        ).withTikTokCookies(url = trimmedUrl)
 
         val workerResult = processRunner.extractInfoJson(
             options = options
@@ -88,7 +105,145 @@ class YtDlpExtractor(
         }
     }
 
+    /**
+     * TikTok serves a *stub* format list to cookieless clients: no `acodec`, no progressive
+     * MP4, and CDN URLs that answer HTTP 403 on download. The paste flow captures a session via
+     * the Smart Re-Auth WebView, but the share-intent flow has no cookies at all.
+     *
+     * This seeds a Netscape cookie file from the already-established WebView session (if any) and
+     * passes `--cookies` to the worker. When no session exists the URL is left untouched: SDM
+     * never auto-opens a WebView behind the user's back — the lookup simply degrades gracefully.
+     */
+    private fun YtDlpExtractOptions.withTikTokCookies(url: String): YtDlpExtractOptions {
+        if (!isTikTokHost(url)) return this
+        val rawCookie = collectTikTokCookies(cookieReader)
+        if (rawCookie.isEmpty()) {
+            AppLog.d(TAG, "TikTok lookup has no captured cookies; falling through without --cookies")
+            return this
+        }
+        val cookieFile = writeNetscapeCookieFile(cookieCacheDir, url, rawCookie) ?: return this
+        AppLog.d(TAG, "Seeding TikTok lookup with session cookies (file=${cookieFile.name})")
+        return copy(cookieFile = cookieFile)
+    }
+
     companion object {
+        private const val TAG = "SDM_YTDLP_EXTRACTOR"
+        internal const val COOKIE_CACHE_SUBDIR = "ytdlp_cache"
+        internal const val COOKIE_FILE_NAME = "cookies.txt"
+        private const val NETSCAPE_COOKIE_TTL_SEC = 86_400L
+
+        private val COOKIE_ATTRIBUTE_NAMES = setOf(
+            "domain", "path", "expires", "max-age", "samesite", "secure",
+            "httponly", "priority", "partitioned", "version", "comment"
+        )
+
+        private val TIKTOK_HOSTS = listOf(
+            "tiktok.com",
+            "tiktokv.com",
+            "tiktok.us"
+        )
+
+        /**
+         * Origins whose captured session can legitimately sign a TikTok lookup. Short links
+         * (`vt.` / `vm.` / `m.`) redirect to the post page, so the cookie that actually carries
+         * the session usually lives on the apex or `www` host instead.
+         */
+        private val TIKTOK_COOKIE_HOSTS = listOf(
+            "https://www.tiktok.com/",
+            "https://m.tiktok.com/",
+            "https://tiktok.com/",
+            "https://vt.tiktok.com/",
+            "https://vm.tiktok.com/"
+        )
+
+        /** `true` for TikTok page hosts that require a web session to expose real formats. */
+        internal fun isTikTokHost(url: String): Boolean {
+            val host = hostOf(url) ?: return false
+            return TIKTOK_HOSTS.any { domain -> host == domain || host.endsWith(".$domain") }
+        }
+
+        internal fun hostOf(url: String): String? {
+            val trimmed = url.trim()
+            if (trimmed.isEmpty()) return null
+            val withoutScheme = trimmed.substringAfter("://", trimmed)
+            val authority = withoutScheme.substringBefore('#')
+                .substringBefore('?')
+                .substringBefore('/')
+                .substringAfterLast('@')
+            val host = if (authority.startsWith("[")) {
+                authority.substringAfter('[').substringBefore(']')
+            } else {
+                authority.substringBefore(':')
+            }.trim().trimEnd('.').lowercase(Locale.ROOT)
+            return host.takeIf { it.isNotEmpty() }
+        }
+
+        /**
+         * Reads cookies from every TikTok origin and merges them.
+         *
+         * A share-intent short link (`vt.tiktok.com/ZSG...`) only resolves to the real post page
+         * after a redirect, so the session cookie is scoped to a *sibling* TikTok host. Non-empty
+         * entries are merged and never cleared by a host that answers with nothing.
+         */
+        internal fun collectTikTokCookies(reader: CookieReader): String {
+            val merged = LinkedHashMap<String, String>()
+            for (candidate in TIKTOK_COOKIE_HOSTS) {
+                val raw = runCatching { reader.get(candidate) }.getOrNull()?.trim().orEmpty()
+                if (raw.isEmpty()) continue
+                for (part in raw.split(';')) {
+                    val trimmed = part.trim()
+                    val eq = trimmed.indexOf('=')
+                    if (eq <= 0) continue
+                    val name = trimmed.substring(0, eq).trim()
+                    val value = trimmed.substring(eq + 1).trim()
+                    if (name.isEmpty() || value.isEmpty()) continue
+                    if (name.lowercase(Locale.ROOT) in COOKIE_ATTRIBUTE_NAMES) continue
+                    merged.putIfAbsent(name, value)
+                }
+            }
+            return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+
+        /**
+         * Serializes [rawCookie] into Netscape `cookies.txt` format, which is the only shape
+         * `yt-dlp --cookies` accepts. Returns `null` when there is nothing to write.
+         */
+        internal fun writeNetscapeCookieFile(
+            baseDir: File?,
+            url: String,
+            rawCookie: String
+        ): File? {
+            if (baseDir == null || rawCookie.isBlank()) return null
+            val dir = File(baseDir, COOKIE_CACHE_SUBDIR)
+            if (!dir.exists() && !dir.mkdirs()) return null
+            val expiry = (System.currentTimeMillis() / 1000L) + NETSCAPE_COOKIE_TTL_SEC
+            val host = hostOf(url) ?: return null
+            val content = buildString {
+                append("# Netscape HTTP Cookie File\n")
+                append("# Generated by Speed Download Manager\n")
+                for (pair in rawCookie.split(';')) {
+                    val trimmed = pair.trim()
+                    val eq = trimmed.indexOf('=')
+                    if (eq <= 0) continue
+                    val name = trimmed.substring(0, eq).trim()
+                    val value = trimmed.substring(eq + 1).trim()
+                    if (name.isEmpty() || value.isEmpty()) continue
+                    if (name.lowercase(Locale.ROOT) in COOKIE_ATTRIBUTE_NAMES) continue
+                    // domain  includeSubdomains  path  secure  expiry  name  value
+                    append(".$host\tTRUE\t/\tFALSE\t$expiry\t$name\t$value\n")
+                }
+            }
+            if (content.lineSequence().none { it.isNotBlank() && !it.startsWith("#") }) return null
+            return runCatching {
+                File(dir, COOKIE_FILE_NAME).apply {
+                    writeText(content)
+                    setReadable(true, true)
+                }
+            }.onFailure {
+                AppLog.w(TAG, "Failed to write yt-dlp cookie file", it)
+            }.getOrNull()
+        }
+
         internal fun buildSingleOrPlaylistOptions(
             url: String,
             playlistStart: Int = 1,
@@ -135,3 +290,4 @@ class YtDlpExtractor(
         }
     }
 }
+

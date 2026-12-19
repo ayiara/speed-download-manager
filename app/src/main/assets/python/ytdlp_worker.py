@@ -141,6 +141,12 @@ def _build_ydl_opts(req, logger):
     elif cache_dir is False:
         opts["cachedir"] = False
 
+    # Netscape cookie file seeded from the app's WebView session. Only used when the
+    # file actually exists on disk, so a stale path can never break extraction.
+    cookie_file = req.get("cookie_file")
+    if isinstance(cookie_file, str) and cookie_file.strip() and os.path.isfile(cookie_file.strip()):
+        opts["cookiefile"] = cookie_file.strip()
+
     quickjs_path = req.get("quickjs_path")
     if isinstance(quickjs_path, str) and quickjs_path.strip():
         opts["js_runtimes"] = {
@@ -183,6 +189,22 @@ def _build_ydl_opts(req, logger):
                 pass
 
     return opts
+
+
+# Set-Cookie attributes that must never be emitted as request cookie name/value pairs.
+_COOKIE_ATTRIBUTE_NAMES = frozenset({
+    "domain",
+    "path",
+    "expires",
+    "max-age",
+    "samesite",
+    "secure",
+    "httponly",
+    "priority",
+    "partitioned",
+    "version",
+    "comment",
+})
 
 
 _TIKTOK_COOKIE_DOMAINS = (
@@ -270,8 +292,13 @@ def _parse_cookie_pairs(source):
             name, value = item.split("=", 1)
             name = name.strip()
             value = value.strip()
-            if name:
-                pairs.append((name, value))
+            # Drop Set-Cookie attributes that leak into a Cookie header when a raw
+            # `Set-Cookie`-formatted string is echoed back as a cookie source (e.g.
+            # `ttwid=abc; Domain=.tiktok.com; Path=/; Expires=...`). TikTok's CDN
+            # answers 403 for such a malformed Cookie header.
+            if not name or name.lower() in _COOKIE_ATTRIBUTE_NAMES:
+                continue
+            pairs.append((name, value))
     return pairs
 
 

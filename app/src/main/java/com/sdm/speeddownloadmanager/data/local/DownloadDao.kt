@@ -108,6 +108,7 @@ interface DownloadDao {
             cookie = :cookie,
             referer = :referer,
             userAgent = :userAgent,
+            customHeadersJson = :customHeadersJson,
             errorMessage = NULL,
             status = :newStatus,
             updatedAt = :updatedAt
@@ -120,6 +121,7 @@ interface DownloadDao {
         cookie: String?,
         referer: String?,
         userAgent: String?,
+        customHeadersJson: String,
         newStatus: DownloadStatus,
         updatedAt: Long = System.currentTimeMillis()
     )

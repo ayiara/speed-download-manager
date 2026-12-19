@@ -306,6 +306,10 @@ object YtDlpJsonParser {
         val rawVcodec = obj.optCleanString("vcodec")
         val rawAcodec = obj.optCleanString("acodec")
         val container = obj.optCleanString("container")?.lowercase(Locale.ROOT).orEmpty()
+        // `audio_ext` / `audio_channels` are the only audio evidence TikTok leaves in a
+        // cookieless stub payload, where `acodec` is absent entirely.
+        val rawAudioExt = obj.optCleanString("audio_ext")?.lowercase(Locale.ROOT).orEmpty()
+        val hasAudioChannels = obj.optCleanInt("audio_channels")?.let { it > 0 } == true
         val isDashManifest = protocol == "http_dash_segments" ||
             protocol == "dash" ||
             container.endsWith("_dash")
@@ -344,11 +348,20 @@ object YtDlpJsonParser {
             !hasA && ext in VIDEO_FALLBACK_EXTENSIONS -> "unknown"
             else -> "none"
         }
+        // A missing/empty `acodec` is NOT evidence of "no audio". Many extractors (TikTok's
+        // stub responses in particular) simply omit the field for a muxed MP4. Decide from the
+        // remaining evidence instead of blindly assuming video-only, which used to push every
+        // such format down the adaptive MUX path and surface a `HD • MUX` badge + HTTP 403.
+        val audioEvidencePresent = rawAudioExt.isNotEmpty() &&
+            rawAudioExt != "none" &&
+            rawAudioExt != "null"
         val effectiveAcodec = when {
             rawAcodec != null -> rawAcodec
             ExtractedFormat.hasCodec(effectiveVcodec) &&
                 !isDashManifest &&
-                ExtractedFormat.isProgressiveHttpContainer(ext, protocol) -> "unknown"
+                (audioEvidencePresent ||
+                    hasAudioChannels ||
+                    ExtractedFormat.isProgressiveHttpContainer(ext, protocol)) -> "unknown"
             !hasV && ext in AUDIO_FALLBACK_EXTENSIONS -> "unknown"
             else -> "none"
         }
@@ -407,7 +420,11 @@ object YtDlpJsonParser {
         while (keys.hasNext()) {
             val key = keys.next()
             val value = obj.optCleanString(key) ?: continue
-            result[key] = value
+            result[key] = if (key.equals("Cookie", ignoreCase = true)) {
+                sanitizeCookieHeader(value)
+            } else {
+                value
+            }
         }
         return result
     }
@@ -474,11 +491,16 @@ object YtDlpJsonParser {
             val value = rawValue.trim()
             if (key.isEmpty() || value.isEmpty()) return
             val lower = key.lowercase(Locale.ROOT)
+            // yt-dlp's top-level `http_headers` carry browser *page navigation* hints
+            // (`Accept: text/html`, `Sec-Fetch-Mode: navigate`, ...) that belong to the
+            // HTML page request, not to the media stream. TikTok's CDN rejects a media
+            // request carrying them with HTTP 403, so they must not leak into the download.
+            if (isNavigationOnlyHeader(lower)) return
             if (lower == "cookie") {
                 val existing = valuesByLowerKey[lower]
                 canonicalKeys.putIfAbsent(lower, "Cookie")
                 valuesByLowerKey[lower] = if (existing.isNullOrEmpty()) {
-                    value
+                    sanitizeCookieHeader(value)
                 } else {
                     mergeCookieHeaders(existing, value)
                 }
@@ -491,11 +513,57 @@ object YtDlpJsonParser {
         for ((k, v) in base) putHeader(k, v)
         for ((k, v) in override) putHeader(k, v)
 
+        // A format that reports empty cookies must never *clear* the session headers already
+        // captured for the page: dropping the Cookie mid-stream is what makes TikTok's CDN
+        // answer HTTP 403. Empty values are skipped above, so only non-empty entries survive.
         val result = LinkedHashMap<String, String>(canonicalKeys.size)
         for ((lower, canonical) in canonicalKeys) {
-            result[canonical] = valuesByLowerKey[lower].orEmpty()
+            val value = valuesByLowerKey[lower].orEmpty()
+            if (value.isBlank()) continue
+            result[canonical] = value
         }
         return result
+    }
+
+    /**
+     * Headers that describe an HTML *page navigation* and must never be sent when fetching
+     * a media stream. yt-dlp copies these from the webpage response into the info dict's
+     * top-level `http_headers`, and TikTok's CDN answers HTTP 403 when they appear on a
+     * `/video/tos/...` media request.
+     */
+    private fun isNavigationOnlyHeader(lowerKey: String): Boolean = when (lowerKey) {
+        "accept",
+        "accept-language",
+        "accept-encoding",
+        "sec-fetch-mode",
+        "sec-fetch-dest",
+        "sec-fetch-site",
+        "sec-fetch-user",
+        "upgrade-insecure-requests",
+        "cache-control" -> true
+        else -> false
+    }
+
+    /**
+     * Removes Set-Cookie attributes that leak into a Cookie header when a raw
+     * `Set-Cookie`-formatted string is echoed back as a cookie source, e.g.
+     * `ttwid=abc; Domain=.tiktok.com; Path=/; Expires=...`. TikTok's CDN answers HTTP 403
+     * for such a malformed `Cookie` header, so they must never reach the download engine.
+     */
+    internal fun sanitizeCookieHeader(raw: String): String {
+        if (raw.isBlank()) return raw
+        val pairs = LinkedHashMap<String, String>()
+        for (part in raw.split(';')) {
+            val trimmed = part.trim()
+            val eq = trimmed.indexOf('=')
+            if (eq <= 0) continue
+            val name = trimmed.substring(0, eq).trim()
+            val value = trimmed.substring(eq + 1).trim()
+            if (name.isEmpty()) continue
+            if (name.lowercase(Locale.ROOT) in COOKIE_ATTRIBUTE_NAMES) continue
+            pairs.putIfAbsent(name, value)
+        }
+        return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
 
     private fun mergeCookieHeaders(first: String, second: String): String {
@@ -507,7 +575,12 @@ object YtDlpJsonParser {
                 if (eq <= 0) continue
                 val name = trimmed.substring(0, eq).trim()
                 val value = trimmed.substring(eq + 1).trim()
-                if (name.isNotEmpty() && (overwrite || !pairs.containsKey(name))) {
+                if (name.isEmpty()) continue
+                // Set-Cookie attributes leaked into a Cookie header (e.g.
+                // `ttwid=abc; Domain=.tiktok.com; Path=/; Expires=...`) make the header
+                // malformed and TikTok's CDN answers 403. Drop them.
+                if (name.lowercase(Locale.ROOT) in COOKIE_ATTRIBUTE_NAMES) continue
+                if (overwrite || !pairs.containsKey(name)) {
                     pairs[name] = value
                 }
             }
@@ -516,6 +589,20 @@ object YtDlpJsonParser {
         collect(second, overwrite = true)
         return pairs.entries.joinToString("; ") { "${it.key}=${it.value}" }
     }
+
+    private val COOKIE_ATTRIBUTE_NAMES = setOf(
+        "domain",
+        "path",
+        "expires",
+        "max-age",
+        "samesite",
+        "secure",
+        "httponly",
+        "priority",
+        "partitioned",
+        "version",
+        "comment"
+    )
 
     private val VIDEO_FALLBACK_EXTENSIONS = setOf("mp4", "m4v", "webm", "mov", "3gp")
     private val AUDIO_FALLBACK_EXTENSIONS = setOf("m4a", "mp3", "opus", "ogg", "aac", "wav")

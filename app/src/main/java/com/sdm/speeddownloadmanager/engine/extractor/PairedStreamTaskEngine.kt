@@ -407,6 +407,16 @@ class PairedStreamTaskEngine(
         private const val TAG = "SDM_PAIRED_TASK_ENGINE"
         private const val DB_PROGRESS_THROTTLE_MS = 500L
 
+        /**
+         * Splits the extractor's merged `http_headers` into the columns
+         * `DownloadTaskEntity` stores separately (`Cookie`, `Referer`, `User-Agent`) plus a
+         * `customHeadersJson` blob for everything else.
+         *
+         * The three session headers must never leak into `customHeadersJson`: the engine writes
+         * the dedicated columns **first** and then replays `customHeadersJson`, so a stray
+         * `User-Agent` entry there silently replaces the real one and breaks the signed-CDN
+         * session (TikTok answers HTTP 403).
+         */
         internal fun splitHeaders(headers: Map<String, String>): SplitHttpHeaders {
             var cookie: String? = null
             var referer: String? = null

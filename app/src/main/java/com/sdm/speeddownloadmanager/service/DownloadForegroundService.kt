@@ -60,6 +60,18 @@ class DownloadForegroundService : Service() {
     private val waitingForWifiTaskIds = ConcurrentHashMap.newKeySet<Long>()
     private val waitingForNetworkTaskIds = ConcurrentHashMap.newKeySet<Long>()
     private val pausedForLowBatteryTaskIds = ConcurrentHashMap.newKeySet<Long>()
+
+    /**
+     * Tasks whose signed extractor CDN URL (TikTok, YouTube, ...) was just re-resolved and that
+     * should be re-run right away, so an expired link never surfaces as a user-facing error.
+     */
+    private val refreshRetryTaskIds = ConcurrentHashMap.newKeySet<Long>()
+
+    /**
+     * Guards against re-resolving the same task more than once per service lifetime, so a
+     * genuinely forbidden link can never bounce between FAILED and QUEUED forever.
+     */
+    private val refreshAttemptedTaskIds = ConcurrentHashMap.newKeySet<Long>()
     private val pendingControlOps = AtomicInteger(0)
 
     private lateinit var networkBatteryMonitor: NetworkBatteryMonitor
@@ -572,6 +584,7 @@ class DownloadForegroundService : Service() {
         val job = serviceScope.launch(start = CoroutineStart.LAZY) {
             val currentJob = jobRef!!
             var shouldDispatchNext = true
+            var keepAliveForRefreshRetry = false
             try {
                 app.startupRecoveryJob.join()
                 val freshTask = app.repository.getTask(taskId)
@@ -667,6 +680,12 @@ class DownloadForegroundService : Service() {
                         )
                     }
                     shouldDispatchNext = false
+                } else if (tryAutoRefreshExpiredExtractorLink(taskId, e)) {
+                    // The signed CDN URL from yt-dlp had expired (e.g. TikTok HTTP 403).
+                    // A fresh URL was swapped in, so re-run this task right away instead of
+                    // surfacing "Download link expired" and asking the user to refresh manually.
+                    shouldDispatchNext = false
+                    refreshRetryTaskIds.add(taskId)
                 } else {
                     val failedTask = app.repository.getTask(taskId)
                     if (failedTask != null && failedTask.status == DownloadStatus.FAILED) {
@@ -684,12 +703,29 @@ class DownloadForegroundService : Service() {
                     latestSnapshots.remove(taskId)
                 }
                 withContext(NonCancellable) {
+                    val needsRefreshRetry = refreshRetryTaskIds.remove(taskId)
+                    if (needsRefreshRetry && !isTimedOut) {
+                        // The expired link was re-resolved by tryAutoRefreshExpiredExtractorLink;
+                        // re-run the task with the freshly signed URL. This is done in-process
+                        // (not via startOrResume) so the service cannot finish shutting itself
+                        // down as "idle" in the gap between the two dispatches.
+                        val refreshed = app.repository.getTask(taskId)
+                        if (refreshed != null && refreshed.status != DownloadStatus.COMPLETED) {
+                            app.repository.updateTaskStatus(
+                                taskId = taskId,
+                                status = DownloadStatus.QUEUED,
+                                errorMessage = null
+                            )
+                            keepAliveForRefreshRetry = true
+                            dispatchNextQueuedTasks()
+                        }
+                    }
                     if (shouldDispatchNext && !isTimedOut) {
                         dispatchNextQueuedTasks()
                     }
                     if (activeJobs.isNotEmpty()) {
                         updateForegroundNotification(force = true)
-                    } else if (!isTimedOut) {
+                    } else if (!isTimedOut && !keepAliveForRefreshRetry) {
                         maybeStopServiceIfIdle()
                     }
                 }
@@ -1095,6 +1131,54 @@ class DownloadForegroundService : Service() {
         waitingForWifiTaskIds.remove(taskId)
         waitingForNetworkTaskIds.remove(taskId)
         pausedForLowBatteryTaskIds.remove(taskId)
+    }
+
+    /**
+     * Detects the classic "signed CDN URL expired" failure (HTTP 401/403/410 on a task that was
+     * resolved by the yt-dlp extractor, e.g. TikTok) and re-resolves a fresh URL from the task's
+     * long-lived `sourcePageUrl`.
+     *
+     * On success the task's URL and session headers are updated in place and the task is retried
+     * once. Returns `true` only when the URL was actually replaced with a different one, so a
+     * genuine permission failure can never turn into an infinite retry loop.
+     */
+    private suspend fun tryAutoRefreshExpiredExtractorLink(taskId: Long, error: Throwable): Boolean {
+        if (taskId in refreshAttemptedTaskIds) {
+            AppLog.d(DEBUG_TAG, "Auto-refresh skipped for task #$taskId: already attempted")
+            return false
+        }
+        val rawMessage = error.message.orEmpty()
+        if (!isExpiredLinkError(rawMessage)) {
+            AppLog.d(DEBUG_TAG, "Auto-refresh skipped for task #$taskId: not an expired-link error")
+            return false
+        }
+
+        val task = app.repository.getTask(taskId) ?: return false
+        val refresher = app.expiredExtractorLinkRefresher
+
+        refreshAttemptedTaskIds.add(taskId)
+        val refreshed = refresher.refresh(task)
+        if (refreshed.isFailure) {
+            AppLog.w(
+                DEBUG_TAG,
+                "Auto-refresh failed for task #$taskId: ${refreshed.exceptionOrNull()?.message}",
+                refreshed.exceptionOrNull()
+            )
+        } else {
+            AppLog.d(DEBUG_TAG, "Auto-refresh succeeded for task #$taskId")
+        }
+        return refreshed.isSuccess
+    }
+
+    private fun isExpiredLinkError(message: String): Boolean {
+        if (message.isBlank()) return false
+        val lower = message.lowercase()
+        return lower.contains("401") ||
+            lower.contains("403") ||
+            lower.contains("410") ||
+            lower.contains("link expired") ||
+            lower.contains("access denied") ||
+            lower.contains("kedaluwarsa")
     }
 
     private fun hasWaitingTasks(): Boolean =

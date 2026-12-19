@@ -163,6 +163,17 @@ class PairedStreamDownloadCoordinator(
         val audioDownloaded = AtomicLong(0L)
         val videoTotal = AtomicLong(request.videoSpec.expectedBytes.coerceAtLeast(0L))
         val audioTotal = AtomicLong(request.audioSpec.expectedBytes.coerceAtLeast(0L))
+        // Sticky aggregate total: once either stream reports a real size we never fall back to
+        // "unknown" (-1), so the UI progress bar stays determinate across video/audio/mux phases.
+        val stickyTotalBytes = AtomicLong(0L)
+        val publishTotal: (Long) -> Long = { rawTotal ->
+            val resolved = if (rawTotal > 0L) {
+                stickyTotalBytes.accumulateAndGet(rawTotal, ::maxOf)
+            } else {
+                stickyTotalBytes.get()
+            }
+            if (resolved > 0L) resolved else -1L
+        }
 
         val totalThreads = request.threadCount.coerceIn(1, AppSettings.MAX_THREADS)
         val audioThreads = if (totalThreads >= 4) 2 else 1
@@ -191,7 +202,7 @@ class PairedStreamDownloadCoordinator(
                     stage = PairedStreamStage.DOWNLOADING,
                     statusLabel = downloadingLabel,
                     downloadedBytes = 0L,
-                    totalBytes = (videoTotal.get() + audioTotal.get()).takeIf { it > 0L } ?: -1L,
+                    totalBytes = publishTotal(videoTotal.get() + audioTotal.get()),
                     downloadProgress = 0f,
                     muxProgress = 0f,
                     overallProgress = 0f,
@@ -208,7 +219,7 @@ class PairedStreamDownloadCoordinator(
                         delay(PROGRESS_INTERVAL_MS)
                         val nowMs = SystemClock.elapsedRealtime()
                         val dl = videoDownloaded.get() + audioDownloaded.get()
-                        val tot = videoTotal.get() + audioTotal.get()
+                        val tot = publishTotal(videoTotal.get() + audioTotal.get())
                         val elapsedMs = (nowMs - lastTimeMs).coerceAtLeast(1L)
                         val deltaBytes = (dl - lastBytes).coerceAtLeast(0L)
                         val speedBps = (deltaBytes * 1000L) / elapsedMs
@@ -226,7 +237,7 @@ class PairedStreamDownloadCoordinator(
                                 stage = PairedStreamStage.DOWNLOADING,
                                 statusLabel = downloadingLabel,
                                 downloadedBytes = dl,
-                                totalBytes = if (tot > 0L) tot else -1L,
+                                totalBytes = tot,
                                 downloadProgress = dlFraction,
                                 muxProgress = 0f,
                                 overallProgress = dlFraction * DOWNLOAD_WEIGHT,
@@ -273,12 +284,13 @@ class PairedStreamDownloadCoordinator(
             currentCoroutineContext().ensureActive()
 
             val combinedBytes = videoBytes + audioBytes
+            val finalCombinedTotal = publishTotal(combinedBytes).let { if (it > 0L) it else combinedBytes }
             onProgress(
                 PairedStreamProgress(
                     stage = PairedStreamStage.MERGING,
                     statusLabel = mergingLabel,
                     downloadedBytes = combinedBytes,
-                    totalBytes = combinedBytes,
+                    totalBytes = finalCombinedTotal,
                     downloadProgress = 1f,
                     muxProgress = 0f,
                     overallProgress = DOWNLOAD_WEIGHT,
@@ -297,7 +309,7 @@ class PairedStreamDownloadCoordinator(
                         stage = PairedStreamStage.MERGING,
                         statusLabel = mergingLabel,
                         downloadedBytes = combinedBytes,
-                        totalBytes = combinedBytes,
+                        totalBytes = finalCombinedTotal,
                         downloadProgress = 1f,
                         muxProgress = clamped,
                         overallProgress = DOWNLOAD_WEIGHT + (clamped * MUX_WEIGHT),
@@ -323,7 +335,7 @@ class PairedStreamDownloadCoordinator(
                     stage = PairedStreamStage.EXPORTING,
                     statusLabel = exportingLabel,
                     downloadedBytes = combinedBytes,
-                    totalBytes = combinedBytes,
+                    totalBytes = finalCombinedTotal,
                     downloadProgress = 1f,
                     muxProgress = 1f,
                     overallProgress = DOWNLOAD_WEIGHT + MUX_WEIGHT,
@@ -348,7 +360,7 @@ class PairedStreamDownloadCoordinator(
                     stage = PairedStreamStage.COMPLETED,
                     statusLabel = localizedString(R.string.status_completed),
                     downloadedBytes = combinedBytes,
-                    totalBytes = combinedBytes,
+                    totalBytes = finalCombinedTotal,
                     downloadProgress = 1f,
                     muxProgress = 1f,
                     overallProgress = 1f,
@@ -665,8 +677,18 @@ class PairedStreamDownloadCoordinator(
         }
     }
 
+    /**
+     * Applies the extracted session to a probe or range request. Mirrors
+     * [MultiThreadDownloadEngine]'s `applySessionHeaders` so the paired-stream path and the
+     * direct path send exactly the same `Cookie`, `Referer` and `User-Agent`: a signed TikTok
+     * URL is bound to the UA of the session that produced it, so falling back to the generic
+     * browser UA here also yields HTTP 403.
+     */
     private fun Request.Builder.applyStreamHeaders(spec: StreamSourceSpec): Request.Builder {
         val ua = MultiThreadDownloadEngine.sanitizeHeaderValue(spec.userAgent)
+            ?: spec.customHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.let { MultiThreadDownloadEngine.sanitizeHeaderValue(it.value) }
             ?: BrowserUserAgentProvider.getMobileUserAgent(context)
         header("User-Agent", ua)
         MultiThreadDownloadEngine.sanitizeHeaderValue(spec.cookie)?.let { header("Cookie", it) }

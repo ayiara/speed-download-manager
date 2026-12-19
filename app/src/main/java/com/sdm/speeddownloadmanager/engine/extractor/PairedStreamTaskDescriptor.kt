@@ -55,8 +55,8 @@ sealed interface PairedStreamTaskDescriptor {
     }
 
     companion object {
-        private const val PREFIX_PAIRED = "paired:"
-        private const val PREFIX_EXTRACT = "extract:"
+        const val PREFIX_PAIRED = "paired:"
+        const val PREFIX_EXTRACT = "extract:"
 
         private const val KEY_AUDIO_URL = "aUrl"
         private const val KEY_VIDEO_MIME = "vMime"

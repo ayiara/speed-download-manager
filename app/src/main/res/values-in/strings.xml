@@ -278,6 +278,7 @@
     <string name="reauth_banner_subtitle">Ketuk tautan unduh baru di halaman ini untuk melanjutkan otomatis.</string>
     <string name="reauth_success_snackbar">Tautan &amp; sesi diperbarui untuk %1$s. Melanjutkan unduhan.</string>
     <string name="reauth_cancelled_snackbar">Mode perbarui tautan dibatalkan</string>
+    <string name="reauth_candidate_rejected_snackbar">Itu bukan tautan video. Ketuk video yang sebenarnya di halaman untuk melanjutkan.</string>
 
     <!-- Tab Switcher & Bookmarks/History -->
     <string name="browser_tabs_title">Tab browser (%1$d/%2$d)</string>
@@ -1082,6 +1083,7 @@
     <string name="download_error_timeout">Koneksi ke server habis waktu. Tunggu beberapa detik lalu ketuk Coba unduh lagi.</string>
     <string name="download_error_network">Tidak dapat menjangkau server. Periksa koneksi internet atau pengaturan DNS Anda.</string>
     <string name="download_error_auth_expired">Tautan unduhan kedaluwarsa atau akses ditolak. Ketuk Perbarui tautan.</string>
+    <string name="download_error_cdn_blocked">CDN menolak unduhan ini. Untuk tautan TikTok, tautan yang tersimpan cepat kedaluwarsa - ketuk Perbarui otomatis untuk mengambil tautan baru dari sesi browser Anda. Jika masih gagal, ganti jaringan (mis. Wi‑Fi atau data seluler) lalu coba lagi.</string>
     <string name="download_error_not_found">File tidak ditemukan di server. Periksa atau perbarui tautan sumber.</string>
     <string name="download_error_range_rejected">Server menolak rentang lanjutkan. Mulai ulang atau perbarui tautan.</string>
     <string name="download_error_rate_limited">Server membatasi jumlah permintaan. Tunggu sebentar atau kurangi jumlah thread.</string>
@@ -1126,7 +1128,10 @@
     <string name="extractor_playlist_download_selected">Unduh terpilih (%1$d)</string>
 
     <string name="extractor_error_title">Gagal mengekstrak video</string>
+    <string name="extractor_tiktok_photo_title">Ini adalah postingan foto TikTok</string>
+    <string name="extractor_tiktok_photo_desc">Postingan foto dan slide TikTok hanya berisi gambar, jadi tidak ada video yang bisa diunduh. Buka di Speed Browser untuk menangkap video yang bisa diputar.</string>
     <string name="extractor_error_open_browser">Buka di Speed Browser untuk menangkap video</string>
+  <string name="extractor_tiktok_photo_open_browser">Buka di Speed Browser</string>
     <string name="extractor_snackbar_started">Mulai mengunduh %1$s</string>
     <string name="extractor_snackbar_saved">%1$s disimpan untuk nanti</string>
     <string name="extractor_snackbar_batch_started">%1$d video dimasukkan ke antrean unduhan</string>

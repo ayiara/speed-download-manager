@@ -8,6 +8,9 @@ enum class DownloadErrorCategory {
     TIMEOUT,
     DNS_OR_NETWORK,
     AUTH_OR_EXPIRED,
+    /** The CDN edge itself refuses this device/network (e.g. Akamai `TCP_DENIED`).
+     *  Refreshing the link will not help - the block is per network. */
+    CDN_BLOCKED,
     NOT_FOUND,
     RANGE_REJECTED,
     RATE_LIMITED,
@@ -77,6 +80,11 @@ object DownloadErrorFormatter {
         // 2. Specific HTTP status codes (checked before generic network/timeout matchers)
         if (HTTP_416_REGEX.containsMatchIn(text)) {
             return DownloadErrorCategory.RANGE_REJECTED
+        }
+        // A CDN edge block (e.g. Akamai `TCP_DENIED`) also arrives as HTTP 403, but refreshing
+        // the link cannot fix it, so it must be classified before the generic 401/403 rule.
+        if (isCdnEdgeBlock(lower)) {
+            return DownloadErrorCategory.CDN_BLOCKED
         }
         if (
             HTTP_401_403_REGEX.containsMatchIn(text) ||
@@ -149,6 +157,7 @@ object DownloadErrorFormatter {
         DownloadErrorCategory.TIMEOUT -> R.string.download_error_timeout
         DownloadErrorCategory.DNS_OR_NETWORK -> R.string.download_error_network
         DownloadErrorCategory.AUTH_OR_EXPIRED -> R.string.download_error_auth_expired
+        DownloadErrorCategory.CDN_BLOCKED -> R.string.download_error_cdn_blocked
         DownloadErrorCategory.NOT_FOUND -> R.string.download_error_not_found
         DownloadErrorCategory.RANGE_REJECTED -> R.string.download_error_range_rejected
         DownloadErrorCategory.RATE_LIMITED -> R.string.download_error_rate_limited
@@ -169,5 +178,24 @@ object DownloadErrorFormatter {
 
     fun formatUserMessage(context: Context, rawError: String?): String {
         return context.getString(messageResFor(classify(rawError)))
+    }
+
+    /**
+     * Detects an edge/CDN access-control denial (Akamai `TCP_DENIED`, Cloudflare bot wall, ...):
+     * the server answered, but the CDN refuses this device/network regardless of the signed URL.
+     *
+     * Distinct from [DownloadErrorCategory.AUTH_OR_EXPIRED], which is fixable by refreshing the
+     * link. A CDN block is not - retrying or pasting a new link changes nothing, hence a
+     * dedicated category with different guidance.
+     */
+    private fun isCdnEdgeBlock(lower: String): Boolean {
+        return lower.contains("tcp_denied") ||
+            lower.contains("akamaighost") ||
+            lower.contains("akamai-request-id") ||
+            lower.contains("cdn-blocked") ||
+            lower.contains("errors.edgesuite.net") ||
+            (lower.contains("access denied") && lower.contains("reference #")) ||
+            lower.contains("cf-ray") ||
+            (lower.contains("cdn-cache=hit") && lower.contains("type=static"))
     }
 }

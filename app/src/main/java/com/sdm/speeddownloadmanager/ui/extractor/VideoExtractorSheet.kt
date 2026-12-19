@@ -1418,13 +1418,23 @@ private fun ExtractorErrorSection(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
+                    val titleRes = if (phase.isTikTokPhotoMode) {
+                        R.string.extractor_tiktok_photo_title
+                    } else {
+                        R.string.extractor_error_title
+                    }
+                    val messageText = if (phase.isTikTokPhotoMode) {
+                        stringResource(R.string.extractor_tiktok_photo_desc)
+                    } else {
+                        phase.message
+                    }
                     Text(
-                        text = stringResource(R.string.extractor_error_title),
+                        text = stringResource(titleRes),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = phase.message,
+                        text = messageText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1447,7 +1457,13 @@ private fun ExtractorErrorSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(R.string.extractor_error_open_browser),
+                        text = stringResource(
+                            if (phase.isTikTokPhotoMode) {
+                                R.string.extractor_tiktok_photo_open_browser
+                            } else {
+                                R.string.extractor_error_open_browser
+                            }
+                        ),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1455,21 +1471,23 @@ private fun ExtractorErrorSection(
                 }
             }
 
-            OutlinedButton(
-                onClick = onRetry,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag(VideoExtractorTestTags.ERROR_RETRY_BUTTON),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.browser_error_retry))
+            if (!phase.isTikTokPhotoMode) {
+                OutlinedButton(
+                    onClick = onRetry,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(VideoExtractorTestTags.ERROR_RETRY_BUTTON),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.browser_error_retry))
+                }
             }
         }
     }

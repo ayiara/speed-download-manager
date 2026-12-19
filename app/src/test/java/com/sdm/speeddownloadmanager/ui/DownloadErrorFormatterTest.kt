@@ -152,4 +152,64 @@ class DownloadErrorFormatterTest {
         assertTrue(blankFormatted.userMessage.isNotBlank())
         assertNull(blankFormatted.technicalDetails)
     }
+
+    @Test
+    fun cdnEdgeDenial_mapsToCdnBlockedAndDoesNotAdviseRefreshingTheLink() {
+        // Shape emitted by MultiThreadDownloadEngine.buildHttpRejectionMessage(): the localized
+        // 403 message plus the Akamai edge signature captured in edgeDiagnosticSignature().
+        val akamaiDenial = "Server rejected link (HTTP 403). Refresh download link. " +
+            "[Server=AkamaiGHost; x-cache=TCP_DENIED from a23-38-195-245.deploy.akamaitechnologies.com; " +
+            "x-tt-trace-tag=id=16;cdn-cache=hit;type=static; x-akamai-request-id=3bb0d32e]"
+
+        val samples = listOf(
+            akamaiDenial,
+            "HTTP 403 with x-cache: TCP_DENIED",
+            "403 Forbidden (server: AkamaiGHost)",
+            "Access Denied. Reference #18.f5c32617.1797579118.3bb0d32e",
+            "403 cf-ray: 8a1b2c3d4e5f-LAX",
+            "cdn-blocked: HTTP 403"
+        )
+
+        for (raw in samples) {
+            val formatted = DownloadErrorFormatter.format(enContext, raw)
+            assertEquals(
+                "Expected CDN_BLOCKED for: $raw",
+                DownloadErrorCategory.CDN_BLOCKED,
+                formatted.category
+            )
+            assertTrue(
+                "CDN-blocked message must explain the network block",
+                formatted.userMessage.contains("CDN", ignoreCase = true)
+            )
+            assertFalse(
+                "CDN-blocked message must not advise a link refresh: ${formatted.userMessage}",
+                formatted.userMessage.contains("Refresh link", ignoreCase = true)
+            )
+            assertFalse(ipOrPortPattern.containsMatchIn(formatted.userMessage))
+        }
+    }
+
+    @Test
+    fun cdnEdgeDenial_keepsIndonesianCopyFreeOfRefreshAdvice() {
+        val msg = DownloadErrorFormatter.formatUserMessage(
+            idContext,
+            "Server rejected link (HTTP 403) [X-Cache=TCP_DENIED from a1.2.3.4.deploy.akamaitechnologies.com]"
+        )
+        assertTrue("Indonesian copy must mention CDN", msg.contains("CDN", ignoreCase = true))
+        assertFalse(
+            "Indonesian copy must not advise Perbarui tautan: $msg",
+            msg.contains("Perbarui tautan", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun plainHttp403WithoutCdnSignal_stillMapsToAuthOrExpired() {
+        // Regression guard: a normal 403 (e.g. signed URL expiry) must keep the refresh advice.
+        val formatted = DownloadErrorFormatter.format(
+            enContext,
+            "Server rejected link (HTTP 403). Refresh download link."
+        )
+        assertEquals(DownloadErrorCategory.AUTH_OR_EXPIRED, formatted.category)
+        assertTrue(formatted.userMessage.contains("Refresh link", ignoreCase = true))
+    }
 }

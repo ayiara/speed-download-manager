@@ -72,6 +72,13 @@ object ExtractorUrlRouter {
             return UrlRoute.DIRECT_MEDIA_OR_FILE
         }
 
+        // TikTok photo/slideshow posts (`/photo/`, `/slide/`) carry an image carousel, not a
+        // video stream: yt-dlp only ever answers `Unsupported URL` for them. Keep them out of
+        // the extractor pipeline entirely and hand them to Speed Browser's Media Grabber.
+        if (isTikTokPhotoModePath(host, path)) {
+            return UrlRoute.BROWSER_GRABBER_PAGE
+        }
+
         if (isSupportedPlatformHost(host)) {
             return UrlRoute.EXTRACTOR_PLATFORM
         }
@@ -136,4 +143,42 @@ object ExtractorUrlRouter {
         }
         return false
     }
+
+    /**
+     * `true` when [host] is a TikTok host and [path] contains a photo/slideshow marker.
+     */
+    private fun isTikTokPhotoModePath(host: String, path: String): Boolean {
+        if (!isTikTokHost(host)) return false
+        return path
+            .split('/')
+            .asSequence()
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .any { it == "photo" || it == "slide" || it == "slides" }
+    }
+
+    private fun isTikTokHost(host: String): Boolean {
+        if (host.isEmpty()) return false
+        return TIKTOK_HOSTS.any { domain -> host == domain || host.endsWith(".$domain") }
+    }
+
+    private val TIKTOK_HOSTS = listOf(
+        "tiktok.com",
+        "tiktokv.com",
+        "tiktok.us"
+    )
+
+    /**
+     * `true` when [url] is a TikTok photo/slideshow post.
+     *
+     * Scoped strictly to TikTok: the host list only contains TikTok domains and the path check
+     * only looks for the `/photo/` and `/slide/` markers, so video URLs (`/@user/video/<id>`) and
+     * every other host keep their existing routing untouched.
+     */
+    internal fun isTikTokPhotoModeUrl(url: String): Boolean {
+        val parsed = parseHttpUri(url) ?: return false
+        return isTikTokPhotoModePath(parsed.host, parsed.path)
+    }
+
+    internal const val TIKTOK_PHOTO_ROUTE_HINT =
+        "This is a TikTok photo post. Open in Speed Browser to view or save images."
 }

@@ -278,6 +278,7 @@
     <string name="reauth_banner_subtitle">Tap the fresh download link on this page to resume automatically.</string>
     <string name="reauth_success_snackbar">Link &amp; session refreshed for %1$s. Resuming download.</string>
     <string name="reauth_cancelled_snackbar">Link refresh mode cancelled</string>
+    <string name="reauth_candidate_rejected_snackbar">That was not a video link. Tap the actual video on the page to continue.</string>
 
     <!-- Tab Switcher & Bookmarks/History -->
     <string name="browser_tabs_title">Browser tabs (%1$d/%2$d)</string>
@@ -1082,6 +1083,7 @@
     <string name="download_error_timeout">Connection timed out. Wait a few seconds and tap Retry download.</string>
     <string name="download_error_network">Could not reach server. Check your internet or DNS settings.</string>
     <string name="download_error_auth_expired">Download link expired or access denied. Tap Refresh link.</string>
+    <string name="download_error_cdn_blocked">The CDN refused this download. For TikTok links the saved link expires quickly - tap Smart Re-Auth to capture a fresh link from your browser session. If it still fails, switch networks (e.g. Wi‑Fi or mobile data) and try again.</string>
     <string name="download_error_not_found">File not found on server. Check or refresh the source link.</string>
     <string name="download_error_range_rejected">Server rejected resume range. Restart or refresh the link.</string>
     <string name="download_error_rate_limited">Server rate-limited requests. Wait a moment or lower thread count.</string>
@@ -1126,7 +1128,10 @@
     <string name="extractor_playlist_download_selected">Download selected (%1$d)</string>
 
     <string name="extractor_error_title">Could not extract video</string>
+    <string name="extractor_tiktok_photo_title">This is a TikTok photo post</string>
+    <string name="extractor_tiktok_photo_desc">TikTok photo and slideshow posts only contain images, so there is no video to download. Open the post in Speed Browser to capture a playable video instead.</string>
     <string name="extractor_error_open_browser">Open in Speed Browser to capture video</string>
+  <string name="extractor_tiktok_photo_open_browser">Open in Speed Browser</string>
     <string name="extractor_snackbar_started">Started downloading %1$s</string>
     <string name="extractor_snackbar_saved">Saved %1$s for later</string>
     <string name="extractor_snackbar_batch_started">Queued %1$d video(s) for download</string>

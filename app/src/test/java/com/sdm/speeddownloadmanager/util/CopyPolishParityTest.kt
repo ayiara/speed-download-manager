@@ -1,0 +1,136 @@
+package com.sdm.speeddownloadmanager.util
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * Regression guard for the plain-language copy polish:
+ *
+ * 1. The new TikTok photo-mode strings exist and stay in EN/ID parity.
+ * 2. Simplification goals that were agreed upon are not accidentally reverted:
+ *    - "Video Downloader" / "Pengunduh Video"
+ *    - "Simultaneous downloads" / "Unduhan bersamaan"
+ *    - "Private DNS (DoH)" / "DNS Pribadi (DoH)"
+ *    - no jargon like ABP/hosts, false positives, or `.json` in the main descriptions.
+ */
+class CopyPolishParityTest {
+
+    private val enStrings by lazy { parseStrings(resolveResFile("values/strings.xml")) }
+    private val idStrings by lazy { parseStrings(resolveResFile("values-in/strings.xml")) }
+
+    @Test
+    fun newTikTokPhotoModeStringsExistInBothLocales() {
+        val keys = listOf(
+            "extractor_tiktok_photo_title",
+            "extractor_tiktok_photo_desc"
+        )
+        for (key in keys) {
+            val en = enStrings[key]
+            val id = idStrings[key]
+            assertTrue("Missing EN string: $key", en != null && en.isNotBlank())
+            assertTrue("Missing ID string: $key", id != null && id.isNotBlank())
+            assertTrue("$key should not be a raw technical error", !en!!.contains("Unsupported URL"))
+        }
+    }
+
+    @Test
+    fun photoModeErrorKeepsBrowserFallbackCta() {
+        assertEquals("Open in Speed Browser to capture video", enStrings["extractor_error_open_browser"])
+        assertEquals("Buka di Speed Browser untuk menangkap video", idStrings["extractor_error_open_browser"])
+    }
+
+    @Test
+    fun videoDownloaderNamingIsPlainLanguage() {
+        assertEquals("Video Downloader", enStrings["settings_hub_extractor_title"])
+        assertEquals("Pengunduh Video", idStrings["settings_hub_extractor_title"])
+    }
+
+    @Test
+    fun simultaneousDownloadsTerminologyIsPlainLanguage() {
+        assertEquals("Simultaneous downloads", enStrings["settings_max_concurrent"])
+        assertEquals("Unduhan bersamaan", idStrings["settings_max_concurrent"])
+    }
+
+    @Test
+    fun privateDnsTerminologyReplacesDohJargon() {
+        assertEquals("Private DNS (DoH)", enStrings["settings_doh_section"])
+        assertEquals("DNS Pribadi (DoH)", idStrings["settings_doh_section"])
+    }
+
+    @Test
+    fun jargonRemovedFromAdBlockFilterDescriptions() {
+        val enAdguard = enStrings["settings_adblock_filter_lists_adguard_desc"].orEmpty()
+        val enOisd = enStrings["settings_adblock_filter_lists_oisd_desc"].orEmpty()
+        val idAdguard = idStrings["settings_adblock_filter_lists_adguard_desc"].orEmpty()
+        val idOisd = idStrings["settings_adblock_filter_lists_oisd_desc"].orEmpty()
+
+        assertFalse("ABP jargon should be gone from EN description", enAdguard.contains("ABP"))
+        assertFalse("hosts jargon should be gone from EN description", enAdguard.contains("hosts"))
+        assertFalse("ABP jargon should be gone from ID description", idAdguard.contains("ABP"))
+        assertFalse("false positives should be gone from EN description", enOisd.contains("false positives"))
+        assertFalse("salah blokir should be gone from ID description", idOisd.contains("salah blokir"))
+    }
+
+    @Test
+    fun backupDescriptionsOmitJsonExtensionButKeepBackupWording() {
+        val enDesc = enStrings["settings_backup_restore_desc"].orEmpty()
+        val idDesc = idStrings["settings_backup_restore_desc"].orEmpty()
+        assertFalse("`.json` should not appear in EN backup description", enDesc.contains(".json"))
+        assertFalse("`.json` should not appear in ID backup description", idDesc.contains(".json"))
+        assertTrue(
+            "EN backup description must stay plain-language about saving/restoring",
+            enDesc.contains("restore", ignoreCase = true) || enDesc.contains("backup", ignoreCase = true)
+        )
+        assertTrue(
+            "ID backup description must stay plain-language about saving/restoring",
+            idDesc.contains("pulihkan", ignoreCase = true) || idDesc.contains("cadangan", ignoreCase = true)
+        )
+    }
+
+    @Test
+    fun pairedStreamPausedSubtitleExistsInBothLocales() {
+        assertEquals("Paused • Tap to resume", enStrings["paired_stream_paused_tap_to_resume"])
+        assertTrue(
+            idStrings["paired_stream_paused_tap_to_resume"].orEmpty()
+                .contains("Ketuk untuk melanjutkan")
+        )
+    }
+
+    @Test
+    fun pairedBadgeNoLongerHardcodesMux() {
+        assertEquals("HD • %1\$s", enStrings["card_paired_badge"])
+        assertEquals("HD • %1\$s", idStrings["card_paired_badge"])
+    }
+
+    private fun resolveResFile(relativeResPath: String): File {
+        val candidates = listOf(
+            File("src/main/res/$relativeResPath"),
+            File("app/src/main/res/$relativeResPath")
+        )
+        val found = candidates.firstOrNull { it.exists() }
+        assertTrue(
+            "Could not locate $relativeResPath (checked ${candidates.map { it.absolutePath }})",
+            found != null
+        )
+        return found!!
+    }
+
+    private fun parseStrings(xmlFile: File): Map<String, String> {
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
+        val doc = factory.newDocumentBuilder().parse(xmlFile)
+        val nodes = doc.getElementsByTagName("string")
+        val result = LinkedHashMap<String, String>()
+        for (i in 0 until nodes.length) {
+            val element = nodes.item(i) as? Element ?: continue
+            val name = element.getAttribute("name").trim()
+            if (name.isEmpty()) continue
+            result[name] = element.textContent.orEmpty()
+        }
+        return result
+    }
+}

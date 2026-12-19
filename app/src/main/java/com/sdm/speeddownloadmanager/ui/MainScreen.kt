@@ -794,7 +794,6 @@ private fun FloatingNavTabItem(
                 if (badgeCount > 0) {
                     FloatingNavCountBadge(
                         count = badgeCount,
-                        isSelected = isSelected,
                         backdropColor = floatingNavBackdropColor(
                             primaryColor = primaryColor,
                             selectionProgress = clampedProgress,
@@ -863,21 +862,14 @@ private fun blendOver(overlay: Color, backdrop: Color): Color {
 @Composable
 private fun FloatingNavCountBadge(
     count: Int,
-    isSelected: Boolean,
     backdropColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isSelected) {
-        // High-contrast fill on the selected pill: the badge must never blend into the blue icon.
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.error
-    }
-    val contentColor = if (isSelected) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MaterialTheme.colorScheme.onError
-    }
+    // The selected pill paints a 16% primary highlight and tints the icon primary, so a
+    // primary-filled badge would blend into both. The error colour stays high-contrast in
+    // both selected and unselected states, keeping the count legible at a glance.
+    val containerColor = MaterialTheme.colorScheme.error
+    val contentColor = MaterialTheme.colorScheme.onError
     val pillShape = RoundedCornerShape(percent = 50)
 
     Box(

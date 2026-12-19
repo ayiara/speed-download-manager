@@ -15,8 +15,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -167,7 +165,6 @@ fun DownloadDetailSheet(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadDetailSheetContent(
     downloadId: Long,
@@ -327,9 +324,15 @@ private fun DownloadDetailSheetContent(
                 }
 
                 if (onRetryClick != null || onRefreshUrlClick != null) {
-                    FlowRow(
+                    // Primary CTA spans the width; the secondary actions share one row with equal
+                    // weight so `Smart Re-Auth` is never clipped by its neighbour's label length.
+                    val showSmartReAuth = onSmartReAuthClick != null && SmartReAuthAffordance.isEligible(
+                        sourcePageUrl = item.sourcePageUrl,
+                        mediaUrl = item.url,
+                        rawError = item.errorMessage
+                    )
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (onRetryClick != null) {
@@ -338,7 +341,9 @@ private fun DownloadDetailSheetContent(
                                     onDismiss()
                                     onRetryClick(item.id)
                                 },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                             ) {
@@ -350,54 +355,72 @@ private fun DownloadDetailSheetContent(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = stringResource(R.string.action_retry_download),
-                                    style = MaterialTheme.typography.labelLarge
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
-                        if (onRefreshUrlClick != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onRefreshUrlClick(item.id)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        if (onRefreshUrlClick != null || showSmartReAuth) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Link,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_refresh_link),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
+                                if (onRefreshUrlClick != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onRefreshUrlClick(item.id)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Link,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_refresh_link),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
 
-                        if (!item.sourcePageUrl.isNullOrBlank() && onSmartReAuthClick != null) {
-                            TextButton(
-                                onClick = {
-                                    onDismiss()
-                                    onSmartReAuthClick(item.id)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoFixHigh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_smart_reauth),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                if (showSmartReAuth) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onDismiss()
+                                            onSmartReAuthClick(item.id)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoFixHigh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = stringResource(R.string.action_smart_reauth),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

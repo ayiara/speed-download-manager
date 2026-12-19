@@ -13,6 +13,7 @@ import com.sdm.speeddownloadmanager.engine.extractor.MediaPageExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPresetSelector
 import com.sdm.speeddownloadmanager.engine.extractor.ResolvedDownloadPlan
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokPhotoModeDetector
 import com.sdm.speeddownloadmanager.engine.extractor.UnsupportedDeviceAbiException
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExecutionException
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
@@ -101,7 +102,8 @@ sealed interface ExtractorPhase {
     data class Error(
         val url: String,
         val message: String,
-        val canOpenInBrowser: Boolean = true
+        val canOpenInBrowser: Boolean = true,
+        val isTikTokPhotoMode: Boolean = false
     ) : ExtractorPhase
 }
 
@@ -188,6 +190,24 @@ class VideoExtractorViewModel(
         if (cleanUrl.isEmpty()) return
 
         cancelActiveWork()
+
+        if (TikTokPhotoModeDetector.isTikTokPhotoModeUrl(cleanUrl)) {
+            _uiState.update {
+                it.copy(
+                    isVisible = true,
+                    sourceUrl = cleanUrl,
+                    requestHeaders = headers,
+                    installState = installer.getStatus(),
+                    phase = ExtractorPhase.Error(
+                        url = cleanUrl,
+                        message = "",
+                        canOpenInBrowser = true,
+                        isTikTokPhotoMode = true
+                    )
+                )
+            }
+            return
+        }
 
         if (!isAbiSupportedProvider()) {
             _uiState.update {
@@ -650,12 +670,18 @@ class VideoExtractorViewModel(
                         if (error is UnsupportedDeviceAbiException) {
                             _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
                         } else {
+                            val rawMessage = formatUserFacingError(error)
+                            // A short TikTok link (vt./vm.) can redirect onto a /photo/ or /slide/
+                            // slideshow page, which yt-dlp reports as a raw "Unsupported URL" error.
+                            val redirectedToPhotoMode = looksLikeUnsupportedUrlMessage(rawMessage) &&
+                                TikTokPhotoModeDetector.isTikTokPhotoModeUrl(targetUrl)
                             _uiState.update {
                                 it.copy(
                                     phase = ExtractorPhase.Error(
                                         url = targetUrl,
-                                        message = formatUserFacingError(error),
-                                        canOpenInBrowser = true
+                                        message = if (redirectedToPhotoMode) "" else rawMessage,
+                                        canOpenInBrowser = true,
+                                        isTikTokPhotoMode = redirectedToPhotoMode
                                     )
                                 )
                             }
@@ -788,6 +814,7 @@ class VideoExtractorViewModel(
                         formatResolutionTag(plan.format.height, plan.format.fps)
                     }
                     val container = plan.ext.uppercase(Locale.US).ifBlank { "MP4" }
+                        .let(::sanitizeContainerTag)
                     val codec = if (isAudioOnly) {
                         formatShortAudioCodec(plan.format.acodec, plan.ext)
                     } else {
@@ -813,6 +840,7 @@ class VideoExtractorViewModel(
                 is ResolvedDownloadPlan.PairedStreams -> {
                     val resTag = formatResolutionTag(plan.videoFormat.height, plan.videoFormat.fps)
                     val container = plan.targetContainer.fileExtension.uppercase(Locale.US)
+                        .let(::sanitizeContainerTag)
                     val v = formatShortVideoCodec(plan.videoFormat.vcodec)
                     val a = formatShortAudioCodec(plan.audioFormat.acodec, plan.audioFormat.ext)
                     val codec = listOfNotNull(v, a).joinToString(" + ").takeIf { it.isNotEmpty() }
@@ -826,6 +854,21 @@ class VideoExtractorViewModel(
                         isPairedMux = true
                     )
                 }
+            }
+        }
+
+        /**
+         * The adaptive video+audio pipeline is an *internal* strategy: paired streams are
+         * downloaded separately and remuxed locally into a single container. That detail must
+         * never leak into a user-facing badge, so anything that resolves to a mux-style label
+         * falls back to the real container (`MP4` / `WebM`) or a neutral `VIDEO`.
+         */
+        internal fun sanitizeContainerTag(raw: String): String {
+            val tag = raw.trim().uppercase(Locale.US)
+            if (tag.isEmpty()) return "VIDEO"
+            return when {
+                tag.contains("MUX") || tag.contains("PAIR") || tag.contains("MERGE") -> "VIDEO"
+                else -> tag
             }
         }
 
@@ -912,6 +955,17 @@ class VideoExtractorViewModel(
 
                 else -> error.message?.takeIf { it.isNotBlank() } ?: "Could not extract video from this page"
             }
+        }
+
+        /**
+         * Recognises the raw "Unsupported URL"/"No suitable extractor" wording yt-dlp emits for
+         * slideshow pages so it can be replaced with a human-friendly explanation.
+         */
+        internal fun looksLikeUnsupportedUrlMessage(message: String): Boolean {
+            val lower = message.lowercase(Locale.ROOT)
+            return "unsupported url" in lower ||
+                "no suitable extractor" in lower ||
+                "is not a valid url" in lower
         }
 
         fun factory(

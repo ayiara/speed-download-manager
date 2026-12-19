@@ -6,6 +6,7 @@ import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -200,6 +201,90 @@ class YtDlpJsonParserAndPresetTest {
 
         val cap720 = MediaQualityPresetSelector.select(video, MediaQualityPreset.UP_TO_720P, apiLevel = 36)
         assertTrue("UP_TO_720P must resolve to SingleStream", cap720 is ResolvedDownloadPlan.SingleStream)
+    }
+
+    @Test
+    fun parseTikTokJson_withSetCookieAttributesInCookieHeader_stripsAttributes() {
+        // Real TikTok payloads echo a Set-Cookie-shaped string into the Cookie header:
+        // `ttwid=...; Domain=.tiktok.com; Path=/; Expires=...`. Feeding that to the CDN
+        // yields HTTP 403, so the parser must drop the attributes.
+        val video = YtDlpJsonParser.parseVideo(
+            """
+            {
+              "id": "7400112233445566778",
+              "title": "TikTok Set-Cookie Clip",
+              "webpage_url": "https://www.tiktok.com/@creator_handle/video/7400112233445566778",
+              "http_headers": {
+                "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                "Referer": "https://www.tiktok.com/",
+                "Cookie": "ttwid=abc; Domain=.tiktok.com; Path=/; Expires=1828681836; tt_csrf_token=J8H"
+              },
+              "formats": [
+                {
+                  "format_id": "h264_540p_0",
+                  "url": "https://v16-webapp-prime.tiktok.com/video/tos/useast2a/540p.mp4",
+                  "ext": "mp4",
+                  "vcodec": "h264",
+                  "acodec": "aac",
+                  "width": 540,
+                  "height": 960,
+                  "protocol": "https",
+                  "http_headers": {
+                    "User-Agent": "Mozilla/5.0 TikTok-Test/1.0",
+                    "Referer": "https://www.tiktok.com/",
+                    "Cookie": "ttwid=abc; Domain=.tiktok.com; Path=/; Expires=1828681836; tt_csrf_token=J8H"
+                  }
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val fmt = video.formats.single()
+        assertEquals("ttwid=abc; tt_csrf_token=J8H", fmt.httpHeaders["Cookie"])
+        assertEquals("ttwid=abc; tt_csrf_token=J8H", video.httpHeaders["Cookie"])
+
+        val plan = MediaQualityPresetSelector.select(
+            video = video,
+            preset = MediaQualityPreset.BEST_QUALITY,
+            apiLevel = 36
+        )
+        assertTrue(plan is ResolvedDownloadPlan.SingleStream)
+        plan as ResolvedDownloadPlan.SingleStream
+        assertEquals("ttwid=abc; tt_csrf_token=J8H", plan.headers["Cookie"])
+        val cookie = plan.headers["Cookie"].orEmpty()
+        assertFalse("Cookie header must not carry Domain= attribute", cookie.contains("Domain=", ignoreCase = true))
+        assertFalse("Cookie header must not carry Path= attribute", cookie.contains("Path=", ignoreCase = true))
+        assertFalse("Cookie header must not carry Expires= attribute", cookie.contains("Expires=", ignoreCase = true))
+    }
+
+    @Test
+    fun mergeHttpHeaders_dropsPageNavigationHeadersThatTriggerCdn403() {
+        // yt-dlp copies `Accept: text/html` / `Sec-Fetch-Mode: navigate` from the webpage
+        // response into the info dict's top-level http_headers. TikTok's CDN rejects a media
+        // request carrying them with HTTP 403, while genuine media headers must survive.
+        val merged = YtDlpJsonParser.mergeHttpHeaders(
+            base = mapOf(
+                "Accept" to "text/html,application/xhtml+xml,*/*;q=0.8",
+                "Accept-Language" to "en-us,en;q=0.5",
+                "Sec-Fetch-Mode" to "navigate",
+                "Upgrade-Insecure-Requests" to "1"
+            ),
+            override = mapOf(
+                "User-Agent" to "Mozilla/5.0 TikTok-Test/1.0",
+                "Referer" to "https://www.tiktok.com/",
+                "Cookie" to "ttwid=abc"
+            )
+        )
+
+        assertNull(merged["Accept"])
+        assertNull(merged["Accept-Language"])
+        assertNull(merged["Sec-Fetch-Mode"])
+        assertNull(merged["Upgrade-Insecure-Requests"])
+
+        assertEquals("Mozilla/5.0 TikTok-Test/1.0", merged["User-Agent"])
+        assertEquals("https://www.tiktok.com/", merged["Referer"])
+        assertEquals("ttwid=abc", merged["Cookie"])
     }
 
     @Test

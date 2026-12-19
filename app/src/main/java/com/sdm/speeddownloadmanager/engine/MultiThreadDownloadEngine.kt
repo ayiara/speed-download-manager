@@ -1106,7 +1106,10 @@ class MultiThreadDownloadEngine(
                         }
                         401, 404, 410 -> {
                             throw NonRetryableDownloadException(
-                                localizedString(R.string.error_server_rejected_link, response.code)
+                                buildHttpRejectionMessage(
+                                    response.code,
+                                    edgeDiagnosticSignature(response)
+                                )
                             )
                         }
                         else -> {
@@ -1160,8 +1163,17 @@ class MultiThreadDownloadEngine(
                                 }
                             }
                             401, 403, 404, 410 -> {
+                                // Diagnostics for CDN-side rejections: the response body is not logged
+                                // (it can echo the signed URL), but the edge signature identifies the
+                                // denial rule (e.g. Akamai `TCP_DENIED` + `cdn-cache=hit;type=static`).
+                                val edgeSignature = edgeDiagnosticSignature(response)
+                                AppLog.w(
+                                    DEBUG_TAG,
+                                    "Probe GET rejected HTTP ${response.code} for ${url.take(120)} | " +
+                                        edgeSignature
+                                )
                                 throw NonRetryableDownloadException(
-                                    localizedString(R.string.error_server_rejected_link, response.code)
+                                    buildHttpRejectionMessage(response.code, edgeSignature)
                                 )
                             }
                             else -> {
@@ -1693,19 +1705,89 @@ class MultiThreadDownloadEngine(
         return plainMatch?.groupValues?.get(1)?.trim()
     }
 
+    /**
+     * Applies the session headers captured by the extractor (`Cookie`, `Referer`, `User-Agent`)
+     * to every probe, redirect-follow and chunk request. One helper is used for all three so the
+     * session is identical end to end: dropping it on a single hop is exactly what makes a
+     * TikTok CDN answer HTTP 403 for `v16-webapp-prime.tiktok.com`.
+     *
+     * `User-Agent` is resolved from three sources, in order of trust:
+     * 1. the dedicated `userAgent` column,
+     * 2. a `User-Agent` entry inside `customHeaders` (legacy rows written before that column
+     *    existed - the value yt-dlp actually sent),
+     * 3. the generic browser UA as a last resort.
+     */
+    /**
+     * Resolves the `User-Agent` that must be used for every request of a task, in order of
+     * trust: the dedicated `userAgent` column, then a `User-Agent` entry inside [customHeaders]
+     * (legacy rows written before that column existed - the value yt-dlp actually sent), then
+     * the generic browser UA as a last resort.
+     *
+     * Falling back to the generic UA is what makes a TikTok CDN answer HTTP 403 for
+     * `v16-webapp-prime.tiktok.com`: the signed URL is bound to the UA of the session that
+     * produced it.
+     */
+    internal fun resolveSessionUserAgent(
+        userAgent: String?,
+        customHeaders: Map<String, String> = emptyMap()
+    ): String? {
+        return sanitizeHeaderValue(userAgent)
+            ?: customHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.let { sanitizeHeaderValue(it.value) }
+    }
+
     private fun Request.Builder.applySessionHeaders(
         cookie: String?,
         referer: String?,
         userAgent: String?,
         customHeaders: Map<String, String> = emptyMap()
     ): Request.Builder {
-        val sanitizedUserAgent = sanitizeHeaderValue(userAgent)
+        val sanitizedUserAgent = resolveSessionUserAgent(userAgent, customHeaders)
             ?: BrowserUserAgentProvider.getMobileUserAgent(context)
         header("User-Agent", sanitizedUserAgent)
         sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
         sanitizeHeaderValue(referer)?.let { header("Referer", it) }
         CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
+    }
+
+    /**
+     * Builds the user-facing rejection message for an HTTP 401/403/404/410 response.
+     *
+     * When the response carries a CDN edge denial signature (Akamai `TCP_DENIED`,
+     * `cdn-cache=hit;type=static`, Cloudflare `cf-ray`, ...), that signature is appended to the
+     * message so [com.sdm.speeddownloadmanager.ui.DownloadErrorFormatter] can surface the
+     * accurate "CDN blocked this network" guidance instead of advising a useless link refresh.
+     */
+    /**
+     * Collects the CDN edge-denial header signature of a rejected response
+     * (Akamai `TCP_DENIED` / `x-tt-trace-tag`, Cloudflare `cf-ray`, ...).
+     *
+     * Only header *names and short values* are recorded - the response body is never read,
+     * since it can echo the signed URL.
+     */
+    private fun edgeDiagnosticSignature(response: Response): String =
+        response.headers
+            .filter {
+                it.first.equals("server", true) ||
+                    it.first.equals("x-cache", true) ||
+                    it.first.equals("x-tt-trace-tag", true) ||
+                    it.first.equals("x-akamai-request-id", true) ||
+                    it.first.equals("cf-ray", true)
+            }
+            .joinToString("; ") { "${it.first}=${it.second}" }
+
+    private fun buildHttpRejectionMessage(code: Int, edgeSignature: String): String {
+        val base = localizedString(R.string.error_server_rejected_link, code)
+        if (edgeSignature.isBlank()) return base
+        val lower = edgeSignature.lowercase()
+        val isEdgeDenial = lower.contains("tcp_denied") ||
+            lower.contains("akamaighost") ||
+            lower.contains("akamai-request-id") ||
+            lower.contains("cdn-cache=hit") ||
+            lower.contains("cf-ray")
+        return if (isEdgeDenial) "$base [$edgeSignature]" else base
     }
 
     private data class PreparedDownload(

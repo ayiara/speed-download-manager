@@ -347,6 +347,100 @@ class VideoExtractorViewModelTest {
     }
 
     @Test
+    fun tiktokPhotoModeUrl_showsFriendlyErrorWithoutSpawningLookup() = runTest(testDispatcher) {
+        val installer = FakeMediaExtractorInstaller(
+            YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+        )
+        val extractor = FakeMediaPageExtractor()
+        val vm = VideoExtractorViewModel(
+            installer = installer,
+            extractor = extractor,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+
+        vm.openForUrl("https://www.tiktok.com/@creator/photo/7345678901234567890")
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isVisible)
+        val phase = vm.uiState.value.phase
+        assertTrue("Expected Error phase, got $phase", phase is ExtractorPhase.Error)
+        phase as ExtractorPhase.Error
+        assertTrue("Photo mode must be flagged", phase.isTikTokPhotoMode)
+        assertTrue("Browser fallback must remain available", phase.canOpenInBrowser)
+        assertTrue(
+            "Photo mode must not spam yt-dlp with a doomed lookup",
+            extractor.extractPageCalls.isEmpty()
+        )
+    }
+
+    @Test
+    fun tiktokSlideUrl_alsoTriggersPhotoModeError() = runTest(testDispatcher) {
+        val vm = VideoExtractorViewModel(
+            installer = FakeMediaExtractorInstaller(
+                YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+            ),
+            extractor = FakeMediaPageExtractor(),
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+
+        vm.openForUrl("https://www.tiktok.com/@creator/slide/7345678901234567890")
+        advanceUntilIdle()
+
+        val phase = vm.uiState.value.phase as ExtractorPhase.Error
+        assertTrue(phase.isTikTokPhotoMode)
+        assertTrue(phase.canOpenInBrowser)
+    }
+
+    @Test
+    fun tiktokShortLinkRedirectingToPhotoPath_replacesRawUnsupportedUrlMessage() = runTest(testDispatcher) {
+        val extractor = FakeMediaPageExtractor().apply {
+            nextPageResult = Result.failure(
+                YtDlpExecutionException(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = "ERROR: Unsupported URL: https://www.tiktok.com/@creator/photo/7345678901234567890",
+                    message = "ERROR: Unsupported URL"
+                )
+            )
+        }
+        val vm = VideoExtractorViewModel(
+            installer = FakeMediaExtractorInstaller(
+                YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+            ),
+            extractor = extractor,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+
+        vm.openForUrl("https://www.tiktok.com/@creator/photo/7345678901234567890")
+        advanceUntilIdle()
+
+        val phase = vm.uiState.value.phase as ExtractorPhase.Error
+        assertTrue(phase.isTikTokPhotoMode)
+        assertTrue("Raw message should be replaced by friendly copy", phase.message.isBlank())
+        assertTrue(phase.canOpenInBrowser)
+    }
+
+    @Test
+    fun looksLikeUnsupportedUrlMessage_matchesTypicalYtDlpWording() {
+        assertTrue(
+            VideoExtractorViewModel.looksLikeUnsupportedUrlMessage(
+                "ERROR: Unsupported URL: https://www.tiktok.com/@u/photo/1"
+            )
+        )
+        assertTrue(
+            VideoExtractorViewModel.looksLikeUnsupportedUrlMessage(
+                "ERROR: No suitable extractor found"
+            )
+        )
+        assertFalse(
+            VideoExtractorViewModel.looksLikeUnsupportedUrlMessage("ERROR: Video unavailable")
+        )
+    }
+
+    @Test
     fun prewarmWorker_onlyRunsWhenAbiSupportedAndYtDlpReady() = runTest(testDispatcher) {
         val notInstalled = FakeMediaExtractorInstaller(YtDlpInstallState.NotInstalled)
         val extractor1 = FakeMediaPageExtractor()
