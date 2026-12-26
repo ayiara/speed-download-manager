@@ -18,10 +18,12 @@ import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.DynamicOkHttpClientProvider
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.SegmentWorkStealingScheduler
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
 import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
+import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.engine.media.FastStreamRemuxer
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
@@ -34,6 +36,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -673,32 +676,41 @@ class DashDownloadEngine(
             attempt++
             val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.tmp")
             var writtenThisAttempt = 0L
+            var retryDelayOverrideMs: Long? = null
+            var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
 
             try {
                 if (tempFile.exists()) tempFile.delete()
                 val reqBuilder = Request.Builder()
                     .url(url)
                     .get()
+                    .header("Accept-Encoding", "identity")
+                    .header("Cache-Control", "no-cache")
                     .header(
                         "User-Agent",
-                        userAgent?.trim()?.takeIf { it.isNotEmpty() }
-                            ?: BrowserUserAgentProvider.getMobileUserAgent()
+                        MultiThreadDownloadEngine.sanitizeHeaderValue(userAgent)
+                            ?: BrowserUserAgentProvider.getMobileUserAgent(context)
                     )
-                cookie?.trim()?.takeIf { it.isNotEmpty() }?.let { reqBuilder.header("Cookie", it) }
-                referer?.trim()?.takeIf { it.isNotEmpty() }?.let { reqBuilder.header("Referer", it) }
+                MultiThreadDownloadEngine.sanitizeHeaderValue(cookie)?.let { reqBuilder.header("Cookie", it) }
+                MultiThreadDownloadEngine.sanitizeHeaderValue(referer)?.let { reqBuilder.header("Referer", it) }
                 CustomHeadersParser.applyToRequestBuilder(
                     reqBuilder,
                     customHeaders,
                     skipProtectedHeaders = true
                 )
-                if (byteRangeOffset != null && byteRangeLength != null && byteRangeLength > 0L) {
+                val requestingRange = byteRangeOffset != null && byteRangeLength != null && byteRangeLength > 0L
+                if (requestingRange) {
                     val endByte = byteRangeOffset + byteRangeLength - 1L
                     reqBuilder.header("Range", "bytes=$byteRangeOffset-$endByte")
                 }
 
                 val call = sessionClient.newCall(reqBuilder.build())
+                cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
+                    if (cause != null) call.cancel()
+                }
                 val response = call.execute()
                 response.use { res ->
+                    currentCoroutineContext().ensureActive()
                     if (!res.isSuccessful && res.code != 206) {
                         val httpMsg = localizedString(
                             R.string.error_dash_segment_http,
@@ -708,7 +720,26 @@ class DashDownloadEngine(
                         if (res.code == 401 || res.code == 403 || res.code == 404 || res.code == 410) {
                             throw NonRetryableDownloadException(httpMsg)
                         }
+                        if (res.code == 429 || res.code == 503) {
+                            retryDelayOverrideMs = HlsDownloadEngine.parseRetryAfterMs(res.header("Retry-After"))
+                                ?.coerceIn(MIN_RATE_LIMIT_RETRY_MS, MAX_RATE_LIMIT_RETRY_MS)
+                                ?: (RATE_LIMIT_FALLBACK_DELAY_MS * attempt)
+                                    .coerceAtMost(MAX_RATE_LIMIT_RETRY_MS)
+                        }
                         throw IOException(httpMsg)
+                    }
+
+                    // If we requested a byte range and the server ignored it with HTTP 200,
+                    // reject unless Content-Length matches the exact slice size to avoid
+                    // writing the entire media file into a single segment.
+                    if (requestingRange && res.code == 200) {
+                        val contentLength = res.header("Content-Length")?.toLongOrNull()
+                        if (contentLength != byteRangeLength) {
+                            call.cancel()
+                            throw NonRetryableDownloadException(
+                                localizedString(R.string.error_dash_segment_http, segmentIndexForError, 200)
+                            )
+                        }
                     }
 
                     val body = res.body ?: throw IOException(
@@ -779,8 +810,10 @@ class DashDownloadEngine(
                 StorageSpaceGuard.rethrowIfNoSpace(context, e)
                 lastError = e
                 if (attempt < MAX_SEGMENT_RETRIES) {
-                    delay(RETRY_BASE_DELAY_MS * attempt)
+                    delay(retryDelayOverrideMs ?: (RETRY_BASE_DELAY_MS * attempt))
                 }
+            } finally {
+                cancelHandle?.dispose()
             }
         }
 
@@ -812,5 +845,8 @@ class DashDownloadEngine(
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val MAX_SEGMENT_RETRIES = 3
         private const val RETRY_BASE_DELAY_MS = 400L
+        private const val MIN_RATE_LIMIT_RETRY_MS = 1_000L
+        private const val RATE_LIMIT_FALLBACK_DELAY_MS = 2_000L
+        private const val MAX_RATE_LIMIT_RETRY_MS = 30_000L
     }
 }

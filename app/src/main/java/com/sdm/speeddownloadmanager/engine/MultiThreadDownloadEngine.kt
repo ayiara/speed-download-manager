@@ -11,6 +11,7 @@ import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -59,7 +60,11 @@ data class DownloadProgressSnapshot(
 
 class NonRetryableDownloadException(message: String) : IOException(message)
 
-class ConnectionLimitException(message: String, cause: Throwable? = null) : IOException(message, cause)
+class ConnectionLimitException(
+    message: String,
+    cause: Throwable? = null,
+    val retryAfterMs: Long? = null
+) : IOException(message, cause)
 
 private class RangeAccessDeniedException(message: String) : IOException(message)
 
@@ -870,6 +875,12 @@ class MultiThreadDownloadEngine(
         val resolvedFileName = resolveFinalFileName(task, probe.suggestedFileName)
         val resolvedMimeType = probe.mimeType ?: task.mimeType
 
+        if (isUnexpectedHtmlResponse(task.url, resolvedFileName, probe.mimeType)) {
+            throw NonRetryableDownloadException(
+                localizedString(R.string.error_unexpected_html_response)
+            )
+        }
+
         val tempFile = fileExporter.createDirectStagingFile(context, task.id)
         // Reclaimable space from previous temp / legacy part files of this task before StatFs check
         if (existingTempFile != null && existingTempFile.exists()) {
@@ -1302,7 +1313,14 @@ class MultiThreadDownloadEngine(
                 }
 
                 val lastWorker = isLastWorker()
-                val backoffMs = if (lastWorker) {
+                val serverRetryAfterMs = (e as? ConnectionLimitException)?.retryAfterMs
+                    ?.coerceIn(MIN_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS)
+                val backoffMs = if (serverRetryAfterMs != null) {
+                    if (isConnLimit) {
+                        sessionClient.connectionPool.evictAll()
+                    }
+                    serverRetryAfterMs
+                } else if (lastWorker) {
                     sessionClient.connectionPool.evictAll()
                     val delayIndex = (attempt - 1).coerceIn(0, LAST_WORKER_RETRY_DELAYS_MS.lastIndex)
                     LAST_WORKER_RETRY_DELAYS_MS[delayIndex]
@@ -1653,7 +1671,8 @@ class MultiThreadDownloadEngine(
             }
             code == 429 || code == 503 -> {
                 throw ConnectionLimitException(
-                    localizedString(R.string.error_chunk_connection_limit, code, chunkIndex + 1)
+                    message = localizedString(R.string.error_chunk_connection_limit, code, chunkIndex + 1),
+                    retryAfterMs = HlsDownloadEngine.parseRetryAfterMs(response.header("Retry-After"))
                 )
             }
             else -> {
@@ -1693,7 +1712,7 @@ class MultiThreadDownloadEngine(
     private fun parseFileNameFromContentDisposition(header: String?): String? {
         if (header.isNullOrBlank()) return null
 
-        val utf8Match = Regex("filename\\*\\s*=\\s*UTF-8''([^;\\r\\n]+)", RegexOption.IGNORE_CASE)
+        val utf8Match = Regex("filename\\*\\s*=\\s*UTF-8'[^']*'([^;\\r\\n]+)", RegexOption.IGNORE_CASE)
             .find(header)
         if (utf8Match != null) {
             val encoded = utf8Match.groupValues[1].trim().trim('"')
@@ -1774,6 +1793,7 @@ class MultiThreadDownloadEngine(
                     it.first.equals("x-cache", true) ||
                     it.first.equals("x-tt-trace-tag", true) ||
                     it.first.equals("x-akamai-request-id", true) ||
+                    it.first.equals("cf-mitigated", true) ||
                     it.first.equals("cf-ray", true)
             }
             .joinToString("; ") { "${it.first}=${it.second}" }
@@ -1782,11 +1802,13 @@ class MultiThreadDownloadEngine(
         val base = localizedString(R.string.error_server_rejected_link, code)
         if (edgeSignature.isBlank()) return base
         val lower = edgeSignature.lowercase()
+        // Bare `cf-ray` is present on virtually every Cloudflare response (including normal 401/403
+        // expired signed URLs and 404s); only treat `cf-mitigated` (challenge/block) as a CDN block.
         val isEdgeDenial = lower.contains("tcp_denied") ||
             lower.contains("akamaighost") ||
             lower.contains("akamai-request-id") ||
             lower.contains("cdn-cache=hit") ||
-            lower.contains("cf-ray")
+            lower.contains("cf-mitigated")
         return if (isEdgeDenial) "$base [$edgeSignature]" else base
     }
 
@@ -1817,6 +1839,32 @@ class MultiThreadDownloadEngine(
             }.trim()
             return cleaned.takeIf { it.isNotEmpty() }
         }
+
+        internal fun isUnexpectedHtmlResponse(
+            url: String,
+            fileName: String?,
+            mimeType: String?
+        ): Boolean {
+            val normalizedMime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            if (normalizedMime != "text/html" && normalizedMime != "application/xhtml+xml") {
+                return false
+            }
+            val candidateName = fileName?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+            val extension = candidateName.substringAfterLast('.', missingDelimiterValue = "")
+                .lowercase()
+            return extension in NON_HTML_TARGET_EXTENSIONS
+        }
+
+        private val NON_HTML_TARGET_EXTENSIONS = setOf(
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz",
+            "mp4", "mkv", "webm", "avi", "mov", "m4v", "ts",
+            "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac",
+            "apk", "aab", "apks", "xapk", "exe", "msi", "dmg", "deb", "rpm", "iso", "img", "bin",
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub",
+            "srt", "vtt", "ass",
+            "jpg", "jpeg", "png", "webp", "gif", "bmp"
+        )
         private const val DEBUG_TAG = "SDM_DEBUG"
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val PROGRESS_FLUSH_BYTE_THRESHOLD = 256L * 1024L // 256 KB
@@ -1824,6 +1872,8 @@ class MultiThreadDownloadEngine(
         private const val RAMP_UP_INTERVAL_MS = 600L
         private const val SCALE_DOWN_SHORT_RETRIES = 1
         private const val RETRY_BASE_DELAY_MS = 1000L
+        private const val MIN_RETRY_AFTER_MS = 1_000L
+        private const val MAX_RETRY_AFTER_MS = 30_000L
         private const val WORK_STEAL_MIN_REMAINING_BYTES = 2L * 1024L * 1024L // 2 MB
         private const val MAX_TOTAL_CHUNKS = 64
         private val LAST_WORKER_RETRY_DELAYS_MS = longArrayOf(3_000L, 6_000L, 12_000L)

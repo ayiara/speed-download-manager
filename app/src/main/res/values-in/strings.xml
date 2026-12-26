@@ -70,9 +70,9 @@
     <string name="card_connecting">Menghubungkan…</string>
     <string name="card_loading_segments">Memuat segmen • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segmen • %3$s</string>
-    <string name="card_threads_active">%1$d/%2$d thread aktif</string>
-    <string name="card_threads_count">%1$d thread</string>
-    <string name="card_remux_mp4">Remux MP4</string>
+    <string name="card_threads_active">%1$d/%2$d koneksi aktif</string>
+    <string name="card_threads_count">%1$d koneksi</string>
+    <string name="card_remux_mp4">Menyusun video MP4</string>
     <string name="card_zip_entry_badge">Isi ZIP</string>
 
     <string name="action_pause">Jeda</string>
@@ -104,14 +104,14 @@
 
     <!-- Add Download Dialog -->
     <string name="dialog_add_title">Tambah unduhan</string>
-    <string name="dialog_add_session_hint">Header sesi browser (Cookie/Referer) aktif untuk tautan ini.</string>
+    <string name="dialog_add_session_hint">Sesi login browser terhubung otomatis untuk tautan ini.</string>
     <string name="dialog_add_url_label">URL unduhan</string>
     <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
-    <string name="dialog_add_hls_detected">Playlist HLS (.m3u8) terdeteksi. Pilihan kualitas akan dimuat saat Anda menekan Unduh.</string>
+    <string name="dialog_add_hls_detected">Video streaming terdeteksi. Pilihan kualitas akan tampil setelah ini.</string>
     <string name="dialog_add_clipboard_detected">URL terdeteksi otomatis dari papan klip</string>
     <string name="dialog_add_filename_label">Nama file (opsional)</string>
     <string name="dialog_add_filename_auto">Otomatis dari URL atau server</string>
-    <string name="dialog_add_threads_label">Jumlah thread</string>
+    <string name="dialog_add_threads_label">Koneksi paralel</string>
     <string name="dialog_add_threads_value">%1$d koneksi</string>
     <string name="dialog_add_threads_helper">Otomatis menyesuaikan jika server membatasi koneksi paralel.</string>
     <string name="error_invalid_url">Masukkan URL http:// atau https:// yang valid</string>
@@ -163,10 +163,10 @@
     <string name="hls_session_hint">Cookie/Referer browser diteruskan ke playlist &amp; segmen.</string>
     <string name="hls_variants_available">Tersedia %1$d pilihan kualitas</string>
     <string name="hls_duration_suffix"> • Durasi %1$s</string>
-    <string name="hls_vod_summary_title">Ringkasan stream VOD</string>
+    <string name="hls_vod_summary_title">Info video</string>
     <string name="hls_vod_summary_body">%1$d segmen • Durasi %2$s%3$s</string>
     <string name="hls_output_filename_label">Nama file output (.mp4)</string>
-    <string name="hls_threads_helper">Segmen diunduh paralel lalu digabung menjadi MP4 tanpa re-encoding.</string>
+    <string name="hls_threads_helper">Bagian video diunduh bersamaan lalu disatukan otomatis menjadi MP4.</string>
     <string name="hls_checking">Memeriksa…</string>
     <string name="hls_download_mp4">Unduh MP4</string>
     <string name="hls_standard_quality">Kualitas standar</string>
@@ -238,15 +238,15 @@
     <string name="segment_map_single_part">1 bagian</string>
 
     <!-- Checksum Verifier -->
-    <string name="checksum_title">Verifikasi checksum (SHA-256 / MD5)</string>
+    <string name="checksum_title">Cek keaslian file (lanjutan)</string>
     <string name="checksum_compute_button">Hitung hash</string>
     <string name="checksum_computing">Menghitung hash…</string>
     <string name="checksum_sha256_label">SHA-256</string>
     <string name="checksum_md5_label">MD5</string>
     <string name="checksum_compare_label">Tempel hash pembanding (opsional)</string>
     <string name="checksum_compare_placeholder">String hex SHA-256 atau MD5</string>
-    <string name="checksum_verified">Cocok (Verified)</string>
-    <string name="checksum_mismatch">Tidak cocok (Mismatch)</string>
+    <string name="checksum_verified">Cocok</string>
+    <string name="checksum_mismatch">Tidak cocok</string>
     <string name="checksum_copied">Hash disalin ke papan klip</string>
     <string name="checksum_error">Gagal membaca file untuk menghitung hash.</string>
 
@@ -308,6 +308,8 @@
     <string name="detected_count_subtitle">%1$d file siap diunduh di halaman ini</string>
     <string name="detected_empty_title">Belum ada media terdeteksi</string>
     <string name="detected_empty_body">Putar video/audio atau buka halaman yang memuat file unduhan agar sniffer menangkap tautannya secara otomatis.</string>
+    <string name="detected_empty_encrypted_tip">Beberapa player sematan memakai stream terenkripsi yang tidak bisa ditangkap langsung. Jika situs menyediakan pilihan server video lain, coba ganti server terlebih dahulu.</string>
+    <string name="detected_empty_try_extract">Coba analisis halaman</string>
     <string name="detected_checking_size">Memeriksa ukuran…</string>
     <string name="detected_hls_badge">Video HLS</string>
     <string name="detected_hls_audio_badge">Audio HLS</string>
@@ -407,12 +409,12 @@
     <string name="browser_web_dark_off">Mode gelap web dinonaktifkan</string>
     <string name="browser_private_session_cleared">Data sesi privat dibersihkan</string>
     <string name="browser_private_new_tab_title">Tab privat</string>
-    <string name="browser_private_new_tab_desc">Riwayat tidak dicatat. Cookie profil terpisah &amp; penyimpanan web dibersihkan otomatis saat semua tab privat ditutup.</string>
+    <string name="browser_private_new_tab_desc">Riwayat &amp; data login dibersihkan otomatis saat semua tab privat ditutup.</string>
     <string name="browser_private_new_tab_desc_limited">Riwayat tidak dicatat dan penyimpanan web dimatikan. Versi WebView perangkat ini belum mendukung profil cookie terpisah; sesi tab normal tetap aman.</string>
     <string name="browser_renderer_crashed_title">Halaman terhenti tak terduga</string>
-    <string name="browser_renderer_crashed_subtitle">Renderer halaman web terhenti atau kehabisan memori. Unduhan aktif Anda tetap berjalan aman.</string>
+    <string name="browser_renderer_crashed_subtitle">Halaman web berhenti merespons. Unduhan aktif Anda tetap aman.</string>
     <string name="browser_renderer_crashed_reload">Muat ulang halaman</string>
-    <string name="browser_renderer_crashed_snackbar">Renderer tab terhenti. Ketuk Muat ulang untuk memulihkan.</string>
+    <string name="browser_renderer_crashed_snackbar">Halaman berhenti merespons. Ketuk Muat ulang untuk memulihkan.</string>
     <string name="browser_tabs_segment_normal">Tab normal (%1$d)</string>
     <string name="browser_tabs_segment_private">Tab privat (%1$d)</string>
     <string name="browser_no_normal_tabs">Tidak ada tab normal terbuka</string>
@@ -747,6 +749,8 @@
     <string name="error_invalid_byte_range">Rentang byte tidak valid di server (HTTP 416). File sumber mungkin telah berubah.</string>
     <string name="error_chunk_connection_limit">Server membatasi koneksi sementara (HTTP %1$d) pada bagian #%2$d</string>
     <string name="error_chunk_http">Kesalahan HTTP %1$d saat mengunduh bagian #%2$d</string>
+    <string name="error_unexpected_html_response">Server mengembalikan halaman web (text/html), bukan file yang diminta. Buka tautan di Speed Browser atau perbarui tautan.</string>
+    <string name="download_error_html">Server mengembalikan halaman web, bukan file (misalnya halaman login atau verifikasi). Buka di Speed Browser lalu coba lagi.</string>
 
     <!-- HLS Download Engine Errors -->
     <string name="error_hls_task_not_found">Tugas unduhan HLS #%1$d tidak ditemukan</string>
@@ -878,9 +882,9 @@
     <string name="settings_backup_restore_failed">Gagal menerapkan cadangan.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
-    <string name="dialog_add_advanced_headers">Lanjutan (Header Kustom)</string>
+    <string name="dialog_add_advanced_headers">Opsi lanjutan</string>
     <string name="dialog_add_headers_count">%1$d dikonfigurasi</string>
-    <string name="dialog_add_headers_hint">Header HTTP opsional yang dikirim pada unduhan ini (mis. Referer, Cookie, Authorization).</string>
+    <string name="dialog_add_headers_hint">Header permintaan kustom opsional (untuk pengguna lanjutan).</string>
     <string name="dialog_add_header_name_label">Nama header</string>
     <string name="dialog_add_header_value_label">Nilai</string>
     <string name="dialog_add_header_add">Tambah header</string>
@@ -968,7 +972,7 @@
     <string name="settings_adblock_refresh_all_done">%1$d daftar diperbarui (%2$d aturan kustom aktif)</string>
     <string name="settings_adblock_refresh_all_partial">%1$d daftar diperbarui, %2$d gagal</string>
     <string name="settings_adblock_manual_section">Aturan Kustom Manual</string>
-    <string name="settings_adblock_manual_hint">Mendukung ||ads.example.com^, @@||safe.example.com^, 0.0.0.0 tracker.com, atau domain.com</string>
+    <string name="settings_adblock_manual_hint">Masukkan alamat situs iklan untuk diblokir atau diizinkan (lanjutan).</string>
     <string name="settings_adblock_manual_placeholder">||ads.example.com^ atau @@||safe.example.com^</string>
     <string name="settings_adblock_manual_empty">Belum ada aturan manual.</string>
     <string name="settings_adblock_manual_badge_allow">IZINKAN</string>
@@ -997,13 +1001,13 @@
     <string name="msg_subtitle_srt_failed">Gagal mengonversi subtitel: %1$s</string>
     <string name="msg_subtitle_empty_cues">Tidak ditemukan teks subtitel valid di file.</string>
 
-    <string name="dialog_add_dash_detected">Stream MPEG-DASH (.mpd) terdeteksi. Pemilih kualitas &amp; trek akan dibuka.</string>
+    <string name="dialog_add_dash_detected">Video HD terdeteksi. Anda bisa memilih kualitas &amp; audio.</string>
     <string name="detail_type_dash">Stream MPEG-DASH</string>
     <string name="detail_resume_dash">Didukung (lanjut per segmen)</string>
     <string name="msg_dash_added_to_queue">Stream DASH ditambahkan ke antrean unduhan</string>
 
     <string name="dash_loading_title">Memeriksa stream DASH</string>
-    <string name="dash_loading_body">Membaca manifes MPD, kualitas video, trek audio, dan status DRM…</string>
+    <string name="dash_loading_body">Memeriksa kualitas video dan pilihan audio yang tersedia…</string>
     <string name="dash_error_title">Gagal membaca stream DASH</string>
     <string name="dash_drm_unsupported_title">Stream dilindungi DRM</string>
     <string name="dash_live_unsupported_title">Stream DASH langsung tidak didukung</string>

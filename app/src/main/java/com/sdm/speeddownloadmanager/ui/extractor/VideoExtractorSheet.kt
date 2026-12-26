@@ -1170,7 +1170,8 @@ private fun PlaylistReadySection(
         ) {
             items(
                 items = phase.items,
-                key = { "${it.index}_${it.id}" }
+                key = { "${it.index}_${it.id}" },
+                contentType = { "playlist_item" }
             ) { item ->
                 val isSelected = item.id in phase.selectedIds
                 PlaylistItemRow(
@@ -1182,7 +1183,10 @@ private fun PlaylistReadySection(
             }
 
             if (phase.hasMore) {
-                item(key = "playlist_load_more") {
+                item(
+                    key = "playlist_load_more",
+                    contentType = "playlist_load_more"
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1720,13 +1724,43 @@ internal fun formatDurationSec(totalSeconds: Long): String {
 }
 
 private object ExtractorThumbnailCache {
-    private val cache = object : LruCache<String, ImageBitmap>(24) {}
+    private const val MAX_CACHE_BYTES = 6 * 1024 * 1024 // 6 MiB budget
+
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            return (value.width * value.height * 4).coerceAtLeast(1)
+        }
+    }
 
     fun get(url: String): ImageBitmap? = synchronized(cache) { cache.get(url) }
 
     fun put(url: String, bitmap: ImageBitmap) {
         synchronized(cache) { cache.put(url, bitmap) }
     }
+}
+
+private fun decodeSampledThumbnail(
+    bytes: ByteArray,
+    maxWidthPx: Int = 512,
+    maxHeightPx: Int = 288
+): ImageBitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val srcWidth = bounds.outWidth
+    val srcHeight = bounds.outHeight
+    if (srcWidth <= 0 || srcHeight <= 0) return null
+
+    var sampleSize = 1
+    val halfWidth = srcWidth / 2
+    val halfHeight = srcHeight / 2
+    while ((halfWidth / sampleSize) >= maxWidthPx && (halfHeight / sampleSize) >= maxHeightPx) {
+        sampleSize *= 2
+    }
+
+    val decodeOpts = BitmapFactory.Options().apply {
+        inSampleSize = sampleSize.coerceAtLeast(1)
+    }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
 }
 
 @Composable
@@ -1753,7 +1787,7 @@ private fun AsyncThumbnailImage(
                     if (!response.isSuccessful) return@use null
                     val bytes = response.body?.bytes() ?: return@use null
                     if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@use null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                    decodeSampledThumbnail(bytes)
                 }
             }.getOrNull()
         }

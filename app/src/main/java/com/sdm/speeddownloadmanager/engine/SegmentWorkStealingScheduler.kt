@@ -167,6 +167,48 @@ class SegmentWorkStealingScheduler<T>(
         }
     }
 
+    /**
+     * Replaces every still-queued work item with its updated form, keeping partition order intact.
+     *
+     * Used by long-running HLS downloads: mid-stream HTTP 401/403 usually means the signed
+     * segment URLs in the media playlist have expired, so the coordinator re-resolves the playlist
+     * and then rebinds the remaining queued segments to their fresh URLs without restarting the
+     * already-completed portion of the download.
+     *
+     * @return number of queued items that were actually rebound.
+     */
+    fun rebindPending(transform: (T) -> T): Int = synchronized(lock) {
+        var rebound = 0
+        for (partition in partitions) {
+            if (partition.pending.isEmpty()) continue
+            val updated = ArrayDeque<T>(partition.pending.size)
+            for (item in partition.pending) {
+                val next = transform(item)
+                if (next !== item) rebound++
+                updated.addLast(next)
+            }
+            partition.pending.clear()
+            partition.pending.addAll(updated)
+        }
+        rebound
+    }
+
+    /**
+     * Returns an in-flight item to its partition queue, replacing it with [updated] first.
+     *
+     * Used when the item itself had to change while the worker held it (e.g. its segment URL was
+     * re-signed after a mid-stream HTTP 403), so the retry does not re-issue the rejected URL.
+     */
+    fun requeueUpdated(claimed: ClaimedWorkItem<T>, updated: T) = synchronized(lock) {
+        val partition = partitions.getOrNull(claimed.partitionIndex) ?: return@synchronized
+        partition.inFlightCount = (partition.inFlightCount - 1).coerceAtLeast(0)
+        if (claimed.stolenFromOtherPartition) {
+            partition.pending.addLast(updated)
+        } else {
+            partition.pending.addFirst(updated)
+        }
+    }
+
     fun snapshotThreadBlocks(): List<ThreadBlockProgress> = synchronized(lock) {
         partitions.map { partition ->
             val total = partition.totalCount

@@ -166,7 +166,7 @@ class DownloadErrorFormatterTest {
             "HTTP 403 with x-cache: TCP_DENIED",
             "403 Forbidden (server: AkamaiGHost)",
             "Access Denied. Reference #18.f5c32617.1797579118.3bb0d32e",
-            "403 cf-ray: 8a1b2c3d4e5f-LAX",
+            "403 cf-mitigated: challenge",
             "cdn-blocked: HTTP 403"
         )
 
@@ -200,6 +200,38 @@ class DownloadErrorFormatterTest {
             "Indonesian copy must not advise Perbarui tautan: $msg",
             msg.contains("Perbarui tautan", ignoreCase = true)
         )
+    }
+
+    @Test
+    fun plainHttp403And404WithCloudflareCfRay_doNotMisclassifyAsCdnBlocked() {
+        val cf403 = DownloadErrorFormatter.format(
+            enContext,
+            "Server rejected link (HTTP 403) [cf-ray=8a1b2c3d4e5f-LAX]"
+        )
+        assertEquals(DownloadErrorCategory.AUTH_OR_EXPIRED, cf403.category)
+
+        val cf404 = DownloadErrorFormatter.format(
+            enContext,
+            "Server returned HTTP 404 [cf-ray=8a1b2c3d4e5f-LAX]"
+        )
+        assertEquals(DownloadErrorCategory.NOT_FOUND, cf404.category)
+    }
+
+    @Test
+    fun unexpectedHtmlResponse_mapsToHtmlResponseInBothLocales() {
+        val en = DownloadErrorFormatter.format(
+            enContext,
+            "Server returned a web page (text/html) instead of the file. Open the link in Speed Browser or refresh it."
+        )
+        assertEquals(DownloadErrorCategory.HTML_RESPONSE, en.category)
+        assertTrue(en.userMessage.contains("Speed Browser", ignoreCase = true))
+
+        val id = DownloadErrorFormatter.format(
+            idContext,
+            "Server mengembalikan halaman web (text/html), bukan file yang diminta."
+        )
+        assertEquals(DownloadErrorCategory.HTML_RESPONSE, id.category)
+        assertTrue(id.userMessage.contains("Speed Browser", ignoreCase = true))
     }
 
     @Test

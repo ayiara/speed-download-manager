@@ -2,6 +2,7 @@ package com.sdm.speeddownloadmanager.browser
 
 import android.net.Uri
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.grabber.DisguisedMediaProber
@@ -36,6 +37,7 @@ enum class MediaCategory(@param:StringRes val labelRes: Int) {
     BINARY(R.string.media_category_file)
 }
 
+@Immutable
 data class DetectedMediaItem(
     val url: String,
     val fileName: String,

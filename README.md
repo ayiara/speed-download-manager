@@ -11,13 +11,12 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Refined AMOLED & Light Mode UI:** Unified AMOLED hierarchy, human-friendly error messages, and a floating **`3 + 1` bottom navigation dock** (`Downloads`, `Browser`, `Settings` + detached `+` action button).
-- **2-Column Visual Tab Switcher:** Chrome/Firefox-style visual tab grid with downscaled page thumbnails, Normal vs Private tab separation, tab search, swipe-to-close, and long-press drag-and-drop tab reordering.
-- **Improved Speed Browser Reliability:** Aligned WebView headers/client hints and search-page script exemptions to prevent false-positive Google Search CAPTCHAs while keeping strict ad/popunder blocking, overlay defusing, 1st-tap link recovery, and updatable **AdGuard DNS** & **OISD Small** domain filter lists on streaming sites.
-- **Zero-Merge Engine & Built-in DoH:** Direct positional write multi-thread HTTP downloads, built-in **DNS-over-HTTPS (DoH)** for the download engine and Speed Browser, and adaptive HTTP 429 backoff in the HLS engine.
-- **Theme-Aware About Screen:** Dedicated Light Mode & Dark/AMOLED geometric cover visuals.
+- **Built-in Video Downloader (`yt-dlp` + Embedded 16KB-Aligned Python & QuickJS-NG):** Smart URL routing for 1,000+ sites (including playlists, TikTok cookie sync & photo-mode handling, and warm worker caching), native MediaMuxer paired video+audio MP4 muxing, and rich Markdown release notes in In-App Updates.
+- **Chrome-Style Tab Organizer & Smoother UI/UX:** Upgraded 2-column Visual Tab Switcher with lift-and-glide drag-and-drop reordering, swipe-to-close visual feedback, plain-language English & Indonesian copy for everyday users, simplified Add Download dialog, and Compose performance improvements (`@Immutable` UI models, lazy `contentType`, and memory-budgeted downsampled thumbnails).
+- **Hardened Download Engine & Media Sniffer:** Fixed DASH byte-range `206` validation, instant cancellation, and `Retry-After` backoff; added `text/html` web-page response protection and HTTP `429`/`503` `Retry-After` handling; eliminated Cloudflare `cf-ray` false-positive CDN-block errors; added HLS mid-stream expiry recovery & `Accept-Encoding: identity`; and upgraded `DisguisedMediaProber` with non-Range fallback and clearer guidance for encrypted iframe streams.
+- **Deduplicated AdBlock Filter Management:** Clean filter list summaries and accurate active rule counts in Settings.
 
 ---
 

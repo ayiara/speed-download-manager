@@ -254,8 +254,14 @@ fun BrowserTabSwitcherOverlay(
                         bottom = 104.dp
                     )
 
+                    val gridSpacing = 12.dp
+                    val gridSpacingPx = with(density) { gridSpacing.toPx() }
+                    val closeButtonHitSizePx = with(density) { 40.dp.toPx() }
+                    val cardCornerShape = remember { RoundedCornerShape(16.dp) }
+
                     var draggedTabId by remember { mutableStateOf<String?>(null) }
                     var settlingTabId by remember { mutableStateOf<String?>(null) }
+                    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                     var draggedItemSize by remember { mutableStateOf(IntSize.Zero) }
                     var draggedCardViewportPos by remember { mutableStateOf(Offset.Zero) }
                     var pointerYInViewport by remember { mutableFloatStateOf(0f) }
@@ -321,19 +327,49 @@ fun BrowserTabSwitcherOverlay(
                             y = draggedCardViewportPos.y + draggedItemSize.height / 2f
                         )
 
-                        val targetItem = visibleItems.firstOrNull { item ->
-                            val key = item.key as? String ?: return@firstOrNull false
-                            if (key == activeId || key == ADBLOCK_STATUS_PILL_KEY) return@firstOrNull false
-                            if (key !in currentDisplayedTabIds) return@firstOrNull false
+                        // Zero dead-zone hit testing: expand every slot by half the grid gap and pick
+                        // the closest slot center so diagonal and cross-row drags feel immediate like Chrome.
+                        val halfGap = gridSpacingPx / 2f
+                        var bestItem: androidx.compose.foundation.lazy.grid.LazyGridItemInfo? = null
+                        var bestDistanceSq = Float.MAX_VALUE
+                        var lastTabItem: androidx.compose.foundation.lazy.grid.LazyGridItemInfo? = null
+
+                        for (item in visibleItems) {
+                            val key = item.key as? String ?: continue
+                            if (key == ADBLOCK_STATUS_PILL_KEY || key !in currentDisplayedTabIds) continue
+                            if (lastTabItem == null || item.index > lastTabItem.index) {
+                                lastTabItem = item
+                            }
+                            if (key == activeId) continue
+
                             val width = item.size.width.toFloat()
                             val height = item.size.height.toFloat()
-                            val marginX = width * 0.08f
-                            val marginY = height * 0.08f
-                            val left = item.offset.x.toFloat() + marginX
-                            val right = item.offset.x.toFloat() + width - marginX
-                            val top = item.offset.y.toFloat() + marginY
-                            val bottom = item.offset.y.toFloat() + height - marginY
-                            draggedCenter.x in left..right && draggedCenter.y in top..bottom
+                            val left = item.offset.x.toFloat() - halfGap
+                            val right = item.offset.x.toFloat() + width + halfGap
+                            val top = item.offset.y.toFloat() - halfGap
+                            val bottom = item.offset.y.toFloat() + height + halfGap
+                            if (draggedCenter.x in left..right && draggedCenter.y in top..bottom) {
+                                val cx = item.offset.x.toFloat() + width / 2f
+                                val cy = item.offset.y.toFloat() + height / 2f
+                                val dx = draggedCenter.x - cx
+                                val dy = draggedCenter.y - cy
+                                val distSq = dx * dx + dy * dy
+                                if (distSq < bestDistanceSq) {
+                                    bestDistanceSq = distSq
+                                    bestItem = item
+                                }
+                            }
+                        }
+
+                        // Support dragging into the trailing empty space of an odd last row (e.g. moving
+                        // any tab to the very end just like Chrome's tab grid).
+                        val targetItem = bestItem ?: lastTabItem?.takeIf { last ->
+                            val lastKey = last.key as? String ?: return@takeIf false
+                            if (lastKey == activeId) return@takeIf false
+                            val isPastLastRow = draggedCenter.y >= last.offset.y.toFloat() - halfGap
+                            val isRightOfLast = draggedCenter.x > last.offset.x.toFloat() + last.size.width
+                            val isBelowLast = draggedCenter.y > last.offset.y.toFloat() + last.size.height
+                            isPastLastRow && (isRightOfLast || isBelowLast)
                         }
 
                         if (targetItem == null) {
@@ -371,15 +407,16 @@ fun BrowserTabSwitcherOverlay(
                             dragTranslationCache.lastTranslation
                         }
                         resetDragState()
+                        settleJob?.cancel()
                         if (animateSettle && finalTranslation != Offset.Zero) {
                             settlingTabId = finishedId
-                            coroutineScope.launch {
+                            settleJob = coroutineScope.launch {
                                 settleTranslation.snapTo(finalTranslation)
                                 settleTranslation.animateTo(
                                     targetValue = Offset.Zero,
                                     animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMedium
                                     )
                                 )
                                 if (settlingTabId == finishedId) {
@@ -394,9 +431,9 @@ fun BrowserTabSwitcherOverlay(
                     // Smooth edge auto-scroll while dragging near the top or bottom of the grid
                     LaunchedEffect(draggedTabId) {
                         if (draggedTabId == null) return@LaunchedEffect
-                        val topEdgeThresholdPx = with(density) { 64.dp.toPx() }
-                        val bottomEdgeThresholdPx = with(density) { 80.dp.toPx() }
-                        val maxScrollPerFramePx = with(density) { 12.dp.toPx() }
+                        val topEdgeThresholdPx = with(density) { 72.dp.toPx() }
+                        val bottomEdgeThresholdPx = with(density) { 112.dp.toPx() }
+                        val maxScrollPerFramePx = with(density) { 16.dp.toPx() }
                         while (draggedTabId != null) {
                             withFrameMillis { }
                             if (draggedTabId == null) break
@@ -447,7 +484,15 @@ fun BrowserTabSwitcherOverlay(
                                                 contentPos.y in top..(top + item.size.height)
                                         } ?: return@detectDragGesturesAfterLongPress
 
+                                        // Ignore long-press starting directly on the top-right '×' close button
+                                        val hitLocalX = contentPos.x - hitItem.offset.x.toFloat()
+                                        val hitLocalY = contentPos.y - hitItem.offset.y.toFloat()
+                                        val isOnCloseButton = hitLocalY <= closeButtonHitSizePx &&
+                                            hitLocalX >= hitItem.size.width - closeButtonHitSizePx
+                                        if (isOnCloseButton) return@detectDragGesturesAfterLongPress
+
                                         val tabId = hitItem.key as String
+                                        settleJob?.cancel()
                                         settlingTabId = null
                                         draggedTabId = tabId
                                         draggedItemSize = hitItem.size
@@ -479,12 +524,13 @@ fun BrowserTabSwitcherOverlay(
                             }
                             .testTag(BROWSER_TAB_SWITCHER_GRID_TEST_TAG),
                         contentPadding = gridContentPadding,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(gridSpacing)
                     ) {
                         items(
                             items = displayedTabs,
-                            key = { it.tabId }
+                            key = { it.tabId },
+                            contentType = { "tab_card" }
                         ) { tab ->
                             val isActive = tab.tabId == activeTabId
                             val isDragged = draggedTabId == tab.tabId
@@ -498,26 +544,35 @@ fun BrowserTabSwitcherOverlay(
                             }
                             val swipeState = rememberSwipeToDismissBoxState()
                             val dragScale by animateFloatAsState(
-                                targetValue = if (isDragged) 0.94f else 1f,
+                                targetValue = if (isDragged) 1.06f else 1f,
                                 animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMedium
                                 ),
                                 label = "tabCardDragScale"
                             )
                             val dragAlpha by animateFloatAsState(
-                                targetValue = if (isDragged) 0.95f else 1f,
+                                targetValue = when {
+                                    isDragged -> 0.98f
+                                    isAnyDragActive -> 0.88f
+                                    else -> 1f
+                                },
                                 label = "tabCardDragAlpha"
                             )
                             val dragShadowElevation by animateDpAsState(
-                                targetValue = if (isDragged) 12.dp else 0.dp,
+                                targetValue = if (isDragged) 18.dp else 0.dp,
                                 label = "tabCardDragShadow"
                             )
 
                             val placementModifier = if (isDragged || isSettling) {
                                 Modifier
                             } else {
-                                Modifier.animateItem()
+                                Modifier.animateItem(
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
                             }
 
                             Box(
@@ -546,6 +601,9 @@ fun BrowserTabSwitcherOverlay(
                                         scaleX = dragScale
                                         scaleY = dragScale
                                         alpha = dragAlpha
+                                        shape = cardCornerShape
+                                        clip = false
+                                        shadowElevation = dragShadowElevation.toPx()
                                     }
                             ) {
                                 SwipeToDismissBox(
@@ -559,18 +617,44 @@ fun BrowserTabSwitcherOverlay(
                                         }
                                     },
                                     backgroundContent = {
+                                        val direction = swipeState.dismissDirection
+                                        val bgColor by animateColorAsState(
+                                            targetValue = if (direction != SwipeToDismissBoxValue.Settled) {
+                                                MaterialTheme.colorScheme.errorContainer
+                                            } else {
+                                                Color.Transparent
+                                            },
+                                            label = "tab_swipe_bg_color"
+                                        )
+                                        val iconAlignment = when (direction) {
+                                            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                                            SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                                            SwipeToDismissBoxValue.Settled -> Alignment.Center
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .clip(RoundedCornerShape(16.dp))
-                                                .background(Color.Transparent)
-                                        )
+                                                .background(bgColor)
+                                                .padding(horizontal = 20.dp),
+                                            contentAlignment = iconAlignment
+                                        ) {
+                                            if (direction != SwipeToDismissBoxValue.Settled) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = stringResource(R.string.cd_close_tab),
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 ) {
                                     VisualTabPreviewCard(
                                         tab = tab,
                                         isActive = isActive,
-                                        shadowElevation = dragShadowElevation,
+                                        isDragged = isDragged,
+                                        shadowElevation = 0.dp,
                                         thumbnail = thumbnail,
                                         favicon = favicon,
                                         onSelect = {
@@ -591,6 +675,7 @@ fun BrowserTabSwitcherOverlay(
                         if (totalBlockedAds > 0) {
                             item(
                                 key = ADBLOCK_STATUS_PILL_KEY,
+                                contentType = ADBLOCK_STATUS_PILL_KEY,
                                 span = { GridItemSpan(maxLineSpan) }
                             ) {
                                 Box(
@@ -925,6 +1010,7 @@ private fun VisualTabPreviewCard(
     favicon: Bitmap?,
     onSelect: () -> Unit,
     onClose: () -> Unit,
+    isDragged: Boolean = false,
     shadowElevation: Dp = 0.dp
 ) {
     val accentColor = if (tab.isPrivate) {
@@ -932,7 +1018,7 @@ private fun VisualTabPreviewCard(
     } else {
         MaterialTheme.colorScheme.primary
     }
-    val cardBorder = if (isActive) {
+    val cardBorder = if (isActive || isDragged) {
         BorderStroke(2.dp, accentColor)
     } else {
         SdmTheme.cardBorder

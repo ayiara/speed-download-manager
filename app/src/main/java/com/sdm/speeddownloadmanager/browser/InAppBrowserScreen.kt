@@ -99,6 +99,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -140,6 +141,7 @@ import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.AppLog
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -212,11 +214,11 @@ fun InAppBrowserScreen(
         AntiPopunderScript.createWebViewDocumentStartController()
     }
     val lastExecutedLoadCommandId = remember { mutableLongStateOf(-1L) }
-    val thumbnailCaptureHandler = remember { Handler(Looper.getMainLooper()) }
-    val pendingThumbnailRunnables = remember { HashMap<String, Runnable>() }
+    val thumbnailCaptureScope = rememberCoroutineScope()
+    val pendingThumbnailJobs = remember { HashMap<String, Job>() }
 
     fun cancelPendingThumbnailCapture(tabId: String) {
-        pendingThumbnailRunnables.remove(tabId)?.let(thumbnailCaptureHandler::removeCallbacks)
+        pendingThumbnailJobs.remove(tabId)?.cancel()
     }
 
     fun captureTabThumbnail(tab: BrowserTabState) {
@@ -232,20 +234,20 @@ fun InAppBrowserScreen(
 
     fun scheduleDebouncedThumbnailCapture(tabId: String, webView: WebView) {
         cancelPendingThumbnailCapture(tabId)
-        val runnable = Runnable {
-            pendingThumbnailRunnables.remove(tabId)
-            val tab = viewModel.uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return@Runnable
-            if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return@Runnable
-            if (webViewsByTabId[tabId] !== webView) return@Runnable
-            val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return@Runnable
+        val job = thumbnailCaptureScope.launch {
+            delay(TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS)
+            pendingThumbnailJobs.remove(tabId)
+            val tab = viewModel.uiState.value.tabs.firstOrNull { it.tabId == tabId } ?: return@launch
+            if (tab.isNewTabPage || tab.isRendererCrashed || tab.pageError != null) return@launch
+            if (webViewsByTabId[tabId] !== webView) return@launch
+            val snapshot = TabPreviewCache.captureWebViewThumbnail(webView) ?: return@launch
             viewModel.tabPreviewCache.putThumbnail(
                 tabId = tabId,
                 bitmap = snapshot,
                 isPrivate = tab.isPrivate
             )
         }
-        pendingThumbnailRunnables[tabId] = runnable
-        thumbnailCaptureHandler.postDelayed(runnable, TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS)
+        pendingThumbnailJobs[tabId] = job
     }
 
     fun openTabSwitcherWithCapture() {
@@ -542,8 +544,8 @@ fun InAppBrowserScreen(
             val hadNormalWebView = webViewIsPrivateByTab.values.any { !it }
             val hadPrivateWebView = webViewIsPrivateByTab.values.any { it }
             val allWebViews = webViewsByTabId.values.toList()
-            pendingThumbnailRunnables.values.forEach(thumbnailCaptureHandler::removeCallbacks)
-            pendingThumbnailRunnables.clear()
+            pendingThumbnailJobs.values.forEach { it.cancel() }
+            pendingThumbnailJobs.clear()
             webViewsByTabId.clear()
             webViewIsPrivateByTab.clear()
             appliedDesktopModeByTab.clear()
@@ -779,16 +781,17 @@ fun InAppBrowserScreen(
                             }
                         },
                         update = { container ->
-                            val activeTabIds = uiState.tabs.map { it.tabId }.toSet()
                             val pendingCommandTabId = uiState.pendingLoadCommand?.tabId
-                            val newTabPageIds = uiState.tabs
-                                .filter { it.isNewTabPage && it.tabId != pendingCommandTabId }
-                                .map { it.tabId }
-                                .toSet()
-                            val crashedTabIds = uiState.tabs
-                                .filter { it.isRendererCrashed && it.tabId != pendingCommandTabId }
-                                .map { it.tabId }
-                                .toSet()
+                            val activeTabIds = HashSet<String>(uiState.tabs.size)
+                            val newTabPageIds = HashSet<String>()
+                            val crashedTabIds = HashSet<String>()
+                            for (tab in uiState.tabs) {
+                                activeTabIds.add(tab.tabId)
+                                if (tab.tabId != pendingCommandTabId) {
+                                    if (tab.isNewTabPage) newTabPageIds.add(tab.tabId)
+                                    if (tab.isRendererCrashed) crashedTabIds.add(tab.tabId)
+                                }
+                            }
 
                             val removedIds = webViewsByTabId.keys.filter {
                                 it !in activeTabIds || it in newTabPageIds || it in crashedTabIds
@@ -1223,37 +1226,38 @@ fun InAppBrowserScreen(
         val isSheetPlatformUrl = !activeTab.isNewTabPage &&
             reAuthTarget == null &&
             ExtractorUrlRouter.classifyUrl(activeTab.url) == UrlRoute.EXTRACTOR_PLATFORM
+        val canTryExtractCurrentPage = !activeTab.isNewTabPage &&
+            reAuthTarget == null &&
+            isValidHttpUrl(activeTab.url)
+        val launchExtractorForCurrentPage: () -> Unit = {
+            viewModel.closeDetectedSheet()
+            val pageUrl = activeTab.url.trim()
+            val headers = LinkedHashMap<String, String>()
+            val ua = tabUserAgentByTab[activeTab.tabId]
+                ?: BrowserUserAgentProvider.getMobileUserAgent(context)
+            if (ua.isNotBlank()) headers["User-Agent"] = ua
+            headers["Referer"] = pageUrl
+            val cookieString = runCatching {
+                if (activeTab.isPrivate &&
+                    WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                ) {
+                    ProfileStore.getInstance()
+                        .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+                        ?.cookieManager
+                        ?.getCookie(pageUrl)
+                } else {
+                    CookieManager.getInstance().getCookie(pageUrl)
+                }
+            }.getOrNull()
+            if (!cookieString.isNullOrBlank()) headers["Cookie"] = cookieString
+            onOpenVideoExtractor(pageUrl, headers)
+        }
         DetectedMediaBottomSheet(
             items = activeTab.detectedLinks,
             isReAuthMode = reAuthTarget != null,
             extractorPlatformUrl = if (isSheetPlatformUrl) activeTab.url else null,
-            onExtractPageVideo = if (isSheetPlatformUrl) {
-                {
-                    viewModel.closeDetectedSheet()
-                    val pageUrl = activeTab.url.trim()
-                    val headers = LinkedHashMap<String, String>()
-                    val ua = tabUserAgentByTab[activeTab.tabId]
-                        ?: BrowserUserAgentProvider.getMobileUserAgent(context)
-                    if (ua.isNotBlank()) headers["User-Agent"] = ua
-                    headers["Referer"] = pageUrl
-                    val cookieString = runCatching {
-                        if (activeTab.isPrivate &&
-                            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
-                        ) {
-                            ProfileStore.getInstance()
-                                .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
-                                ?.cookieManager
-                                ?.getCookie(pageUrl)
-                        } else {
-                            CookieManager.getInstance().getCookie(pageUrl)
-                        }
-                    }.getOrNull()
-                    if (!cookieString.isNullOrBlank()) headers["Cookie"] = cookieString
-                    onOpenVideoExtractor(pageUrl, headers)
-                }
-            } else {
-                null
-            },
+            onExtractPageVideo = if (isSheetPlatformUrl) launchExtractorForCurrentPage else null,
+            onTryExtractPage = if (canTryExtractCurrentPage) launchExtractorForCurrentPage else null,
             onDismiss = viewModel::closeDetectedSheet,
             onDownloadItem = { mediaItem ->
                 viewModel.closeDetectedSheet()

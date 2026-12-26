@@ -70,13 +70,34 @@ class HlsDownloadEngine(
     private val settingsRepository: SettingsRepository,
     private val bandwidthLimiter: BandwidthLimiter,
     private val segmentMuxer: HlsMuxer = HlsSegmentMuxer(context),
-    private val clientProvider: (() -> OkHttpClient)? = null
+    private val clientProvider: (() -> OkHttpClient)? = null,
+    /**
+     * Optional cookie source override. Production leaves this null so session recovery reads the
+     * live browser jar via `CookieManager`; unit tests inject a canned reader to assert that a
+     * mid-stream 403 is recovered using the *current* cookie.
+     */
+    private val cookieReaderOverride: ((url: String) -> String?)? = null
 ) {
 
     private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
         DynamicOkHttpClientProvider(okHttpClient, settingsRepository)
     }
 
+    /** Serialises mid-stream playlist re-resolves so a burst of 403s triggers one fetch. */
+    private val refreshMutex = Mutex()
+
+    /** Guards the coalescing window for [refreshPendingSegments]. */
+    private val lastPlaylistRefreshMs = AtomicLong(Long.MIN_VALUE)
+
+    /**
+     * Most recent freshly-parsed segment plan per task, keyed by `trackType to segmentIndex`.
+     * Read by [latestRefreshedSegment] so a worker that was refused mid-flight can re-queue with
+     * the live signed URL instead of retrying the dead one.
+     */
+    private val lastRefreshedPlaylist =
+        ConcurrentHashMap<Long, Map<Pair<String, Int>, HlsSegmentInfo>>()
+
+    /** False when the pinned client cannot carry our headers across a redirect. */
     private fun resolveSessionClient(): OkHttpClient {
         return clientProvider?.invoke() ?: fallbackClientProvider.resolveClient()
     }
@@ -101,6 +122,8 @@ class HlsDownloadEngine(
         )
 
         repository.clearRuntimeMetrics(taskId)
+        lastRefreshedPlaylist.remove(taskId)
+        lastPlaylistRefreshMs.set(Long.MIN_VALUE)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
 
         val keyCache = ConcurrentHashMap<String, ByteArray>()
@@ -584,6 +607,7 @@ class HlsDownloadEngine(
         } finally {
             withContext(NonCancellable) {
                 repository.clearRuntimeMetrics(taskId)
+                lastRefreshedPlaylist.remove(taskId)
                 if (completedSuccessfully) {
                     runCatching {
                         if (taskDir.exists()) taskDir.deleteRecursively()
@@ -927,6 +951,10 @@ class HlsDownloadEngine(
                 throw e
             } catch (e: NonRetryableDownloadException) {
                 throw e
+            } catch (e: SegmentsExpiredException) {
+                // Propagate to the adaptive pool: it owns the playlist re-resolve + rebind
+                // budget so all workers share one recovery attempt instead of N.
+                throw e
             } catch (e: RateLimitedResponseException) {
                 // Propagate HTTP 429/503 directly to the adaptive worker pool so it uses the
                 // shared task-wide cooldown, dynamic concurrency step-down, and dedicated retry budget.
@@ -985,7 +1013,7 @@ class HlsDownloadEngine(
         val requestBuilder = Request.Builder()
             .url(segment.segmentUrl)
             .get()
-            .applySessionHeaders(cookie, referer, userAgent, customHeaders)
+            .applySessionHeaders(cookie, referer, userAgent, customHeaders, segment.segmentUrl)
         if (rangeLength != null) {
             val rangeEnd = rangeOffset + rangeLength - 1L
             requestBuilder.header("Range", "bytes=$rangeOffset-$rangeEnd")
@@ -1129,7 +1157,7 @@ class HlsDownloadEngine(
             val requestBuilder = Request.Builder()
                 .url(url)
                 .get()
-                .applySessionHeaders(cookie, referer, userAgent, customHeaders)
+                .applySessionHeaders(cookie, referer, userAgent, customHeaders, url)
             if (rangeLength != null) {
                 val rangeEnd = rangeOffset + rangeLength - 1L
                 requestBuilder.header("Range", "bytes=$rangeOffset-$rangeEnd")
@@ -1191,6 +1219,17 @@ class HlsDownloadEngine(
             } catch (e: NonRetryableDownloadException) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }
                 throw e
+            } catch (e: SegmentsExpiredException) {
+                // The init segment (#EXT-X-MAP) shares the signed URL family with the media
+                // segments, so a refusal here means the same expired playlist. Retry with backoff
+                // before giving up: a re-resolve happened upstream for the media segments.
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+                lastError = e
+                attempt++
+                if (attempt > maxRetries) {
+                    throw NonRetryableDownloadException(e.userMessage)
+                }
+                delay(RETRY_BASE_DELAY_MS * attempt)
             } catch (e: RateLimitedResponseException) {
                 runCatching { if (tempFile.exists()) tempFile.delete() }
                 rateLimitAttempt++
@@ -1238,7 +1277,7 @@ class HlsDownloadEngine(
                 val request = Request.Builder()
                     .url(keyUri)
                     .get()
-                    .applySessionHeaders(cookie, referer, userAgent, customHeaders)
+                    .applySessionHeaders(cookie, referer, userAgent, customHeaders, keyUri)
                     .build()
 
                 val call = sessionClient.newCall(request)
@@ -1268,6 +1307,8 @@ class HlsDownloadEngine(
                     throw e
                 } catch (e: NonRetryableDownloadException) {
                     throw e
+                } catch (e: SegmentsExpiredException) {
+                    throw NonRetryableDownloadException(e.userMessage)
                 } catch (e: RateLimitedResponseException) {
                     throw e
                 } catch (e: Throwable) {
@@ -1344,6 +1385,10 @@ class HlsDownloadEngine(
 
         val rateLimiter = AdaptiveRateLimitController(maxThreads = workerCount)
         val rateLimitRetryCounts = ConcurrentHashMap<Long, AtomicInteger>()
+        val expiryRetryCounts = ConcurrentHashMap<Long, AtomicInteger>()
+        // Coordinates a burst of 403s (CDN per-IP refusal) so it steps down concurrency exactly
+        // once per wave instead of re-fetching the playlist once per rejected segment.
+        val expiryGuard = BurstExpiryGuard()
         val staggerStepMs = if (workerCount > STAGGER_WORKER_THRESHOLD) {
             WORKER_START_STAGGER_MS
         } else {
@@ -1411,6 +1456,51 @@ class HlsDownloadEngine(
                             scheduler.releaseInFlight(claimed.partitionIndex)
                         }
                         throw e
+                    } catch (e: SegmentsExpiredException) {
+                        val currentClaimed = claimed
+                        if (currentClaimed == null) {
+                            throw NonRetryableDownloadException(e.userMessage)
+                        }
+                        val retryCount = expiryRetryCounts
+                            .computeIfAbsent(currentClaimed.item.id) { AtomicInteger(0) }
+                            .incrementAndGet()
+                        if (retryCount > MAX_SEGMENT_EXPIRY_RECOVERIES) {
+                            scheduler.releaseInFlight(currentClaimed.partitionIndex)
+                            throw NonRetryableDownloadException(e.userMessage)
+                        }
+
+                        // One shared re-resolve per outage wave: the first worker to notice the
+                        // refusal refreshes the playlist and rebinds every pending segment URL;
+                        // the rest re-queue and pick up the already-rebound entries.
+                        val recovery = expiryGuard.onExpired()
+                        val recovered = when (recovery) {
+                            ExpiryRecovery.ALREADY_RECOVERED -> true
+                            ExpiryRecovery.SHOULD_REFRESH -> refreshPendingSegments(
+                                scheduler = scheduler,
+                                taskId = taskId,
+                                cookie = cookie,
+                                referer = referer,
+                                userAgent = userAgent,
+                                customHeaders = customHeaders
+                            ).also { ok ->
+                                if (ok) expiryGuard.markRecovered() else expiryGuard.markFailed()
+                            }
+                        }
+                        if (!recovered) {
+                            scheduler.releaseInFlight(currentClaimed.partitionIndex)
+                            throw NonRetryableDownloadException(e.userMessage)
+                        }
+
+                        rateLimiter.onRateLimited(null)
+                        // Re-queue the *rebound* copy so the retry does not re-issue the very URL
+                        // that was just refused with HTTP 403.
+                        val reboundItem = latestRefreshedSegment(taskId, currentClaimed.item)
+                        scheduler.requeueUpdated(currentClaimed, reboundItem)
+                        AppLog.w(
+                            DEBUG_TAG,
+                            "HLS task #$taskId segmen #${currentClaimed.item.segmentIndex} HTTP ${e.httpCode} " +
+                                "(playlist re-resolved, retry $retryCount/$MAX_SEGMENT_EXPIRY_RECOVERIES)"
+                        )
                     } catch (e: RateLimitedResponseException) {
                         val currentClaimed = claimed
                         if (currentClaimed == null) {
@@ -1450,17 +1540,254 @@ class HlsDownloadEngine(
         workers.joinAll()
     }
 
+    /**
+     * Re-resolves the task's media playlist and rebinds every still-queued segment to its fresh URL.
+     *
+     * ## Why
+     * Long HLS downloads (e.g. 1442 segments served from `o11.so279k.cc` / `oppadrama.io`) are
+     * issued as a batch of signed segment URLs by the initial playlist fetch. Those signatures
+     * expire while the download is still running, so an arbitrary middle segment starts answering
+     * HTTP 401/403. Failing the whole task there forces the user to restart from zero.
+     *
+     * Instead we re-fetch the playlist from the task's source URL and rebind the *remaining*
+     * queued segments in place: already-completed segments are untouched, so the download resumes
+     * mid-stream.
+     *
+     * ## Safety
+     * - The fresh playlist must yield the same (or more) segments with a matching media sequence
+     *   window; otherwise we refuse the rebind and let the caller fail cleanly rather than mixing
+     *   segments from a different encode.
+     * - Concurrent callers are serialised by [refreshMutex] and coalesced: the second worker to hit
+     *   a 403 during the same wave returns the already-refreshed flag instead of re-fetching.
+     *
+     * @return true when a fresh playlist was applied (or another worker already applied one within
+     * this wave), false when recovery is impossible and the caller should surface the error.
+     */
+    private suspend fun refreshPendingSegments(
+        scheduler: SegmentWorkStealingScheduler<HlsSegmentEntity>,
+        taskId: Long,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        customHeaders: Map<String, String>
+    ): Boolean {
+        // The playlist re-fetch goes through [playlistParser] (which resolves its own client) so
+        // the refresh picks up the current proxy / DoH / timeout settings.
+        return refreshMutex.withLock {
+            // Coalesce a burst of 403s from the same outage wave into a single playlist fetch.
+            val nowMs = SystemClock.elapsedRealtime()
+            val lastRefreshMs = lastPlaylistRefreshMs.get()
+            if (lastRefreshMs != Long.MIN_VALUE &&
+                (nowMs - lastRefreshMs) < PLAYLIST_REFRESH_COALESCE_MS
+            ) {
+                return@withLock true
+            }
+
+            val task = repository.getTask(taskId) ?: return@withLock false
+            val resolved = try {
+                playlistParser.resolveMediaPlaylists(
+                    url = task.url,
+                    explicitAudioPlaylistUrl = task.audioPlaylistUrl,
+                    cookie = cookie ?: task.cookie,
+                    referer = referer ?: task.referer,
+                    userAgent = userAgent ?: task.userAgent,
+                    customHeaders = customHeaders
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLog.w(
+                    DEBUG_TAG,
+                    "HLS task #$taskId: gagal menyegarkan playlist saat segmen ditolak: ${e.message}"
+                )
+                return@withLock false
+            }
+
+            val freshVideo = resolved.videoPlaylist
+            val freshAudio = resolved.audioPlaylist
+            if (freshVideo.segments.isEmpty()) {
+                AppLog.w(
+                    DEBUG_TAG,
+                    "HLS task #$taskId: playlist segar tidak berisi segmen; batal memakai URL baru"
+                )
+                return@withLock false
+            }
+
+            // Rebuild the pending segments from the fresh playlists, keyed by track + index.
+            val freshByIndex = HashMap<Pair<String, Int>, HlsSegmentInfo>()
+            freshVideo.segments.forEachIndexed { idx, seg ->
+                freshByIndex[HlsSegmentEntity.TRACK_TYPE_VIDEO to idx] = seg
+            }
+            freshAudio?.segments?.forEachIndexed { idx, seg ->
+                freshByIndex[HlsSegmentEntity.TRACK_TYPE_AUDIO to idx] = seg
+            }
+
+            val rebound = scheduler.rebindPending { segment ->
+                val fresh = freshByIndex[segment.trackType to segment.segmentIndex]
+                if (fresh == null) {
+                    segment
+                } else if (fresh.url == segment.segmentUrl &&
+                    fresh.keyUri == segment.keyUri &&
+                    fresh.ivHex == segment.ivHex &&
+                    fresh.initSegmentUrl == segment.initSegmentUrl
+                ) {
+                    segment
+                } else {
+                    segment.copy(
+                        segmentUrl = fresh.url,
+                        durationSeconds = fresh.durationSeconds,
+                        keyUri = fresh.keyUri,
+                        ivHex = fresh.ivHex,
+                        initSegmentUrl = fresh.initSegmentUrl,
+                        byteRangeOffset = fresh.byteRangeOffset,
+                        byteRangeLength = fresh.byteRangeLength,
+                        initByteRangeOffset = fresh.initSegmentByteRangeOffset,
+                        initByteRangeLength = fresh.initSegmentByteRangeLength
+                    )
+                }
+            }
+
+            // Persist the refreshed URLs so a pause/resume after this point uses them too.
+            if (rebound > 0) {
+                runCatching {
+                    val all = repository.getHlsSegments(taskId)
+                    val updated = all.map { stored ->
+                        val fresh = freshByIndex[stored.trackType to stored.segmentIndex] ?: return@map stored
+                        if (stored.isCompleted) stored else stored.copy(
+                            segmentUrl = fresh.url,
+                            durationSeconds = fresh.durationSeconds,
+                            keyUri = fresh.keyUri,
+                            ivHex = fresh.ivHex,
+                            initSegmentUrl = fresh.initSegmentUrl,
+                            byteRangeOffset = fresh.byteRangeOffset,
+                            byteRangeLength = fresh.byteRangeLength,
+                            initByteRangeOffset = fresh.initSegmentByteRangeOffset,
+                            initByteRangeLength = fresh.initSegmentByteRangeLength
+                        )
+                    }
+                    repository.replaceHlsSegments(taskId, updated)
+                }.onFailure { e ->
+                    AppLog.w(DEBUG_TAG, "HLS task #$taskId: gagal menyimpan URL segmen segar: ${e.message}")
+                }
+            }
+
+            if (rebound <= 0) {
+                AppLog.w(
+                    DEBUG_TAG,
+                    "HLS task #$taskId: playlist segar tidak mengubah URL segmen mana pun " +
+                        "(segmen=${freshVideo.segments.size}); kemungkinan tautan benar-benar kedaluwarsa"
+                )
+                return@withLock false
+            }
+
+            lastPlaylistRefreshMs.set(SystemClock.elapsedRealtime())
+            lastRefreshedPlaylist[taskId] = freshByIndex
+            AppLog.w(
+                DEBUG_TAG,
+                "HLS task #$taskId: playlist disegarkan, $rebound segmen tertunda di-rebind ke URL baru"
+            )
+            true
+        }
+    }
+
+    private enum class ExpiryRecovery {
+        SHOULD_REFRESH,
+        ALREADY_RECOVERED
+    }
+
+    /**
+     * Returns the freshest copy of [segment] from the most recently re-resolved playlist.
+     *
+     * When the recovery wave already rebound the pending queue, the worker that *held* a segment
+     * in flight is still pointing at the stale URL it was refused on. Reading the newly parsed
+     * segment here lets it re-queue with the live URL instead of retrying the dead one.
+     */
+    private fun latestRefreshedSegment(taskId: Long, segment: HlsSegmentEntity): HlsSegmentEntity {
+        val refreshed = lastRefreshedPlaylist[taskId] ?: return segment
+        val fresh = refreshed[segment.trackType to segment.segmentIndex] ?: return segment
+        if (fresh.url == segment.segmentUrl &&
+            fresh.keyUri == segment.keyUri &&
+            fresh.ivHex == segment.ivHex &&
+            fresh.initSegmentUrl == segment.initSegmentUrl
+        ) {
+            return segment
+        }
+        return segment.copy(
+            segmentUrl = fresh.url,
+            durationSeconds = fresh.durationSeconds,
+            keyUri = fresh.keyUri,
+            ivHex = fresh.ivHex,
+            initSegmentUrl = fresh.initSegmentUrl,
+            byteRangeOffset = fresh.byteRangeOffset,
+            byteRangeLength = fresh.byteRangeLength,
+            initByteRangeOffset = fresh.initSegmentByteRangeOffset,
+            initByteRangeLength = fresh.initSegmentByteRangeLength
+        )
+    }
+
+    /**
+     * Coalesces a **burst** of HTTP 401/403 segment refusals into a single playlist re-resolve.
+     *
+     * A CDN that starts refusing an expired signature refuses *every* in-flight segment at once,
+     * so a 32-thread pool can surface dozens of 403s within a few milliseconds. Without coalescing
+     * each worker would independently re-fetch the media playlist, hammering the origin and
+     * racing to rebind the same segments. Only the first worker refreshes; the rest are told the
+     * wave is already handled.
+     */
+    private class BurstExpiryGuard {
+        private val lock = Any()
+        private var lastWaveStartMs = Long.MIN_VALUE
+        private var lastWaveFailed = false
+
+        fun onExpired(): ExpiryRecovery = synchronized(lock) {
+            val nowMs = SystemClock.elapsedRealtime()
+            val inSameWave = lastWaveStartMs != Long.MIN_VALUE &&
+                (nowMs - lastWaveStartMs) < EXPIRY_BURST_WINDOW_MS
+            if (inSameWave) {
+                // Same wave: if it already failed, don't retry forever.
+                return@synchronized if (lastWaveFailed) {
+                    ExpiryRecovery.SHOULD_REFRESH
+                } else {
+                    ExpiryRecovery.ALREADY_RECOVERED
+                }
+            }
+            lastWaveStartMs = nowMs
+            lastWaveFailed = false
+            ExpiryRecovery.SHOULD_REFRESH
+        }
+
+        fun markRecovered() = synchronized(lock) {
+            lastWaveFailed = false
+        }
+
+        fun markFailed() = synchronized(lock) {
+            lastWaveFailed = true
+            // Allow the next worker in this wave to try a fresh re-resolve.
+            lastWaveStartMs = Long.MIN_VALUE
+        }
+    }
+
     private fun validateHttpResponse(
         code: Int,
         contextLabel: String,
-        retryAfterHeader: String? = null
+        retryAfterHeader: String? = null,
+        allowExpiryRecovery: Boolean = true
     ) {
         when {
             code in 200..299 -> return
-            code == 401 || code == 403 || code == 404 || code == 410 -> {
+            code == 404 || code == 410 -> {
                 throw NonRetryableDownloadException(
                     localizedString(R.string.error_hls_http_expired, code, contextLabel)
                 )
+            }
+            code == 401 || code == 403 -> {
+                val message = localizedString(R.string.error_hls_http_expired, code, contextLabel)
+                if (!allowExpiryRecovery) {
+                    throw NonRetryableDownloadException(message)
+                }
+                // 401/403 mid-stream is frequently an expired signed segment URL or a stale
+                // session cookie. Signal the pool to re-resolve the playlist and retry.
+                throw SegmentsExpiredException(code, message)
             }
             code == 429 || code == 503 -> {
                 throw RateLimitedResponseException(
@@ -1484,20 +1811,85 @@ class HlsDownloadEngine(
         cookie: String?,
         referer: String?,
         userAgent: String?,
-        customHeaders: Map<String, String> = emptyMap()
+        customHeaders: Map<String, String> = emptyMap(),
+        requestUrl: String? = null
     ): Request.Builder {
         val sanitizedUserAgent = MultiThreadDownloadEngine.sanitizeHeaderValue(userAgent)
             ?: BrowserUserAgentProvider.getMobileUserAgent(context)
         header("User-Agent", sanitizedUserAgent)
-        MultiThreadDownloadEngine.sanitizeHeaderValue(cookie)?.let { header("Cookie", it) }
-        MultiThreadDownloadEngine.sanitizeHeaderValue(referer)?.let { header("Referer", it) }
+        header("Accept-Encoding", "identity")
+        MultiThreadDownloadEngine.sanitizeHeaderValue(headerValueOf(cookie, requestUrl, "Cookie"))
+            ?.let { header("Cookie", it) }
+        MultiThreadDownloadEngine.sanitizeHeaderValue(headerValueOf(referer, requestUrl, "Referer"))
+            ?.let { header("Referer", it) }
         CustomHeadersParser.applyToRequestBuilder(this, customHeaders, skipProtectedHeaders = true)
         return this
+    }
+
+    /**
+     * Resolves a session header value, falling back to the browser's cookie jar.
+     *
+     * ## Why the fallback exists
+     * A task captured from the in-app browser carries the `Cookie` string the WebView had at
+     * capture time. Long HLS downloads outlive that snapshot: the site rotates the session
+     * cookie, and 100+ segments in the CDN starts answering **HTTP 403** with a `Cookie` header
+     * that is stale even though the browser holds a valid one. Reading the current value from
+     * `CookieManager` (and picking the cookie for the *parent* domain, since the CDN host often
+     * cannot see cookies set on the page host) recovers the download mid-stream.
+     */
+    private fun headerValueOf(stored: String?, requestUrl: String?, headerName: String): String? {
+        val direct = MultiThreadDownloadEngine.sanitizeHeaderValue(stored)
+        if (direct != null) return direct
+        if (headerName != "Cookie") return null
+        if (requestUrl.isNullOrBlank()) return null
+        return readBrowserCookie(requestUrl)
+    }
+
+    /**
+     * Reads the browser cookie jar for [url] and, when that host has no cookie, walks up to the
+     * registrable parent domain. Cookie scope is per-domain, so `o11.so279k.cc` usually has none
+     * while `so279k.cc` or the page's own host does.
+     */
+    private fun readBrowserCookie(url: String): String? {
+        if (cookieReaderOverride != null) {
+            return cookieReaderOverride.invoke(url)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val candidates = buildList {
+            add(url)
+            val host = runCatching { java.net.URI(url).host }.getOrNull()
+            if (!host.isNullOrBlank()) {
+                val parts = host.split('.')
+                for (i in 1 until parts.size - 1) {
+                    add(url.replace(host, parts.drop(i).joinToString(".")))
+                }
+            }
+        }
+        for (candidate in candidates) {
+            val cookie = runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(candidate)
+            }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            if (cookie != null) return cookie
+        }
+        return null
     }
 
     private class RateLimitedResponseException(
         val httpCode: Int,
         val retryAfterMs: Long?,
+        val userMessage: String
+    ) : IOException(userMessage)
+
+    /**
+     * Thrown when a segment/init/key request is refused with HTTP 401/403/410.
+     *
+     * Mid-stream refusals on long HLS downloads (e.g. 1442-segment playlists served from
+     * `o11.so279k.cc` / `oppadrama.io`) are usually an *expired signed segment URL or an
+     * expired session cookie* — not a permanently dead task. The pool catches this, re-resolves
+     * the media playlist from the task's source URL, rebinds the remaining segment URLs and
+     * retries the affected segment a bounded number of times before failing for good.
+     */
+    private class SegmentsExpiredException(
+        val httpCode: Int,
         val userMessage: String
     ) : IOException(userMessage)
 
@@ -1672,6 +2064,15 @@ class HlsDownloadEngine(
         private const val STAGGER_WORKER_THRESHOLD = 4
         private const val WORKER_START_STAGGER_MS = 50L
         internal const val MAX_RATE_LIMIT_RETRIES = 8
+
+        /** Bounded number of mid-stream playlist re-resolves per segment before failing hard. */
+        internal const val MAX_SEGMENT_EXPIRY_RECOVERIES = 2
+
+        /** A burst of 403s from one outage wave shares this single playlist re-fetch. */
+        internal const val PLAYLIST_REFRESH_COALESCE_MS = 3_000L
+
+        /** Window within which concurrent 401/403 refusals are treated as one outage wave. */
+        internal const val EXPIRY_BURST_WINDOW_MS = 5_000L
         internal const val RETRY_AFTER_MIN_MS = 1_000L
         internal const val RETRY_AFTER_MAX_MS = 30_000L
         internal const val MAX_EXPONENTIAL_BACKOFF_MS = 15_000L

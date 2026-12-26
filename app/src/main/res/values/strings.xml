@@ -70,10 +70,10 @@
     <string name="card_connecting">Connecting…</string>
     <string name="card_loading_segments">Loading segments • %1$s</string>
     <string name="card_segments_progress">%1$d/%2$d segments • %3$s</string>
-    <string name="card_threads_active">%1$d/%2$d active threads</string>
-    <string name="card_threads_count">%1$d threads</string>
-    <string name="card_remux_mp4">MP4 remux</string>
-    <string name="card_zip_entry_badge">ZIP Entry</string>
+    <string name="card_threads_active">%1$d/%2$d active connections</string>
+    <string name="card_threads_count">%1$d connections</string>
+    <string name="card_remux_mp4">Preparing MP4 video</string>
+    <string name="card_zip_entry_badge">From ZIP</string>
 
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
@@ -104,10 +104,10 @@
 
     <!-- Add Download Dialog -->
     <string name="dialog_add_title">Add download</string>
-    <string name="dialog_add_session_hint">Browser session headers (Cookie/Referer) are active for this link.</string>
+    <string name="dialog_add_session_hint">Your browser session is linked automatically for this download.</string>
     <string name="dialog_add_url_label">Download URL</string>
     <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
-    <string name="dialog_add_hls_detected">HLS playlist (.m3u8) detected. Quality options will load when you tap Download.</string>
+    <string name="dialog_add_hls_detected">Streaming video detected. Quality options will appear next.</string>
     <string name="dialog_add_clipboard_detected">URL detected automatically from clipboard</string>
     <string name="dialog_add_filename_label">File name (optional)</string>
     <string name="dialog_add_filename_auto">Automatic from URL or server</string>
@@ -163,10 +163,10 @@
     <string name="hls_session_hint">Browser Cookie/Referer headers will be forwarded to playlist &amp; segments.</string>
     <string name="hls_variants_available">%1$d quality options available</string>
     <string name="hls_duration_suffix"> • Duration %1$s</string>
-    <string name="hls_vod_summary_title">VOD stream summary</string>
+    <string name="hls_vod_summary_title">Video info</string>
     <string name="hls_vod_summary_body">%1$d segments • Duration %2$s%3$s</string>
     <string name="hls_output_filename_label">Output file name (.mp4)</string>
-    <string name="hls_threads_helper">Segments download in parallel and remux into MP4 without re-encoding.</string>
+    <string name="hls_threads_helper">Video parts download together and combine into an MP4 automatically.</string>
     <string name="hls_checking">Checking…</string>
     <string name="hls_download_mp4">Download MP4</string>
     <string name="hls_standard_quality">Standard quality</string>
@@ -238,14 +238,14 @@
     <string name="segment_map_single_part">1 part</string>
 
     <!-- Checksum Verifier -->
-    <string name="checksum_title">Checksum verifier (SHA-256 / MD5)</string>
+    <string name="checksum_title">Verify file integrity (advanced)</string>
     <string name="checksum_compute_button">Compute hash</string>
     <string name="checksum_computing">Computing hashes…</string>
     <string name="checksum_sha256_label">SHA-256</string>
     <string name="checksum_md5_label">MD5</string>
     <string name="checksum_compare_label">Paste expected hash (optional)</string>
     <string name="checksum_compare_placeholder">SHA-256 or MD5 hex string</string>
-    <string name="checksum_verified">Verified (Match)</string>
+    <string name="checksum_verified">Match (Verified)</string>
     <string name="checksum_mismatch">Mismatch</string>
     <string name="checksum_copied">Hash copied to clipboard</string>
     <string name="checksum_error">Unable to read file for hashing.</string>
@@ -308,6 +308,8 @@
     <string name="detected_count_subtitle">%1$d files ready to download on this page</string>
     <string name="detected_empty_title">No media detected yet</string>
     <string name="detected_empty_body">Play a video or open a page with downloadable files so the sniffer can capture links automatically.</string>
+    <string name="detected_empty_encrypted_tip">Some embedded players use encrypted streams that cannot be grabbed directly. If the site offers another video server, try switching servers first.</string>
+    <string name="detected_empty_try_extract">Try analyzing page</string>
     <string name="detected_checking_size">Checking size…</string>
     <string name="detected_hls_badge">HLS Video</string>
     <string name="detected_hls_audio_badge">HLS Audio</string>
@@ -407,12 +409,12 @@
     <string name="browser_web_dark_off">Web dark mode disabled</string>
     <string name="browser_private_session_cleared">Private session data cleared</string>
     <string name="browser_private_new_tab_title">Private tab</string>
-    <string name="browser_private_new_tab_desc">History is not saved. Isolated profile cookies &amp; web storage are cleared automatically when all private tabs close.</string>
+    <string name="browser_private_new_tab_desc">History and login data are cleared automatically when all private tabs close.</string>
     <string name="browser_private_new_tab_desc_limited">History is not saved and web storage is disabled. This WebView version does not support isolated cookie profiles; normal tab sessions remain untouched.</string>
     <string name="browser_renderer_crashed_title">Page stopped unexpectedly</string>
-    <string name="browser_renderer_crashed_subtitle">The web renderer stopped or ran out of memory. Your active downloads remain safe and unaffected.</string>
+    <string name="browser_renderer_crashed_subtitle">This page stopped responding. Your active downloads are still safe.</string>
     <string name="browser_renderer_crashed_reload">Reload page</string>
-    <string name="browser_renderer_crashed_snackbar">Tab renderer stopped. Tap Reload to recover.</string>
+    <string name="browser_renderer_crashed_snackbar">Page stopped responding. Tap Reload to recover.</string>
     <string name="browser_tabs_segment_normal">Normal (%1$d)</string>
     <string name="browser_tabs_segment_private">Private (%1$d)</string>
     <string name="browser_no_normal_tabs">No normal tabs open</string>
@@ -747,6 +749,8 @@
     <string name="error_invalid_byte_range">Invalid byte range on server (HTTP 416). The remote file may have changed.</string>
     <string name="error_chunk_connection_limit">Server temporarily limited connections (HTTP %1$d) for chunk #%2$d</string>
     <string name="error_chunk_http">HTTP error %1$d while downloading chunk #%2$d</string>
+    <string name="error_unexpected_html_response">Server returned a web page (text/html) instead of the file. Open the link in Speed Browser or refresh it.</string>
+    <string name="download_error_html">The server returned a web page instead of the file (such as a login or verification screen). Open it in Speed Browser and try again.</string>
 
     <!-- HLS Download Engine Errors -->
     <string name="error_hls_task_not_found">HLS download task #%1$d not found</string>
@@ -878,9 +882,9 @@
     <string name="settings_backup_restore_failed">Failed to apply backup.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
-    <string name="dialog_add_advanced_headers">Advanced (Custom Headers)</string>
+    <string name="dialog_add_advanced_headers">Advanced options</string>
     <string name="dialog_add_headers_count">%1$d configured</string>
-    <string name="dialog_add_headers_hint">Optional HTTP headers sent with this download (e.g. Referer, Cookie, Authorization).</string>
+    <string name="dialog_add_headers_hint">Optional custom request headers (for advanced users).</string>
     <string name="dialog_add_header_name_label">Header name</string>
     <string name="dialog_add_header_value_label">Value</string>
     <string name="dialog_add_header_add">Add header</string>
@@ -968,7 +972,7 @@
     <string name="settings_adblock_refresh_all_done">Updated %1$d list(s) (%2$d custom rules active)</string>
     <string name="settings_adblock_refresh_all_partial">Updated %1$d list(s), %2$d failed</string>
     <string name="settings_adblock_manual_section">Manual Custom Rules</string>
-    <string name="settings_adblock_manual_hint">Supports ||ads.example.com^, @@||safe.example.com^, 0.0.0.0 tracker.com, or domain.com</string>
+    <string name="settings_adblock_manual_hint">Add a site to block or allow (e.g. ads.example.com or @@||safe.example.com^).</string>
     <string name="settings_adblock_manual_placeholder">||ads.example.com^ or @@||safe.example.com^</string>
     <string name="settings_adblock_manual_empty">No manual rules yet.</string>
     <string name="settings_adblock_manual_badge_allow">ALLOW</string>
@@ -997,13 +1001,13 @@
     <string name="msg_subtitle_srt_failed">Failed to convert subtitle: %1$s</string>
     <string name="msg_subtitle_empty_cues">No valid subtitle cues found in file.</string>
 
-    <string name="dialog_add_dash_detected">MPEG-DASH stream (.mpd) detected. Quality &amp; track picker will open.</string>
+    <string name="dialog_add_dash_detected">HD streaming video detected. You can choose video quality and audio.</string>
     <string name="detail_type_dash">MPEG-DASH stream</string>
     <string name="detail_resume_dash">Supported (segment-based resume)</string>
     <string name="msg_dash_added_to_queue">DASH stream added to download queue</string>
 
     <string name="dash_loading_title">Inspecting DASH stream</string>
-    <string name="dash_loading_body">Reading MPD manifest, video qualities, audio tracks, and DRM status…</string>
+    <string name="dash_loading_body">Checking available video qualities and audio options…</string>
     <string name="dash_error_title">Unable to read DASH stream</string>
     <string name="dash_drm_unsupported_title">DRM-protected stream</string>
     <string name="dash_live_unsupported_title">Live DASH streams are not supported</string>

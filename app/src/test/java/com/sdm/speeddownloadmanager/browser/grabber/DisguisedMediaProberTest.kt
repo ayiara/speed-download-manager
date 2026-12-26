@@ -344,6 +344,40 @@ class DisguisedMediaProberTest {
         assertEquals("Positive LRU cache must prevent duplicate HTTP probes", 1, probeHits.get())
     }
 
+    @Test
+    fun probe_retriesWithoutRangeWhenServerRejectsRangeWith416() = runBlocking {
+        val hlsBody = """
+            #EXTM3U
+            #EXT-X-VERSION:3
+            #EXT-X-TARGETDURATION:6
+            #EXTINF:6.0,
+            seg_001.ts
+            #EXT-X-ENDLIST
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val observedRanges = java.util.Collections.synchronizedList(mutableListOf<String?>())
+        server.register("/stream/no-range.txt") { req ->
+            val range = req.headers["range"]
+            observedRanges.add(range)
+            if (range != null) {
+                HttpResponseSpec(status = 416, contentType = "text/plain", body = "Range Not Satisfiable".toByteArray())
+            } else {
+                HttpResponseSpec(status = 200, contentType = "text/plain", body = hlsBody)
+            }
+        }
+
+        val ctx = ProbeRequestContext(
+            url = "${server.baseUrl}/stream/no-range.txt",
+            mainPageUrl = "https://other-host.test/watch",
+            referer = "https://embed-host.test/player"
+        )
+
+        val detected = prober.probe("tab_range_fallback", ctx)
+        assertNotNull("Expected HLS playlist to be detected via non-Range fallback", detected)
+        assertEquals(DetectedMediaType.HLS, detected!!.detectedType)
+        assertEquals(listOf("bytes=0-8191", null), observedRanges)
+    }
+
     private fun createMp4FtypBytes(size: Int): ByteArray {
         val bytes = ByteArray(size.coerceAtLeast(16)) { 0x00 }
         // Box size = 24 bytes (0x00000018), type = 'ftyp', brand = 'isom'
@@ -434,6 +468,7 @@ class DisguisedMediaProberTest {
                         200 -> "OK"
                         206 -> "Partial Content"
                         403 -> "Forbidden"
+                        416 -> "Range Not Satisfiable"
                         else -> "Not Found"
                     }
 

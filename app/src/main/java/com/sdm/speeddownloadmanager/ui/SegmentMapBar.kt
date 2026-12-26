@@ -92,64 +92,164 @@ object SegmentMapLabelFormatter {
 }
 
 /**
+ * Number of 1DM+-style progress blocks the Segment Map should render for [item].
+ *
+ * Engines that report their own `threadBlocks`/`chunkProgresses` always win (see
+ * [resolveDisplayThreadBlocks]); this only decides the block count for the derived fallback and
+ * for distributing segment work across blocks.
+ */
+internal fun segmentBlockCount(item: DownloadItemUiModel): Int {
+    if (item.threadBlocks.isNotEmpty()) return item.threadBlocks.size
+    if (item.chunkProgresses.isNotEmpty()) return item.chunkProgresses.size
+    val configured = item.configuredThreads.coerceAtLeast(1)
+    return when {
+        item.downloadType == DownloadType.REMOTE_ZIP_ENTRY -> 1
+        item.hasSegmentMetadata -> configured.coerceAtMost(item.totalSegments)
+        item.supportsRange || item.progressFraction != null -> configured
+        else -> 0
+    }
+}
+
+/** True when the task reports real segment counts (`totalSegments`/`completedSegments`). */
+internal val DownloadItemUiModel.hasSegmentMetadata: Boolean
+    get() = totalSegments > 0
+
+/**
+ * True when a block may still be transferring for this status.
+ *
+ * `PAUSED`/`QUEUED` keep their block structure (the blocks stay visible in the Segment Map) but the
+ * bar is rendered with `isActive = false`, so nothing pulses while the task is stopped.
+ */
+internal fun isBlockActiveStatus(status: DownloadStatus): Boolean =
+    status == DownloadStatus.DOWNLOADING
+
+/**
+ * How many leading blocks may be drawn as "actively transferring" for this snapshot.
+ *
+ * Derived blocks cannot know which exact thread owns which byte range, so the leading
+ * `activeThreads` unfinished blocks are treated as in flight — matching the engine-reported map
+ * where only the threads that actually have a connection show the active pulse.
+ */
+internal fun activeBlockBudget(item: DownloadItemUiModel): Int =
+    if (isBlockActiveStatus(item.status)) item.activeThreads.coerceAtLeast(0) else 0
+
+/**
+ * Splits [total] segment indices across [blockCount] contiguous partitions, returning the size
+ * (number of segments) of each block. Mirrors the partition math used by the HLS/DASH engines so
+ * derived bars line up with engine-reported ones.
+ */
+internal fun partitionSegmentSizes(total: Int, blockCount: Int): List<Int> {
+    if (total <= 0 || blockCount <= 0) return emptyList()
+    val count = blockCount.coerceAtMost(total)
+    return List(count) { p ->
+        val start = (p * total) / count
+        val endExclusive = (((p + 1) * total) / count).coerceAtLeast(start + 1)
+        endExclusive - start
+    }
+}
+
+/**
  * Resolves the canonical 1DM+-style per-thread progress blocks for a [DownloadItemUiModel],
  * guaranteeing identical N-block counts across both [DownloadListScreen] cards and
  * [DownloadDetailSheet].
+ *
+ * The Segment Map must never come back empty while the task is transferring: engines that publish
+ * `threadBlocks`/`chunkProgresses` are used verbatim, and every other shape (paired streams, HLS,
+ * DASH, multi-part HTTP, single stream) derives N blocks from the segment counters or from the
+ * published byte progress instead of collapsing to `emptyList()` (which previously rendered a row
+ * of blank pills / no bar at all).
  */
 fun resolveDisplayThreadBlocks(item: DownloadItemUiModel): List<ThreadBlockProgress> {
     if (item.threadBlocks.isNotEmpty()) {
         return item.threadBlocks
     }
     if (item.chunkProgresses.isNotEmpty()) {
-        val isDownloading = item.status == DownloadStatus.DOWNLOADING
+        val activeBudget = activeBlockBudget(item)
         return item.chunkProgresses.mapIndexed { idx, raw ->
             val progress = raw.coerceIn(0f, 1f)
             val completed = progress >= 0.999f
             ThreadBlockProgress(
                 index = idx,
                 progress = progress,
-                isActive = isDownloading && item.activeThreads > 0 && !completed,
+                isActive = !completed && idx < activeBudget,
                 isCompleted = completed
             )
         }
     }
-    if (item.status == DownloadStatus.MERGING &&
-        (item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH)
-    ) {
-        val count = item.configuredThreads.coerceAtLeast(1)
-            .let { if (item.totalSegments > 0) minOf(it, item.totalSegments) else it }
+
+    if (item.status == DownloadStatus.COMPLETED) {
+        val count = segmentBlockCount(item)
+        if (count <= 0) return emptyList()
         return List(count) { idx ->
+            ThreadBlockProgress(index = idx, progress = 1f, isActive = false, isCompleted = true)
+        }
+    }
+
+    if (item.status == DownloadStatus.MERGING) {
+        val count = segmentBlockCount(item)
+        if (count <= 0) return emptyList()
+        return List(count) { idx ->
+            ThreadBlockProgress(index = idx, progress = 1f, isActive = false, isCompleted = true)
+        }
+    }
+
+    val count = segmentBlockCount(item)
+    if (count <= 0) return emptyList()
+
+    // Segment-structured tasks: fill blocks from the real completed/total segment counters so the
+    // map shows finished blocks, in-flight blocks, and pending blocks instead of an all-empty row.
+    if (item.hasSegmentMetadata) {
+        val total = item.totalSegments.coerceAtLeast(1)
+        val completed = item.completedSegments.coerceIn(0, total)
+        val activeBudget = activeBlockBudget(item)
+        val sizes = partitionSegmentSizes(total, count)
+        var consumed = 0
+        var activeUsed = 0
+        return sizes.mapIndexed { idx, size ->
+            val blockCompleted = (completed - consumed).coerceIn(0, size)
+            consumed += size
+            val progress = (blockCompleted.toFloat() / size.toFloat()).coerceIn(0f, 1f)
+            val done = blockCompleted >= size
+            val isActiveBlock = !done && activeUsed < activeBudget
+            if (isActiveBlock) activeUsed++
             ThreadBlockProgress(
                 index = idx,
-                progress = 1f,
-                isActive = false,
-                isCompleted = true
+                progress = progress,
+                isActive = isActiveBlock,
+                isCompleted = done
             )
         }
     }
-    if (item.status == DownloadStatus.DOWNLOADING) {
-        val isSegmentStream = item.downloadType == DownloadType.HLS || item.downloadType == DownloadType.DASH
-        val targetCount = when {
-            item.downloadType == DownloadType.REMOTE_ZIP_ENTRY -> 1
-            isSegmentStream -> item.configuredThreads.coerceAtLeast(1)
-                .let { if (item.totalSegments > 0) minOf(it, item.totalSegments) else it }
-            item.supportsRange -> item.configuredThreads.coerceAtLeast(1)
-            item.progressFraction != null -> 1
-            else -> 0
-        }
-        if (targetCount > 0) {
-            val baseProgress = if (targetCount == 1) (item.progressFraction ?: 0f) else 0f
-            return List(targetCount) { idx ->
-                ThreadBlockProgress(
-                    index = idx,
-                    progress = baseProgress,
-                    isActive = item.activeThreads > 0 && baseProgress < 0.999f,
-                    isCompleted = baseProgress >= 0.999f
-                )
-            }
+
+    // Byte-structured tasks (paired stream, HLS/DASH before the manifest is parsed, multi-part HTTP,
+    // single stream): project the published byte fraction onto the same N blocks, left-to-right.
+    val fraction = item.progressFraction
+    val activeBudget = activeBlockBudget(item)
+    if (fraction == null) {
+        // Size still unknown: every block stays empty, the first `activeThreads` pulse.
+        return List(count) { idx ->
+            ThreadBlockProgress(
+                index = idx,
+                progress = 0f,
+                isActive = idx < activeBudget,
+                isCompleted = false
+            )
         }
     }
-    return emptyList()
+    val coveredBlocks = fraction.coerceIn(0f, 1f) * count.toFloat()
+    var activeUsed = 0
+    return List(count) { idx ->
+        val blockProgress = (coveredBlocks - idx).coerceIn(0f, 1f)
+        val done = blockProgress >= 0.999f
+        val isActiveBlock = !done && activeUsed < activeBudget
+        if (isActiveBlock) activeUsed++
+        ThreadBlockProgress(
+            index = idx,
+            progress = blockProgress,
+            isActive = isActiveBlock,
+            isCompleted = done
+        )
+    }
 }
 
 /**

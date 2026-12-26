@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationManager
 import android.os.SystemClock
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.sdm.speeddownloadmanager.R
@@ -122,12 +123,14 @@ enum class DownloadSortOrder(@param:StringRes val labelRes: Int) {
  */
 internal const val MERGING_PROGRESS_DEFAULT_PERCENT = 100
 
+@Immutable
 data class SmartReAuthTarget(
     val taskId: Long,
     val fileName: String,
     val sourcePageUrl: String
 )
 
+@Immutable
 data class DownloadItemUiModel(
     val id: Long,
     val url: String,
@@ -1711,23 +1714,94 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
+            val task = repository.getTask(taskId)
+            val isSegmentStream = task?.downloadType == DownloadType.HLS ||
+                task?.downloadType == DownloadType.DASH
+
+            // For HLS/DASH the stored segment plan is what went stale, so a refresh must
+            // re-resolve a fresh playlist before the task is resumed. Otherwise the download
+            // would resume against the very segment URLs that were just rejected.
+            var refreshFailedMessage: String? = null
+            if (task != null && isSegmentStream) {
+                refreshFailedMessage = reResolveSegmentPlaylist(task, cleanUrl)
+            }
+
             repository.refreshTaskUrl(taskId, cleanUrl)
             localFlags.update {
                 it.copy(
                     refreshUrlTargetId = null,
                     snackbarEvent = createSnackbarEvent(
-                        if (autoResume) {
-                            app.getString(R.string.msg_link_updated_resuming)
-                        } else {
-                            app.getString(R.string.msg_link_updated)
+                        when {
+                            refreshFailedMessage != null -> refreshFailedMessage
+                            autoResume -> app.getString(R.string.msg_link_updated_resuming)
+                            else -> app.getString(R.string.msg_link_updated)
                         }
                     )
                 )
             }
-            if (autoResume) {
+            if (autoResume && refreshFailedMessage == null) {
                 DownloadForegroundService.startOrResume(app, taskId)
             }
         }
+    }
+
+    /**
+     * Re-resolves an HLS/DASH playlist for a refreshed link and persists the fresh session
+     * headers (`Cookie` / `Referer` / `User-Agent`) gathered from the live browser jar.
+     *
+     * @return an error message when the playlist could not be resolved, or null on success.
+     */
+    private suspend fun reResolveSegmentPlaylist(
+        task: DownloadTaskEntity,
+        candidateUrl: String
+    ): String? {
+        return try {
+            val cookieFromJar = readCookieForUrl(candidateUrl)
+            val effectiveCookie = cookieFromJar ?: task.cookie
+            val resolved = app.hlsPlaylistParser.resolveMediaPlaylists(
+                url = candidateUrl,
+                explicitAudioPlaylistUrl = task.audioPlaylistUrl,
+                cookie = effectiveCookie,
+                referer = task.referer,
+                userAgent = task.userAgent,
+                customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson)
+            )
+            val segmentCount = resolved.videoPlaylist.segments.size +
+                (resolved.audioPlaylist?.segments?.size ?: 0)
+            if (segmentCount <= 0) {
+                return app.getString(R.string.hls_error_title)
+            }
+            AppLog.d(
+                "SDM_DEBUG",
+                "Refresh link task #${task.id}: playlist segar memuat $segmentCount segmen " +
+                    "(video=${resolved.videoPlaylist.segments.size}, " +
+                    "audio=${resolved.audioPlaylist?.segments?.size ?: 0})"
+            )
+            // Persist the refreshed session so the resume uses the same credentials.
+            repository.refreshTaskUrlAndSession(
+                taskId = task.id,
+                newUrl = resolved.videoPlaylist.playlistUrl,
+                cookie = effectiveCookie,
+                referer = task.referer,
+                userAgent = task.userAgent,
+                customHeadersJson = task.customHeadersJson
+            )
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLog.w(
+                "SDM_DEBUG",
+                "Refresh link task #${task.id}: gagal me-resolve playlist segar: ${e.message}"
+            )
+            e.message ?: app.getString(R.string.hls_error_title)
+        }
+    }
+
+    private fun readCookieForUrl(url: String): String? {
+        return runCatching {
+            android.webkit.CookieManager.getInstance().getCookie(url)
+        }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     fun deleteDownload(taskId: Long) {

@@ -11,6 +11,7 @@ import android.util.LruCache
 import android.webkit.CookieManager
 import android.webkit.WebViewClient
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -89,6 +90,7 @@ enum class BrowserErrorKind {
     BLOCKED
 }
 
+@Immutable
 data class BrowserPageError(
     val url: String,
     val kind: BrowserErrorKind,
@@ -96,6 +98,7 @@ data class BrowserPageError(
     val detail: String? = null
 )
 
+@Immutable
 data class BrowserTabState(
     val tabId: String,
     val url: String = "",

@@ -578,14 +578,7 @@ fun AddDownloadDialog(
                     }
                 }
 
-                ThreadSelectorControl(
-                    threadCount = threadCount,
-                    onThreadCountChange = { threadCount = it },
-                    title = stringResource(R.string.dialog_add_threads_label),
-                    helperText = stringResource(R.string.dialog_add_threads_helper)
-                )
-
-                // Collapsible Advanced (Custom Headers) Section
+                // Collapsible Advanced Options (Connections & Custom Headers)
                 val configuredHeaderCount = headerRows.count { it.name.isNotBlank() }
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -622,16 +615,22 @@ fun AddDownloadDialog(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                if (configuredHeaderCount > 0) {
-                                    Text(
-                                        text = stringResource(
-                                            R.string.dialog_add_headers_count,
-                                            configuredHeaderCount
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                val summaryText = if (configuredHeaderCount > 0) {
+                                    "${stringResource(R.string.dialog_add_threads_value, threadCount)} • ${
+                                        stringResource(R.string.dialog_add_headers_count, configuredHeaderCount)
+                                    }"
+                                } else {
+                                    stringResource(R.string.dialog_add_threads_value, threadCount)
                                 }
+                                Text(
+                                    text = summaryText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (configuredHeaderCount > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
                             }
                             Icon(
                                 imageVector = if (showAdvancedHeaders) {
@@ -651,6 +650,15 @@ fun AddDownloadDialog(
                                     .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                ThreadSelectorControl(
+                                    threadCount = threadCount,
+                                    onThreadCountChange = { threadCount = it },
+                                    title = stringResource(R.string.dialog_add_threads_label),
+                                    helperText = stringResource(R.string.dialog_add_threads_helper)
+                                )
+
+                                HorizontalDivider()
+
                                 Text(
                                     text = stringResource(R.string.dialog_add_headers_hint),
                                     style = MaterialTheme.typography.bodySmall,

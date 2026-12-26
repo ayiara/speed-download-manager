@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
@@ -125,7 +126,8 @@ fun DetectedMediaBottomSheet(
     onOpenInNewTab: (String) -> Unit = {},
     isReAuthMode: Boolean = false,
     extractorPlatformUrl: String? = null,
-    onExtractPageVideo: (() -> Unit)? = null
+    onExtractPageVideo: (() -> Unit)? = null,
+    onTryExtractPage: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -195,7 +197,7 @@ fun DetectedMediaBottomSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!isReAuthMode) {
+                        if (!isReAuthMode && (items.size > 1 || isMultiSelectMode)) {
                             TextButton(
                                 onClick = {
                                     isMultiSelectMode = !isMultiSelectMode
@@ -288,11 +290,13 @@ fun DetectedMediaBottomSheet(
             // Category Filter Chips (All, Video, Audio, Files/Archives, Images)
             if (items.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(DetectedMediaFilter.entries) { filter ->
+                    DetectedMediaFilter.entries.forEach { filter ->
                         val count = countsByFilter[filter] ?: 0
                         val baseLabel = when (filter) {
                             DetectedMediaFilter.ALL -> stringResource(R.string.detected_filter_all)
@@ -324,7 +328,9 @@ fun DetectedMediaBottomSheet(
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    val visibleUrls = filteredItems.map { it.url }.toSet()
+                    val visibleUrls = remember(filteredItems) {
+                        filteredItems.map { it.url }.toSet()
+                    }
                     val allVisibleSelected = visibleUrls.isNotEmpty() && visibleUrls.all { it in selectedUrls }
                     Row(
                         modifier = Modifier
@@ -363,12 +369,12 @@ fun DetectedMediaBottomSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 32.dp),
+                        .padding(vertical = 28.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.TravelExplore,
@@ -388,6 +394,38 @@ fun DetectedMediaBottomSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+                        if (!isReAuthMode) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                )
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.detected_empty_encrypted_tip),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                            if (onTryExtractPage != null) {
+                                OutlinedButton(
+                                    onClick = onTryExtractPage,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SmartDisplay,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.detected_empty_try_extract))
+                                }
+                            }
+                        }
                     }
                 }
             } else if (filteredItems.isEmpty()) {
@@ -414,7 +452,14 @@ fun DetectedMediaBottomSheet(
                 ) {
                     items(
                         items = filteredItems,
-                        key = { it.url }
+                        key = { it.url },
+                        contentType = {
+                            when {
+                                it.isHls || it.isDash -> "stream"
+                                it.isSubtitle -> "subtitle"
+                                else -> "file"
+                            }
+                        }
                     ) { media ->
                         val isZipItem = !isReAuthMode &&
                             onPeekZipItem != null &&

@@ -63,6 +63,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -439,6 +440,7 @@ private fun DownloadDetailSheetContent(
         item.activeThreads,
         item.supportsRange,
         item.totalSegments,
+        item.completedSegments,
         item.progressFraction
     ) {
         resolveDisplayThreadBlocks(item)
@@ -483,6 +485,16 @@ private fun DownloadDetailSheetContent(
                     )
                 }
 
+                // Always-rendered download progress bar: determinate while the total byte count is
+                // known, indeterminate until the server probe reports it. The sheet previously only
+                // showed the sparkline + segment map, so a paired-stream download with no segment
+                // counters had no visible progress bar at all.
+                DownloadProgressBar(
+                    fraction = item.progressFraction,
+                    speedBytesPerSec = item.speedBytesPerSec,
+                    etaSeconds = item.etaSeconds
+                )
+
                 DetailedSpeedSparkline(
                     samplesBps = item.speedHistoryBps,
                     currentSpeedBps = item.speedBytesPerSec,
@@ -497,6 +509,42 @@ private fun DownloadDetailSheetContent(
                         threadBlocks = displayBlocks,
                         activeThreads = item.activeThreads,
                         isActive = true,
+                        downloadType = item.downloadType,
+                        status = item.status,
+                        completedSegments = item.completedSegments,
+                        totalSegments = item.totalSegments,
+                        configuredThreads = item.configuredThreads,
+                        supportsRange = item.supportsRange
+                    )
+                }
+            }
+        }
+    } else if (item.status == DownloadStatus.PAUSED) {
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            border = SdmTheme.cardBorder,
+            colors = CardDefaults.outlinedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                DownloadProgressBar(
+                    fraction = item.progressFraction,
+                    speedBytesPerSec = 0L,
+                    etaSeconds = null
+                )
+
+                if (displayBlocks.isNotEmpty()) {
+                    DetailedSegmentMapCard(
+                        threadBlocks = displayBlocks,
+                        activeThreads = 0,
+                        isActive = false,
                         downloadType = item.downloadType,
                         status = item.status,
                         completedSegments = item.completedSegments,
@@ -1168,6 +1216,70 @@ private fun HashValueRow(
     }
 }
 
+/**
+ * Progress bar for the active / paused download in the detail sheet.
+ *
+ * Determinate (`0f..1f`) whenever the total byte count is known, indeterminate while the size is
+ * still unknown (server probe pending). The fraction is clamped defensively so a stale snapshot
+ * can never push the indicator out of range.
+ */
+@Composable
+private fun DownloadProgressBar(
+    fraction: Float?,
+    speedBytesPerSec: Long,
+    etaSeconds: Long?,
+    modifier: Modifier = Modifier
+) {
+    val barModifier = modifier
+        .fillMaxWidth()
+        .height(8.dp)
+        .clip(RoundedCornerShape(4.dp))
+        .testTag(DETAIL_PROGRESS_BAR_TEST_TAG)
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val accent = MaterialTheme.colorScheme.primary
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (fraction != null) {
+            LinearProgressIndicator(
+                progress = { fraction.coerceIn(0f, 1f) },
+                modifier = barModifier,
+                color = accent,
+                trackColor = trackColor
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = barModifier,
+                color = accent,
+                trackColor = trackColor
+            )
+        }
+
+        val percentText = fraction?.let { "${(it.coerceIn(0f, 1f) * 100f).toInt()}%" }
+        val telemetryText = when {
+            speedBytesPerSec > 0L -> {
+                val etaPart = etaSeconds?.let { " • ${FormatUtils.formatEta(it, FormatUtils.currentLocale())}" }.orEmpty()
+                "${FormatUtils.formatSpeed(speedBytesPerSec)}$etaPart"
+            }
+            else -> null
+        }
+        val summary = listOfNotNull(percentText, telemetryText).joinToString(" • ")
+        if (summary.isNotEmpty()) {
+            Text(
+                text = summary,
+                style = MaterialTheme.typography.labelSmall.tabular(),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 @Composable
 private fun DetailInfoRow(
     icon: ImageVector,
@@ -1358,3 +1470,4 @@ private fun readClipboardTextForChecksum(context: Context): String? {
 
 private const val CHECKSUM_BUFFER_SIZE = 64 * 1024
 const val DETAIL_SHEET_SCROLL_COLUMN_TEST_TAG = "download_detail_sheet_scroll_column"
+const val DETAIL_PROGRESS_BAR_TEST_TAG = "download_detail_progress_bar"

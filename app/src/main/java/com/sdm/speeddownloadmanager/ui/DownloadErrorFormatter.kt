@@ -16,6 +16,7 @@ enum class DownloadErrorCategory {
     RATE_LIMITED,
     SERVER_ERROR,
     INSUFFICIENT_STORAGE,
+    HTML_RESPONSE,
     SSL_OR_SECURITY,
     UNKNOWN
 }
@@ -75,6 +76,15 @@ object DownloadErrorFormatter {
             lower.contains("ruang penyimpanan tidak cukup")
         ) {
             return DownloadErrorCategory.INSUFFICIENT_STORAGE
+        }
+
+        // 1b. Unexpected HTML web page returned instead of a binary/media file
+        if (
+            lower.contains("text/html") ||
+            lower.contains("returned a web page") ||
+            lower.contains("mengembalikan halaman web")
+        ) {
+            return DownloadErrorCategory.HTML_RESPONSE
         }
 
         // 2. Specific HTTP status codes (checked before generic network/timeout matchers)
@@ -163,6 +173,7 @@ object DownloadErrorFormatter {
         DownloadErrorCategory.RATE_LIMITED -> R.string.download_error_rate_limited
         DownloadErrorCategory.SERVER_ERROR -> R.string.download_error_server
         DownloadErrorCategory.INSUFFICIENT_STORAGE -> R.string.download_error_storage
+        DownloadErrorCategory.HTML_RESPONSE -> R.string.download_error_html
         DownloadErrorCategory.SSL_OR_SECURITY -> R.string.download_error_ssl
         DownloadErrorCategory.UNKNOWN -> R.string.download_error_generic
     }
@@ -195,7 +206,7 @@ object DownloadErrorFormatter {
             lower.contains("cdn-blocked") ||
             lower.contains("errors.edgesuite.net") ||
             (lower.contains("access denied") && lower.contains("reference #")) ||
-            lower.contains("cf-ray") ||
+            lower.contains("cf-mitigated") ||
             (lower.contains("cdn-cache=hit") && lower.contains("type=static"))
     }
 }

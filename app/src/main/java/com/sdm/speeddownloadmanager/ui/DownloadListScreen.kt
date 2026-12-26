@@ -25,6 +25,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +47,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -337,9 +338,12 @@ fun DownloadListScreen(
     var showClearCompletedDialog by remember { mutableStateOf(false) }
     val latestItemsState = rememberUpdatedState(uiState.items)
 
-    // Intercept system back button to cleanly exit multi-select mode only when Downloads tab is active
+    // Intercept system back button to cleanly exit multi-select or search mode when Downloads tab is active
     BackHandler(enabled = isTabActive && uiState.isMultiSelectMode) {
         onClearSelection()
+    }
+    BackHandler(enabled = isTabActive && uiState.isSearchActive && !uiState.isMultiSelectMode) {
+        onCloseSearch()
     }
 
     if (showDialogsAndSnackbar) {
@@ -777,7 +781,8 @@ fun DownloadListScreen(
                 ) {
                     items(
                         items = uiState.items,
-                        key = { it.id }
+                        key = { it.id },
+                        contentType = { it.status }
                     ) { item ->
                         val isSelected = item.id in uiState.selectedTaskIds
                         SwipeableDownloadCard(
@@ -1119,15 +1124,13 @@ private fun CategoryFilterRow(
         }
     }
 
-    LazyRow(
-        modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp),
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(
-            items = chips,
-            key = { it.name }
-        ) { category ->
+        chips.forEach { category ->
             val selected = selectedCategory == category
             FilterChip(
                 selected = selected,
@@ -1364,24 +1367,12 @@ private fun DownloadTaskCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    // Compact 1-line metadata row: micro type chips + percent / short status
+                    // Compact 1-line metadata row: essential badges + percent / short status
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (item.downloadType == DownloadType.HLS) {
-                            MicroMetaChip(
-                                text = "HLS",
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else if (item.downloadType == DownloadType.DASH) {
-                            MicroMetaChip(
-                                text = "DASH",
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        } else if (item.downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
+                        if (item.downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
                             MicroMetaChip(
                                 text = stringResource(R.string.card_zip_entry_badge),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1404,23 +1395,6 @@ private fun DownloadTaskCard(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                 icon = Icons.Rounded.ContentCut
-                            )
-                        }
-
-                        if (item.status == DownloadStatus.DOWNLOADING && item.configuredThreads > 1) {
-                            val threadsLabel = if (item.activeThreads > 0) {
-                                stringResource(
-                                    R.string.card_threads_active,
-                                    item.activeThreads,
-                                    item.configuredThreads
-                                )
-                            } else {
-                                stringResource(R.string.card_threads_count, item.configuredThreads)
-                            }
-                            MicroMetaChip(
-                                text = threadsLabel,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -1661,6 +1635,7 @@ private fun DownloadTaskCard(
                         item.activeThreads,
                         item.supportsRange,
                         item.totalSegments,
+                        item.completedSegments,
                         progressFraction
                     ) {
                         resolveDisplayThreadBlocks(item)
@@ -1742,7 +1717,29 @@ private fun DownloadTaskCard(
 
                 DownloadStatus.MERGING -> {
                     val mergeFraction = item.progressFraction
-                    if (mergeFraction != null) {
+                    val mergeBlocks = remember(
+                        item.threadBlocks,
+                        item.chunkProgresses,
+                        item.status,
+                        item.downloadType,
+                        item.configuredThreads,
+                        item.activeThreads,
+                        item.supportsRange,
+                        item.totalSegments,
+                        item.completedSegments,
+                        mergeFraction
+                    ) {
+                        resolveDisplayThreadBlocks(item)
+                    }
+                    if (mergeBlocks.isNotEmpty()) {
+                        SegmentMapBar(
+                            threadBlocks = mergeBlocks,
+                            barHeight = 7.dp,
+                            cornerRadius = 3.5.dp,
+                            gapWidth = 3.dp,
+                            isActive = false
+                        )
+                    } else if (mergeFraction != null) {
                         LinearProgressIndicator(
                             progress = { mergeFraction },
                             modifier = Modifier
@@ -1783,19 +1780,43 @@ private fun DownloadTaskCard(
                 }
 
                 DownloadStatus.QUEUED, DownloadStatus.PAUSED, DownloadStatus.CANCELLED -> {
-                    LinearProgressIndicator(
-                        progress = { item.progressFraction ?: 0f },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = if (item.status == DownloadStatus.PAUSED) {
-                            SdmTheme.colors.warning
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        },
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    )
+                    val pausedBlocks = remember(
+                        item.threadBlocks,
+                        item.chunkProgresses,
+                        item.status,
+                        item.downloadType,
+                        item.configuredThreads,
+                        item.activeThreads,
+                        item.supportsRange,
+                        item.totalSegments,
+                        item.completedSegments,
+                        item.progressFraction
+                    ) {
+                        resolveDisplayThreadBlocks(item)
+                    }
+                    if (pausedBlocks.isNotEmpty()) {
+                        SegmentMapBar(
+                            threadBlocks = pausedBlocks,
+                            barHeight = 5.dp,
+                            cornerRadius = 2.5.dp,
+                            gapWidth = 3.dp,
+                            isActive = false
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { item.progressFraction ?: 0f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = if (item.status == DownloadStatus.PAUSED) {
+                                SdmTheme.colors.warning
+                            } else {
+                                MaterialTheme.colorScheme.secondary
+                            },
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

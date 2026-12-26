@@ -1,5 +1,7 @@
 package com.sdm.speeddownloadmanager.engine
 
+import androidx.compose.runtime.Immutable
+
 enum class DownloadType {
     DIRECT,
     HLS,
@@ -27,6 +29,7 @@ enum class DownloadStatus {
         get() = this == PAUSED || this == FAILED || this == CANCELLED
 }
 
+@Immutable
 data class ThreadBlockProgress(
     val index: Int,
     val progress: Float,

@@ -350,10 +350,14 @@ class DownloadRepository(
             DownloadStatus.PAUSED
         }
         val trimmedUrl = newUrl.trim()
-        if ((task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) &&
-            trimmedUrl != task.url
-        ) {
-            // Flush both Room segment rows and on-disk task contents so old segments never mix with the new link/resolution
+        if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
+            // Always flush the cached segment plan for segment streams.
+            //
+            // Even when the URL is unchanged, tapping `Refresh link` on an HLS task means the
+            // stored segment URLs / segment plan are the thing that went stale (signed segment
+            // paths expire mid-download). Keeping the old rows would make `prepareSegments`
+            // short-circuit on the cached copy and resume against the very URLs that were just
+            // rejected, so the refresh would appear to do nothing.
             downloadDao.deleteHlsSegmentsForTask(taskId)
             deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
             downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)
@@ -380,9 +384,9 @@ class DownloadRepository(
             DownloadStatus.PAUSED
         }
         val trimmedUrl = newUrl.trim()
-        if ((task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) &&
-            trimmedUrl != task.url
-        ) {
+        if (task.downloadType == DownloadType.HLS || task.downloadType == DownloadType.DASH) {
+            // See refreshTaskUrl: an explicit refresh on a segment stream always drops the cached
+            // segment plan, even when the URL itself is unchanged.
             downloadDao.deleteHlsSegmentsForTask(taskId)
             deleteHlsTaskDirectoryContents(taskId, task.tempFilePath)
             downloadDao.updateTaskHlsProgress(taskId, 0, 0, 0L)

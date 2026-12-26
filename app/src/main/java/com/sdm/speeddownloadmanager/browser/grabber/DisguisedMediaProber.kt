@@ -6,6 +6,7 @@ import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.browser.MediaCategory
 import com.sdm.speeddownloadmanager.browser.MediaSniffer
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
+import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -247,10 +248,30 @@ class DisguisedMediaProber(
 
     private data class ProbeOutcome(
         val item: DetectedMediaItem?,
-        val cacheable: Boolean
+        val cacheable: Boolean,
+        val httpStatus: Int? = null
     )
 
     private suspend fun executeBoundedGetProbe(context: ProbeRequestContext): ProbeOutcome {
+        val rangedOutcome = executeSingleGetProbe(context, includeRangeHeader = true)
+        if (rangedOutcome.item != null || !rangedOutcome.cacheable) {
+            return rangedOutcome
+        }
+        val status = rangedOutcome.httpStatus
+        if (status == 400 || status == 403 || status == 416) {
+            AppLog.d(
+                TAG,
+                "Retrying probe without Range after HTTP $status: ${context.url.substringBefore('?').take(120)}"
+            )
+            return executeSingleGetProbe(context, includeRangeHeader = false)
+        }
+        return rangedOutcome
+    }
+
+    private suspend fun executeSingleGetProbe(
+        context: ProbeRequestContext,
+        includeRangeHeader: Boolean
+    ): ProbeOutcome {
         currentCoroutineContext().ensureActive()
         val parsedUrl = context.url.toHttpUrlOrNull() ?: return ProbeOutcome(null, cacheable = true)
 
@@ -266,10 +287,13 @@ class DisguisedMediaProber(
         val reqBuilder = Request.Builder()
             .url(parsedUrl)
             .get()
-            .header("Range", "bytes=0-${MAX_PROBE_BYTES - 1}")
             .header("Accept", "*/*")
             .header("Accept-Encoding", "identity")
             .header("User-Agent", effectiveUa)
+
+        if (includeRangeHeader) {
+            reqBuilder.header("Range", "bytes=0-${MAX_PROBE_BYTES - 1}")
+        }
 
         sanitizeHeaderValue(context.referer)?.let { reqBuilder.header("Referer", it) }
         sanitizeHeaderValue(context.origin)?.let { reqBuilder.header("Origin", it) }
@@ -293,7 +317,12 @@ class DisguisedMediaProber(
                 currentCoroutineContext().ensureActive()
                 statusCode = response.code
                 if (statusCode !in 200..299) {
-                    return ProbeOutcome(null, cacheable = true)
+                    AppLog.d(
+                        TAG,
+                        "Probe rejected (HTTP $statusCode, range=$includeRangeHeader): " +
+                            context.url.substringBefore('?').take(120)
+                    )
+                    return ProbeOutcome(null, cacheable = true, httpStatus = statusCode)
                 }
 
                 contentType = response.header("Content-Type")
@@ -308,13 +337,13 @@ class DisguisedMediaProber(
                     ?.toLongOrNull()
                     ?.takeIf { it >= 0L }
 
-                val body = response.body ?: return ProbeOutcome(null, cacheable = true)
+                val body = response.body ?: return ProbeOutcome(null, cacheable = true, httpStatus = statusCode)
                 val readResult = readUpToMaxBytes(body.byteStream())
                 prefixBytes = readResult.first
                 reachedEof = readResult.second
 
-                // If server ignored Range and started streaming a large body, cancel immediately
-                // so OkHttp does not drain trailing bytes on close.
+                // If server ignored Range (or we retried without Range) and started streaming a
+                // large body, cancel immediately so OkHttp does not drain trailing bytes on close.
                 if (!reachedEof && prefixBytes.size >= MAX_PROBE_BYTES) {
                     val headerKnownTotal = if (statusCode == 206) {
                         parseTotalFromContentRange(contentRange)
@@ -342,7 +371,15 @@ class DisguisedMediaProber(
                 totalSizeBytes = totalSizeBytes,
                 bytes = prefixBytes,
                 pageTitle = context.pageTitle
-            ) ?: return ProbeOutcome(null, cacheable = true)
+            ) ?: run {
+                AppLog.d(
+                    TAG,
+                    "Probe skipped (unrecognized payload, HTTP $statusCode, mime='$contentType', " +
+                        "bytes=${prefixBytes.size}, total=$totalSizeBytes): " +
+                        context.url.substringBefore('?').take(120)
+                )
+                return ProbeOutcome(null, cacheable = true, httpStatus = statusCode)
+            }
 
             val item = DetectedMediaItem(
                 url = context.url,
@@ -360,10 +397,15 @@ class DisguisedMediaProber(
                 detectedType = classification.detectedType,
                 headers = capturedHeaders
             )
-            ProbeOutcome(item = item, cacheable = true)
+            ProbeOutcome(item = item, cacheable = true, httpStatus = statusCode)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            AppLog.d(
+                TAG,
+                "Probe failed transiently (${t.javaClass.simpleName}, range=$includeRangeHeader): " +
+                    context.url.substringBefore('?').take(120)
+            )
             // Transient I/O / timeout failure: do not permanently poison negative cache.
             ProbeOutcome(null, cacheable = false)
         } finally {
@@ -402,6 +444,7 @@ class DisguisedMediaProber(
     )
 
     companion object {
+        private const val TAG = "SDM_PROBER"
         const val MAX_PROBE_BYTES: Int = 8192
         const val MIN_DIRECT_MEDIA_BYTES: Long = 150L * 1024L
         const val DEFAULT_MAX_CONCURRENT_PROBES: Int = 3
