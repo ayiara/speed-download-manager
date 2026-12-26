@@ -342,23 +342,21 @@ fun SegmentMapBar(
 
                         if (clampedProgress > 0f) {
                             val filledWidth = (size.width * clampedProgress).coerceIn(0f, size.width)
+                            drawRect(
+                                color = primaryColor,
+                                topLeft = Offset.Zero,
+                                size = Size(filledWidth, size.height)
+                            )
                             if (blockIsActive) {
                                 val pulse = pulseState?.value ?: 0.5f
-                                val leadingColor = lerp(primaryColor, activeAccentColor, 0.35f + 0.65f * pulse)
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(primaryColor, leadingColor),
-                                        startX = 0f,
-                                        endX = filledWidth.coerceAtLeast(1f)
-                                    ),
-                                    topLeft = Offset.Zero,
-                                    size = Size(filledWidth, size.height)
+                                val highlightAlpha = 0.22f + 0.48f * pulse
+                                val tipWidth = (filledWidth * 0.45f).coerceAtLeast(
+                                    minOf(filledWidth, size.height * 1.5f)
                                 )
-                            } else {
                                 drawRect(
-                                    color = primaryColor,
-                                    topLeft = Offset.Zero,
-                                    size = Size(filledWidth, size.height)
+                                    color = activeAccentColor.copy(alpha = highlightAlpha),
+                                    topLeft = Offset(filledWidth - tipWidth, 0f),
+                                    size = Size(tipWidth, size.height)
                                 )
                             }
                         }

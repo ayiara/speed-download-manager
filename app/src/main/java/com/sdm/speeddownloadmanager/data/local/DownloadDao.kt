@@ -39,6 +39,8 @@ interface DownloadDao {
             totalBytes = :totalBytes,
             supportsRange = :supportsRange,
             threadCount = :threadCount,
+            etag = :etag,
+            lastModified = :lastModified,
             updatedAt = :updatedAt
         WHERE id = :taskId
         """
@@ -51,6 +53,8 @@ interface DownloadDao {
         totalBytes: Long,
         supportsRange: Boolean,
         threadCount: Int,
+        etag: String? = null,
+        lastModified: String? = null,
         updatedAt: Long = System.currentTimeMillis()
     )
 
@@ -88,6 +92,8 @@ interface DownloadDao {
         """
         UPDATE download_tasks
         SET url = :newUrl,
+            etag = NULL,
+            lastModified = NULL,
             errorMessage = NULL,
             status = :newStatus,
             updatedAt = :updatedAt
@@ -109,6 +115,8 @@ interface DownloadDao {
             referer = :referer,
             userAgent = :userAgent,
             customHeadersJson = :customHeadersJson,
+            etag = NULL,
+            lastModified = NULL,
             errorMessage = NULL,
             status = :newStatus,
             updatedAt = :updatedAt

@@ -35,7 +35,7 @@
 
     <!-- Download List Screen -->
     <string name="downloads_title">Downloads</string>
-    <string name="downloads_search_placeholder">Search file name or URL…</string>
+    <string name="downloads_search_placeholder">Search file name or link…</string>
     <string name="cd_close_search">Close search</string>
     <string name="cd_search_downloads">Search downloads</string>
     <string name="cd_sort_downloads">Sort downloads</string>
@@ -50,12 +50,12 @@
 
     <string name="banner_schedule_title">Scheduled download active</string>
     <string name="banner_schedule_subtitle">Auto-starts: %1$s</string>
-    <string name="banner_clipboard_title">Link detected in clipboard</string>
+    <string name="banner_clipboard_title">Copied link detected</string>
 
     <!-- Download Status & Card -->
     <string name="status_downloading">Downloading</string>
     <string name="status_merging">Merging</string>
-    <string name="status_merging_mp4">Merging MP4</string>
+    <string name="status_merging_mp4">Saving MP4</string>
     <string name="status_queued">Queued</string>
     <string name="status_paused">Paused</string>
     <string name="status_completed">Completed</string>
@@ -68,8 +68,8 @@
     <string name="paired_stream_merging">Merging video &amp; audio…</string>
     <string name="paired_stream_exporting">Saving file…</string>
     <string name="card_connecting">Connecting…</string>
-    <string name="card_loading_segments">Loading segments • %1$s</string>
-    <string name="card_segments_progress">%1$d/%2$d segments • %3$s</string>
+    <string name="card_loading_segments">Loading video parts • %1$s</string>
+    <string name="card_segments_progress">%1$d/%2$d parts • %3$s</string>
     <string name="card_threads_active">%1$d/%2$d active connections</string>
     <string name="card_threads_count">%1$d connections</string>
     <string name="card_remux_mp4">Preparing MP4 video</string>
@@ -79,55 +79,59 @@
     <string name="action_resume">Resume</string>
     <string name="action_retry">Retry</string>
     <string name="action_refresh_link">Refresh link</string>
-    <string name="action_smart_reauth">Smart Re-Auth</string>
+    <string name="action_smart_reauth">Auto-refresh</string>
 
     <!-- Empty States -->
     <string name="empty_search_title">No matching downloads</string>
-    <string name="empty_search_subtitle">Try a different keyword for the file name or URL.</string>
+    <string name="empty_search_subtitle">Try a different keyword for the file name or link.</string>
     <string name="empty_all_title">No downloads yet</string>
-    <string name="empty_all_subtitle">Add a direct link or open Speed Browser to capture media and files automatically.</string>
+    <string name="empty_all_subtitle">Start downloading videos or files by pasting a link, sharing from another app, or opening Speed Browser.</string>
     <string name="empty_active_title">No active downloads</string>
     <string name="empty_active_subtitle">Running, queued, and paused downloads will appear here.</string>
     <string name="empty_completed_title">No completed downloads</string>
-    <string name="empty_completed_subtitle">Finished downloads are automatically exported to your Downloads folder.</string>
+    <string name="empty_completed_subtitle">Finished downloads are automatically saved to your Downloads folder.</string>
     <string name="action_add_link">Add link</string>
     <string name="action_open_browser">Open browser</string>
+    <string name="empty_guide_title">Quick ways to download</string>
+    <string name="empty_guide_step_share">Share a link from YouTube, TikTok, Instagram, or other apps</string>
+    <string name="empty_guide_step_paste">Copy any file or video link, then tap Add link</string>
+    <string name="empty_guide_step_browser">Play a video in Speed Browser to capture it automatically</string>
 
     <!-- Delete & Clear Completed Dialogs -->
     <string name="dialog_delete_title">Delete download?</string>
     <string name="dialog_delete_active_body">“%1$s” is currently running. Deleting it will stop the download and remove temporary data.</string>
-    <string name="dialog_delete_completed_body">Remove “%1$s” from the list? The exported file in Downloads will remain on your device.</string>
+    <string name="dialog_delete_completed_body">Remove “%1$s” from the list? The saved file in Downloads will remain on your device.</string>
     <string name="dialog_delete_other_body">Delete “%1$s” and its incomplete temporary files?</string>
     <string name="dialog_clear_completed_title">Clear completed downloads?</string>
-    <string name="dialog_clear_completed_body">Remove %1$d completed items from the list? Exported files in Downloads will not be deleted.</string>
+    <string name="dialog_clear_completed_body">Remove %1$d completed items from the list? Saved files in Downloads will not be deleted.</string>
     <string name="action_clear_list">Clear list</string>
 
     <!-- Add Download Dialog -->
     <string name="dialog_add_title">Add download</string>
     <string name="dialog_add_session_hint">Your browser session is linked automatically for this download.</string>
-    <string name="dialog_add_url_label">Download URL</string>
+    <string name="dialog_add_url_label">Download link</string>
     <string name="dialog_add_url_placeholder">https://example.com/file.zip</string>
     <string name="dialog_add_hls_detected">Streaming video detected. Quality options will appear next.</string>
-    <string name="dialog_add_clipboard_detected">URL detected automatically from clipboard</string>
+    <string name="dialog_add_clipboard_detected">Link detected automatically from clipboard</string>
     <string name="dialog_add_filename_label">File name (optional)</string>
-    <string name="dialog_add_filename_auto">Automatic from URL or server</string>
+    <string name="dialog_add_filename_auto">Automatic from link or server</string>
     <string name="dialog_add_threads_label">Parallel connections</string>
     <string name="dialog_add_threads_value">%1$d connections</string>
     <string name="dialog_add_threads_helper">Automatically adjusts if the server limits parallel connections.</string>
-    <string name="error_invalid_url">Enter a valid http:// or https:// URL</string>
+    <string name="error_invalid_url">Enter a valid http:// or https:// link</string>
     <string name="cd_paste_clipboard">Paste from clipboard</string>
     <string name="action_peek_zip">Peek ZIP contents</string>
     <string name="source_external_app">Link received from another app</string>
     <string name="source_clipboard">Detected from clipboard</string>
     <string name="source_browser_direct">Captured from Speed Browser</string>
-    <string name="source_browser_sniffer">Detected by Sniffer (%1$s)</string>
+    <string name="source_browser_sniffer">Detected automatically (%1$s)</string>
 
     <!-- Batch Download Dialog -->
     <string name="dialog_batch_title">Batch download</string>
-    <string name="dialog_batch_desc">Enter one http:// or https:// URL per line to queue multiple files at once.</string>
+    <string name="dialog_batch_desc">Enter one http:// or https:// link per line to download multiple files at once.</string>
     <string name="action_paste_clipboard">Paste clipboard</string>
-    <string name="dialog_batch_urls_label">URL list (1 per line)</string>
-    <string name="dialog_batch_valid_count">Valid URLs detected: %1$d</string>
+    <string name="dialog_batch_urls_label">Link list (1 per line)</string>
+    <string name="dialog_batch_valid_count">Valid links detected: %1$d</string>
     <string name="dialog_batch_ignored_count">%1$d lines skipped</string>
     <string name="dialog_batch_threads_label">Connections per file</string>
     <string name="dialog_batch_start_now">Start queue immediately</string>
@@ -145,26 +149,26 @@
 
     <!-- Refresh URL Dialog -->
     <string name="dialog_refresh_title">Refresh download link</string>
-    <string name="dialog_refresh_hls_hint">Saved segments (%1$s) will be preserved without restarting from zero.</string>
-    <string name="dialog_refresh_chunk_hint">Saved chunk progress (%1$s) will be preserved without restarting from zero.</string>
-    <string name="action_use_clipboard_url">Use clipboard URL</string>
-    <string name="dialog_refresh_new_url_label">New URL</string>
+    <string name="dialog_refresh_hls_hint">Saved video parts (%1$s) will be kept without restarting from zero.</string>
+    <string name="dialog_refresh_chunk_hint">Saved progress (%1$s) will be kept without restarting from zero.</string>
+    <string name="action_use_clipboard_url">Use copied link</string>
+    <string name="dialog_refresh_new_url_label">New link</string>
     <string name="dialog_refresh_auto_resume">Resume download immediately</string>
     <string name="action_save_and_resume">Save &amp; resume</string>
     <string name="dialog_refresh_smart_reauth_hint">Or reopen the source page in Speed Browser to capture a fresh link automatically.</string>
 
     <!-- HLS Quality & Smart Trim Dialog -->
-    <string name="hls_loading_title">Inspecting HLS playlist</string>
-    <string name="hls_loading_body">Fetching video qualities and segments…</string>
+    <string name="hls_loading_title">Checking video quality</string>
+    <string name="hls_loading_body">Fetching available qualities and video info…</string>
     <string name="hls_live_unsupported_title">Live stream not supported</string>
-    <string name="hls_error_title">Failed to load HLS video</string>
-    <string name="hls_choose_quality_title">Select HLS video quality</string>
-    <string name="hls_download_mp4_title">Download HLS video (.mp4)</string>
-    <string name="hls_session_hint">Browser Cookie/Referer headers will be forwarded to playlist &amp; segments.</string>
+    <string name="hls_error_title">Couldn\'t load video</string>
+    <string name="hls_choose_quality_title">Choose video quality</string>
+    <string name="hls_download_mp4_title">Download video (.mp4)</string>
+    <string name="hls_session_hint">Your browser session is linked automatically for this video.</string>
     <string name="hls_variants_available">%1$d quality options available</string>
     <string name="hls_duration_suffix"> • Duration %1$s</string>
     <string name="hls_vod_summary_title">Video info</string>
-    <string name="hls_vod_summary_body">%1$d segments • Duration %2$s%3$s</string>
+    <string name="hls_vod_summary_body">%1$d parts • Duration %2$s%3$s</string>
     <string name="hls_output_filename_label">Output file name (.mp4)</string>
     <string name="hls_threads_helper">Video parts download together and combine into an MP4 automatically.</string>
     <string name="hls_checking">Checking…</string>
@@ -172,7 +176,7 @@
     <string name="hls_standard_quality">Standard quality</string>
 
     <!-- HLS Smart Trim -->
-    <string name="hls_trim_title">Trim video (Smart Trim)</string>
+    <string name="hls_trim_title">Trim video clip</string>
     <string name="hls_trim_subtitle">Download only the selected clip range to save time and data.</string>
     <string name="hls_trim_start">Start</string>
     <string name="hls_trim_end">End</string>
@@ -182,7 +186,7 @@
 
     <!-- Remote ZIP Peek Sheet -->
     <string name="zip_peek_title">ZIP archive contents</string>
-    <string name="zip_peek_loading">Reading remote ZIP central directory…</string>
+    <string name="zip_peek_loading">Reading files inside ZIP…</string>
     <string name="zip_peek_search_placeholder">Filter files in archive…</string>
     <string name="zip_peek_select_all">Select all</string>
     <string name="zip_peek_deselect_all">Clear selection</string>
@@ -190,46 +194,46 @@
     <string name="zip_peek_selected_comparison">Selected: %1$s of %2$s</string>
     <string name="zip_peek_download_selected">Download selected (%1$d)</string>
     <string name="zip_peek_empty">No matching files in this archive.</string>
-    <string name="zip_peek_error_title">Unable to peek ZIP archive</string>
+    <string name="zip_peek_error_title">Unable to preview ZIP</string>
     <string name="zip_peek_error_html">This link points to a web page, not a direct ZIP file.</string>
-    <string name="zip_peek_error_not_zip">This file is not a valid ZIP archive (it may be a dummy test file or corrupted).</string>
-    <string name="zip_peek_error_range_unsupported">The server does not support partial reads required to peek inside this ZIP archive.</string>
+    <string name="zip_peek_error_not_zip">This file is not a valid ZIP archive or may be corrupted.</string>
+    <string name="zip_peek_error_range_unsupported">This server doesn\'t support previewing ZIP contents before downloading.</string>
     <string name="zip_peek_error_too_small">The file is too small to be a valid ZIP archive.</string>
-    <string name="zip_peek_error_eocd_not_found">ZIP archive directory record was not found. The file may be incomplete or corrupted.</string>
-    <string name="zip_peek_error_invalid_cd">The ZIP archive directory structure is invalid or corrupted.</string>
-    <string name="zip_peek_error_cd_too_large">The ZIP archive index is too large to inspect remotely.</string>
+    <string name="zip_peek_error_eocd_not_found">ZIP file list not found. The archive may be incomplete or corrupted.</string>
+    <string name="zip_peek_error_invalid_cd">The ZIP archive structure is invalid or corrupted.</string>
+    <string name="zip_peek_error_cd_too_large">The ZIP file list is too large to preview remotely.</string>
     <string name="zip_peek_error_http">The server rejected the request (HTTP %1$d). Try refreshing the link.</string>
     <string name="zip_peek_error_network">Network error while inspecting the ZIP archive. Check your connection and try again.</string>
-    <string name="zip_peek_error_unknown">Could not read this remote ZIP archive.</string>
+    <string name="zip_peek_error_unknown">Could not read this ZIP archive.</string>
     <string name="zip_peek_unsupported_method">Unsupported compression</string>
     <string name="zip_peek_encrypted_entry">Encrypted / password-protected</string>
     <string name="zip_peek_added_snackbar">Added %1$d selected files from ZIP to queue</string>
 
     <!-- Download Detail Sheet + Segment Map + Checksum Verifier -->
     <string name="detail_title">Download details</string>
-    <string name="detail_type_hls">HLS video (.m3u8)</string>
-    <string name="detail_type_direct">Direct multi-thread</string>
-    <string name="detail_type_zip_entry">Remote ZIP entry</string>
-    <string name="detail_source_url">Source URL</string>
-    <string name="detail_copy_url">Copy URL</string>
-    <string name="detail_url_copied">URL copied to clipboard</string>
-    <string name="detail_size_segments">Size &amp; segments</string>
+    <string name="detail_type_hls">Streaming video (.mp4)</string>
+    <string name="detail_type_direct">Fast download (multi-connection)</string>
+    <string name="detail_type_zip_entry">File from ZIP archive</string>
+    <string name="detail_source_url">Source link</string>
+    <string name="detail_copy_url">Copy link</string>
+    <string name="detail_url_copied">Link copied to clipboard</string>
+    <string name="detail_size_segments">Size &amp; parts</string>
     <string name="detail_size_progress">Size &amp; progress</string>
     <string name="detail_threads">Parallel connections</string>
     <string name="detail_threads_active_value">%1$d active of %2$d connections</string>
     <string name="detail_resume_support">Resume support</string>
-    <string name="detail_resume_hls">Supported (per-segment resume)</string>
-    <string name="detail_resume_range">Supported (parallel chunk resume)</string>
-    <string name="detail_resume_single">Not supported (single stream)</string>
+    <string name="detail_resume_hls">Supported (per-part resume)</string>
+    <string name="detail_resume_range">Supported (multi-part resume)</string>
+    <string name="detail_resume_single">Not supported (single connection)</string>
     <string name="detail_resume_unknown">Not detected yet</string>
     <string name="detail_mime_type">File type (MIME)</string>
     <string name="detail_trim_range">Trim range</string>
-    <string name="detail_zip_entry_path">ZIP archive entry</string>
-    <string name="detail_export_location">Export location</string>
+    <string name="detail_zip_entry_path">File path in ZIP</string>
+    <string name="detail_export_location">Save location</string>
     <string name="action_open_file">Open file</string>
 
     <!-- Visual Segment Map -->
-    <string name="segment_map_title">Segment map</string>
+    <string name="segment_map_title">Progress map</string>
     <string name="segment_map_hls_active">%1$d/%2$d segments • %3$d active</string>
     <string name="segment_map_hls_merging">%1$d/%2$d segments • Merging</string>
     <string name="segment_map_hls_idle">%1$d/%2$d segments</string>
@@ -244,7 +248,7 @@
     <string name="checksum_sha256_label">SHA-256</string>
     <string name="checksum_md5_label">MD5</string>
     <string name="checksum_compare_label">Paste expected hash (optional)</string>
-    <string name="checksum_compare_placeholder">SHA-256 or MD5 hex string</string>
+    <string name="checksum_compare_placeholder">SHA-256 or MD5 hex code</string>
     <string name="checksum_verified">Match (Verified)</string>
     <string name="checksum_mismatch">Mismatch</string>
     <string name="checksum_copied">Hash copied to clipboard</string>
@@ -294,7 +298,7 @@
     <string name="browser_bh_clear_history_body">All In-App Browser history will be permanently deleted. Bookmarks will remain untouched.</string>
     <string name="browser_bh_bookmarks_empty_title">No bookmarks yet</string>
     <string name="browser_bh_bookmarks_empty_subtitle">Open the ⋮ menu while visiting a page to save it as a bookmark.</string>
-    <string name="browser_bh_history_search_hint">Search history or URL…</string>
+    <string name="browser_bh_history_search_hint">Search history or link…</string>
     <string name="browser_bh_history_empty_title">No history yet</string>
     <string name="browser_bh_history_empty_subtitle">Pages visited in Speed Browser will appear here.</string>
     <string name="browser_bh_history_no_match_title">No results</string>
@@ -307,16 +311,16 @@
     <string name="detected_empty_subtitle">No downloadable links captured yet</string>
     <string name="detected_count_subtitle">%1$d files ready to download on this page</string>
     <string name="detected_empty_title">No media detected yet</string>
-    <string name="detected_empty_body">Play a video or open a page with downloadable files so the sniffer can capture links automatically.</string>
-    <string name="detected_empty_encrypted_tip">Some embedded players use encrypted streams that cannot be grabbed directly. If the site offers another video server, try switching servers first.</string>
-    <string name="detected_empty_try_extract">Try analyzing page</string>
+    <string name="detected_empty_body">Play a video or open a page with downloadable files so the app can detect links automatically.</string>
+    <string name="detected_empty_encrypted_tip">Some players lock their video stream so it can\'t be captured directly. If the site offers another video server, try switching servers first.</string>
+    <string name="detected_empty_try_extract">Try getting video from page</string>
     <string name="detected_checking_size">Checking size…</string>
-    <string name="detected_hls_badge">HLS Video</string>
-    <string name="detected_hls_audio_badge">HLS Audio</string>
+    <string name="detected_hls_badge">Streaming Video</string>
+    <string name="detected_hls_audio_badge">Streaming Audio</string>
 
     <!-- Browser Snackbars -->
     <string name="browser_popup_blocked">Pop-up blocked</string>
-    <string name="browser_external_redirect_blocked">External redirect blocked</string>
+    <string name="browser_external_redirect_blocked">Redirect to another app blocked</string>
     <string name="browser_ad_redirect_blocked">Ad redirect blocked</string>
     <string name="browser_max_tabs_opened_active">Max %1$d tabs reached. Opened link in active tab.</string>
     <string name="browser_max_tabs_reached">Maximum of %1$d tabs reached</string>
@@ -331,12 +335,12 @@
 
     <!-- Browser Overhaul: Address Overlay, Site Shield, Context Sheet, Find, Grid Menu, Private Tabs -->
     <string name="browser_paste_and_go">Paste &amp; Go</string>
-    <string name="browser_copy_url">Copy URL</string>
+    <string name="browser_copy_url">Copy link</string>
     <string name="browser_share_page">Share</string>
     <string name="browser_search_google_for">Search Google for “%1$s”</string>
     <string name="browser_go_to_url">Open %1$s</string>
     <string name="browser_suggestions_recent">Bookmarks &amp; recent history</string>
-    <string name="browser_url_copied">URL copied to clipboard</string>
+    <string name="browser_url_copied">Link copied to clipboard</string>
     <string name="browser_private_badge">Private</string>
     <string name="cd_browser_site_shield">Site security &amp; AdBlocker</string>
     <string name="cd_browser_back_long_press">Return to New Tab</string>
@@ -351,11 +355,11 @@
     <string name="browser_shield_insecure">Not secure (HTTP)</string>
     <string name="browser_shield_blocked_on_tab">%1$d ads &amp; trackers blocked on this tab</string>
     <string name="browser_shield_whitelisted_status">AdBlocker paused on %1$s</string>
-    <string name="browser_whitelist_site">Whitelist this site</string>
-    <string name="browser_whitelist_site_desc">Allow ads on this domain if the page or video player breaks.</string>
+    <string name="browser_whitelist_site">Allow ads on this site</string>
+    <string name="browser_whitelist_site_desc">Turn this on if a page or video player doesn\'t work properly with AdBlocker.</string>
     <string name="browser_whitelist_added">AdBlocker paused for %1$s</string>
     <string name="browser_whitelist_removed">AdBlocker active again for %1$s</string>
-    <string name="browser_whitelist_need_page">Open a website first to whitelist it</string>
+    <string name="browser_whitelist_need_page">Open a website first to allow ads on it</string>
 
     <string name="browser_ctx_link_title">Link options</string>
     <string name="browser_ctx_image_title">Image options</string>
@@ -385,7 +389,7 @@
     <string name="detected_deselect_all">Clear selection</string>
     <string name="detected_download_selected">Download selected (%1$d)</string>
     <string name="detected_filter_empty">No items in this category</string>
-    <string name="cd_detected_copy_url">Copy media URL</string>
+    <string name="cd_detected_copy_url">Copy media link</string>
     <string name="cd_detected_open_tab">Open in new tab</string>
 
     <string name="browser_grid_new_tab">New tab</string>
@@ -396,7 +400,7 @@
     <string name="browser_grid_share">Share</string>
     <string name="browser_grid_adblocker">AdBlocker</string>
     <string name="browser_grid_adblocker_blocked">%1$d blocked</string>
-    <string name="browser_grid_whitelist">Whitelist site</string>
+    <string name="browser_grid_whitelist">Allow ads</string>
     <string name="browser_grid_desktop">Desktop site</string>
     <string name="browser_grid_web_dark">Web dark mode</string>
     <string name="browser_grid_find">Find in page</string>
@@ -410,7 +414,7 @@
     <string name="browser_private_session_cleared">Private session data cleared</string>
     <string name="browser_private_new_tab_title">Private tab</string>
     <string name="browser_private_new_tab_desc">History and login data are cleared automatically when all private tabs close.</string>
-    <string name="browser_private_new_tab_desc_limited">History is not saved and web storage is disabled. This WebView version does not support isolated cookie profiles; normal tab sessions remain untouched.</string>
+    <string name="browser_private_new_tab_desc_limited">History is not saved and web storage is disabled. This device does not support separate cookie profiles; normal tab sessions remain untouched.</string>
     <string name="browser_renderer_crashed_title">Page stopped unexpectedly</string>
     <string name="browser_renderer_crashed_subtitle">This page stopped responding. Your active downloads are still safe.</string>
     <string name="browser_renderer_crashed_reload">Reload page</string>
@@ -473,7 +477,7 @@
     <string name="settings_storage_free">Internal storage</string>
     <string name="settings_storage_free_value">%1$s free</string>
     <string name="settings_storage_used">Used %1$s of %2$s</string>
-    <string name="settings_auto_categorize">Auto-categorize downloads</string>
+    <string name="settings_auto_categorize">Auto-sort into folders</string>
     <string name="settings_auto_categorize_on">On • Saves into Downloads/SpeedDownloadManager/&lt;Category&gt;</string>
     <string name="settings_auto_categorize_off">Off • Saves all files directly into Downloads/</string>
     <string name="settings_clean_cache_button">Clear cache &amp; temp files</string>
@@ -497,7 +501,7 @@
     <string name="settings_dynamic_color">Material You dynamic color</string>
     <string name="settings_dynamic_color_desc">Match accent colors to your wallpaper (Android 12+).</string>
 
-    <string name="settings_clipboard_monitor">Auto-detect clipboard links</string>
+    <string name="settings_clipboard_monitor">Auto-detect copied links</string>
     <string name="settings_clipboard_monitor_desc">Show a quick download banner when a link is copied to the clipboard.</string>
     <string name="settings_adblock_default">Enable AdBlocker by default</string>
     <string name="settings_adblock_default_desc">Block ads and pop-ups automatically in Speed Browser.</string>
@@ -546,31 +550,31 @@
 
     <string name="settings_hub_about_title">About</string>
 
-    <string name="settings_whitelist_title">AdBlock whitelisted sites</string>
+    <string name="settings_whitelist_title">Allowed sites (Whitelist)</string>
     <string name="settings_whitelist_subtitle_count">%1$d sites allowed to show ads</string>
-    <string name="settings_whitelist_empty">No whitelisted sites yet. You can whitelist a site from Speed Browser’s Site Shield menu.</string>
+    <string name="settings_whitelist_empty">No allowed sites yet. You can pause AdBlocker for a site from the Shield icon in Speed Browser.</string>
     <string name="settings_whitelist_clear_all">Clear all</string>
-    <string name="cd_remove_whitelist_domain">Remove %1$s from whitelist</string>
-    <string name="settings_whitelist_removed">Removed %1$s from AdBlock whitelist</string>
-    <string name="settings_whitelist_cleared">AdBlock whitelist cleared</string>
+    <string name="cd_remove_whitelist_domain">Remove %1$s from allowed sites</string>
+    <string name="settings_whitelist_removed">Removed %1$s from allowed sites</string>
+    <string name="settings_whitelist_cleared">Allowed sites list cleared</string>
 
-    <string name="settings_danger_zone">Reset preferences</string>
-    <string name="settings_reset_desc">Restore all download, network, storage, theme, and language settings to factory defaults.</string>
+    <string name="settings_danger_zone">Reset settings</string>
+    <string name="settings_reset_desc">Restore all download, network, storage, theme, and language settings to defaults.</string>
 
     <!-- About & Updates Screen -->
     <string name="settings_about_title">About</string>
     <string name="settings_about_creator_subtitle">Creator of Speed Download Manager</string>
     <string name="settings_about_version_open_source">v%1$s • Open-source</string>
     <string name="settings_about_action_profile">Profile</string>
-    <string name="settings_about_action_issues">Issues</string>
+    <string name="settings_about_action_issues">Report issue</string>
     <string name="settings_about_action_releases">Releases</string>
     <string name="settings_about_group_updates">Updates</string>
     <string name="settings_about_check_updates">Check for updates</string>
-    <string name="settings_about_checking_updates">Checking GitHub Releases…</string>
+    <string name="settings_about_checking_updates">Checking latest version…</string>
     <string name="settings_about_check_updates_subtitle">Current version v%1$s</string>
     <string name="settings_about_last_checked">Last checked %1$s</string>
     <string name="settings_about_notify_updates">Notify me of updates</string>
-    <string name="settings_about_notify_updates_desc">Show a notice when a newer release is available on GitHub.</string>
+    <string name="settings_about_notify_updates_desc">Show a notice when a newer version is available.</string>
     <string name="settings_about_group_legal">Legal &amp; links</string>
     <string name="settings_about_licenses">Open-source licenses</string>
     <string name="settings_about_licenses_subtitle">Libraries &amp; third-party notices</string>
@@ -579,14 +583,14 @@
 
     <!-- GitHub Releases Update Checker -->
     <string name="update_up_to_date">You\'re on the latest version (v%1$s)</string>
-    <string name="update_not_configured">GitHub repository is not configured yet. Update GITHUB_OWNER in AppLinks.kt to enable release checks.</string>
+    <string name="update_not_configured">Automatic update checks aren\'t available in this build.</string>
     <string name="update_check_failed">Could not check for updates. Check your internet connection and try again.</string>
     <string name="update_dialog_title">Update available (%1$s)</string>
     <string name="update_dialog_current_to_latest">Current: v%1$s → Latest: %2$s</string>
-    <string name="update_dialog_no_changelog">A new release is available on GitHub Releases.</string>
+    <string name="update_dialog_no_changelog">A newer version is ready to download.</string>
     <string name="update_dialog_download_apk">Download APK</string>
     <string name="update_dialog_open_release">Open release</string>
-    <string name="update_apk_queued">Update APK (%1$s) added to download queue</string>
+    <string name="update_apk_queued">Update (%1$s) added to download queue</string>
 
     <!-- Open-Source Licenses Sheet -->
     <string name="licenses_sheet_title">Open-source licenses</string>
@@ -596,8 +600,8 @@
 
     <!-- ViewModel Snackbars & Messages -->
     <string name="msg_added_to_queue">Download added to queue</string>
-    <string name="msg_hls_added_to_queue">HLS video download added to queue</string>
-    <string name="msg_batch_none_valid">No valid URLs to add.</string>
+    <string name="msg_hls_added_to_queue">Video download added to queue</string>
+    <string name="msg_batch_none_valid">No valid links to add.</string>
     <string name="msg_batch_started">%1$d downloads added and queued</string>
     <string name="msg_batch_paused">%1$d downloads added (paused)</string>
     <string name="msg_no_pending_downloads">No queued or paused downloads to start</string>
@@ -611,8 +615,8 @@
     <string name="msg_link_updated_resuming">Link updated, resuming download…</string>
     <string name="msg_link_updated">Link updated</string>
     <string name="msg_task_deleted">Download removed</string>
-    <string name="msg_file_location_missing">Exported file location not found.</string>
-    <string name="msg_file_uri_invalid">Invalid file URI.</string>
+    <string name="msg_file_location_missing">Saved file location not found.</string>
+    <string name="msg_file_uri_invalid">Invalid file location.</string>
     <string name="msg_no_app_to_open">No app found to open “%1$s”.</string>
     <string name="msg_open_permission_denied">Permission denied. Open the file directly from Downloads.</string>
     <string name="msg_open_file_failed">Unable to open file. Verify it still exists in Downloads.</string>
@@ -648,14 +652,14 @@
     <!-- Engine & Storage Safety Errors -->
     <string name="error_storage_full">Storage is full (no space left). Free up space and retry.</string>
     <string name="error_insufficient_storage">Insufficient storage space: needs %1$s, only %2$s available.</string>
-    <string name="error_hls_dual_track_mux_failed">Failed to merge HLS video and audio tracks (%1$s). Retry or refresh link.</string>
-    <string name="error_zip_bomb_detected">Extraction aborted: decompressed data exceeded expected size (possible ZIP bomb or corrupted entry).</string>
-    <string name="error_zip_range_not_supported">Server ignored Range header (HTTP 200) and does not support partial ZIP extraction.</string>
+    <string name="error_hls_dual_track_mux_failed">Failed to merge video and audio (%1$s). Retry or refresh link.</string>
+    <string name="error_zip_bomb_detected">Extraction stopped for safety because the unpacked size is abnormal or the archive is corrupted.</string>
+    <string name="error_zip_range_not_supported">This server doesn\'t support downloading individual files from this ZIP archive.</string>
 
     <!-- Downloads Overhaul: Filter Tabs, Categories, Telemetry, Sparkline, Multi-Select & Swipe -->
     <string name="filter_failed">Failed</string>
     <string name="empty_failed_title">No failed downloads</string>
-    <string name="empty_failed_subtitle">All downloads are running cleanly or completed without errors.</string>
+    <string name="empty_failed_subtitle">All downloads are running smoothly with no issues.</string>
 
     <string name="category_all">All</string>
     <string name="category_video">Video</string>
@@ -698,7 +702,7 @@
     <string name="segment_legend_completed">Completed</string>
     <string name="segment_legend_active">Active</string>
     <string name="segment_legend_remaining">Remaining</string>
-    <string name="detail_live_telemetry_title">Live Transfer Telemetry</string>
+    <string name="detail_live_telemetry_title">Live download speed</string>
 
     <string name="card_trim_short">Trim</string>
     <string name="card_folder_downloads">Downloads</string>
@@ -710,14 +714,14 @@
     <string name="cd_quick_pause">Pause download</string>
     <string name="cd_quick_resume">Resume download</string>
     <string name="cd_quick_retry">Retry download</string>
-    <string name="cd_quick_reauth">Smart Re-Auth</string>
+    <string name="cd_quick_reauth">Auto-refresh link</string>
     <string name="cd_quick_open">Open file</string>
     <string name="time_just_now">Just now</string>
     <string name="time_yesterday">Yesterday</string>
 
     <!-- Media Categories & HLS Metadata -->
-    <string name="media_category_hls">HLS Video</string>
-    <string name="media_category_hls_audio">HLS Audio</string>
+    <string name="media_category_hls">Streaming Video</string>
+    <string name="media_category_hls_audio">Streaming Audio</string>
     <string name="media_category_video">Video</string>
     <string name="media_category_audio">Audio</string>
     <string name="media_category_archive">Archive</string>
@@ -734,8 +738,8 @@
 
     <!-- File Export & Download Engine Errors -->
     <string name="error_temp_file_missing">Temporary file not found: %1$s</string>
-    <string name="error_mediastore_create_failed">Failed to create MediaStore entry in Downloads</string>
-    <string name="error_mediastore_open_stream_failed">Failed to open MediaStore output stream</string>
+    <string name="error_mediastore_create_failed">Failed to save file to the Downloads folder</string>
+    <string name="error_mediastore_open_stream_failed">Failed to write file to the Downloads folder</string>
     <string name="error_download_task_not_found">Download task #%1$d not found</string>
     <string name="error_file_size_verification_failed">File size verification failed (expected %1$d B, downloaded %2$d B, file %3$d B)</string>
     <string name="error_download_generic">Download failed</string>
@@ -745,7 +749,7 @@
     <string name="error_chunk_empty_body">Empty response body for chunk #%1$d</string>
     <string name="error_chunk_connection_closed">Connection closed before chunk #%1$d finished (%2$d / %3$d B)</string>
     <string name="error_chunk_unexpected_http_200">Server returned HTTP 200 instead of partial content</string>
-    <string name="error_link_expired_reauth">Link expired or rejected by server (HTTP %1$d). Use Refresh Link or Smart Re-Auth.</string>
+    <string name="error_link_expired_reauth">Link expired or rejected by server (HTTP %1$d). Tap Refresh link or Auto-refresh.</string>
     <string name="error_invalid_byte_range">Invalid byte range on server (HTTP 416). The remote file may have changed.</string>
     <string name="error_chunk_connection_limit">Server temporarily limited connections (HTTP %1$d) for chunk #%2$d</string>
     <string name="error_chunk_http">HTTP error %1$d while downloading chunk #%2$d</string>
@@ -793,10 +797,10 @@
     <string name="error_zip_http_unavailable">HTTP %1$d: Link expired or unavailable.</string>
     <string name="error_zip_unexpected_http_status">Expected HTTP 206 for ZIP entry range, received HTTP %1$d.</string>
     <string name="error_zip_empty_stream">Empty stream while downloading ZIP entry.</string>
-    <string name="error_zip_corrupted_deflate">Corrupted DEFLATE stream in ZIP entry: %1$s</string>
+    <string name="error_zip_corrupted_deflate">Compressed file data in ZIP is corrupted: %1$s</string>
     <string name="error_zip_unsupported_dictionary">ZIP entry requires an unsupported preset dictionary.</string>
     <string name="error_zip_incomplete_stream">Incomplete ZIP entry stream (%1$d compressed bytes remaining).</string>
-    <string name="error_zip_crc_mismatch">CRC32 verification failed (expected %1$s, got %2$s).</string>
+    <string name="error_zip_crc_mismatch">Extracted file is corrupted or mismatched (CRC %1$s vs %2$s).</string>
     <string name="error_zip_header_fetch_failed">Failed to fetch ZIP header range: HTTP %1$d</string>
     <string name="error_zip_empty_header_body">Empty response body for ZIP header.</string>
 
@@ -816,16 +820,16 @@
     <string name="detail_destination_folder">Destination folder</string>
 
     <!-- v1.1.0 Batch URL Import Sheet -->
-    <string name="batch_sheet_title">Batch import</string>
-    <string name="batch_sheet_subtitle">Paste multiple URLs (one per line) or import a .txt file. Extra items queue automatically based on your concurrency limit.</string>
+    <string name="batch_sheet_title">Batch download</string>
+    <string name="batch_sheet_subtitle">Paste multiple links (one per line) or import a .txt file. Extra files queue automatically.</string>
     <string name="batch_action_import_txt">Import .txt</string>
-    <string name="batch_summary_valid">%1$d valid URLs ready</string>
-    <string name="batch_summary_empty">No valid URLs yet</string>
+    <string name="batch_summary_valid">%1$d valid links ready</string>
+    <string name="batch_summary_empty">No valid links yet</string>
     <string name="batch_summary_duplicates">%1$d duplicates skipped</string>
     <string name="batch_summary_invalid">%1$d invalid skipped</string>
     <string name="batch_action_queue_downloads">Queue Downloads (%1$d)</string>
     <string name="batch_action_queue_downloads_empty">Queue Downloads</string>
-    <string name="batch_import_txt_loaded">Loaded %1$d URLs from %2$s</string>
+    <string name="batch_import_txt_loaded">Loaded %1$d links from %2$s</string>
     <string name="batch_import_txt_failed">Could not read the selected text file.</string>
     <string name="batch_clipboard_empty">Clipboard is empty.</string>
 
@@ -871,10 +875,10 @@
     <string name="settings_backup_export_failed">Failed to export backup file.</string>
     <string name="settings_backup_read_failed">Unable to read the selected backup file.</string>
     <string name="settings_backup_invalid_format">Invalid or corrupted backup file. No existing data was changed.</string>
-    <string name="settings_backup_unsupported_version">This backup uses schema v%1$d, which is newer than this app supports (v%2$d). Please update the app first.</string>
+    <string name="settings_backup_unsupported_version">This backup was created by a newer app version (v%1$d vs v%2$d). Please update the app first.</string>
     <string name="settings_backup_picker_error">Unable to open the file picker on this device.</string>
     <string name="settings_backup_restore_dialog_title">Restore backup?</string>
-    <string name="settings_backup_restore_dialog_body">This will apply %1$d settings and import up to %2$d bookmarks. Duplicate bookmark URLs will be skipped safely.</string>
+    <string name="settings_backup_restore_dialog_body">This will apply %1$d settings and import up to %2$d bookmarks. Duplicate bookmark links will be skipped safely.</string>
     <string name="settings_backup_restore_dialog_meta">Backup date: %1$s</string>
     <string name="settings_backup_restore_confirm">Restore</string>
     <string name="settings_backup_restore_success">Restored %1$d settings and %2$d new bookmarks (%3$d duplicates skipped)</string>
@@ -917,7 +921,7 @@
     <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
     <string name="settings_doh_section">Private DNS (DoH)</string>
     <string name="settings_doh_title">Encrypted DNS</string>
-    <string name="settings_doh_desc">Protect privacy and bypass network blocks in downloads and Speed Browser</string>
+    <string name="settings_doh_desc">Protect privacy and help open ISP-blocked sites in downloads &amp; Speed Browser</string>
     <string name="settings_doh_mode_off">Off</string>
     <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
     <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
@@ -988,7 +992,7 @@
     <string name="cd_remove_manual_rule">Remove manual rule</string>
 
     <!-- v1.1.0 Batch 3: Subtitles & MPEG-DASH Support -->
-    <string name="media_category_dash">DASH</string>
+    <string name="media_category_dash">HD Video</string>
     <string name="media_category_subtitle">Subtitle</string>
     <string name="detected_filter_subtitles">Subtitles</string>
     <string name="detected_subtitle_download_original">Download original</string>
@@ -996,30 +1000,30 @@
     <string name="detected_subtitle_download_short">Original</string>
     <string name="detected_subtitle_srt_short">As .srt</string>
     <string name="detected_drm_badge">DRM</string>
-    <string name="detected_master_badge">Master</string>
+    <string name="detected_master_badge">Multi-quality</string>
     <string name="msg_subtitle_srt_saved">Saved converted subtitle: %1$s</string>
     <string name="msg_subtitle_srt_failed">Failed to convert subtitle: %1$s</string>
     <string name="msg_subtitle_empty_cues">No valid subtitle cues found in file.</string>
 
     <string name="dialog_add_dash_detected">HD streaming video detected. You can choose video quality and audio.</string>
-    <string name="detail_type_dash">MPEG-DASH stream</string>
-    <string name="detail_resume_dash">Supported (segment-based resume)</string>
-    <string name="msg_dash_added_to_queue">DASH stream added to download queue</string>
+    <string name="detail_type_dash">HD streaming video (.mp4)</string>
+    <string name="detail_resume_dash">Supported (per-part resume)</string>
+    <string name="msg_dash_added_to_queue">Video download added to queue</string>
 
-    <string name="dash_loading_title">Inspecting DASH stream</string>
+    <string name="dash_loading_title">Checking video quality</string>
     <string name="dash_loading_body">Checking available video qualities and audio options…</string>
-    <string name="dash_error_title">Unable to read DASH stream</string>
-    <string name="dash_drm_unsupported_title">DRM-protected stream</string>
-    <string name="dash_live_unsupported_title">Live DASH streams are not supported</string>
-    <string name="dash_choose_quality_title">Choose DASH quality</string>
+    <string name="dash_error_title">Couldn\'t load video</string>
+    <string name="dash_drm_unsupported_title">Video is DRM-protected</string>
+    <string name="dash_live_unsupported_title">Live streams aren\'t supported</string>
+    <string name="dash_choose_quality_title">Choose video quality</string>
     <string name="dash_video_section">Video quality (%1$d)</string>
     <string name="dash_audio_section">Audio track (%1$d)</string>
     <string name="dash_audio_only_title">Audio only</string>
     <string name="dash_audio_only_subtitle">Download selected audio track without video (.m4a)</string>
-    <string name="dash_subtitles_available">%1$d subtitle track(s) detected in manifest</string>
-    <string name="dash_download_button">Download DASH</string>
+    <string name="dash_subtitles_available">%1$d subtitle track(s) available</string>
+    <string name="dash_download_button">Download Video</string>
     <string name="dash_preparing_button">Preparing…</string>
-    <string name="dash_no_video_tracks">Audio-only DASH stream</string>
+    <string name="dash_no_video_tracks">Audio-only stream</string>
 
     <string name="error_dash_task_not_found">DASH download task #%1$d not found.</string>
     <string name="error_dash_no_segments">No downloadable segments found in this DASH stream.</string>
@@ -1081,16 +1085,16 @@
     <string name="file_type_document">Document</string>
     <string name="file_type_image">Image</string>
     <string name="file_type_subtitle">Subtitle</string>
-    <string name="file_type_binary">Binary</string>
+    <string name="file_type_binary">Data file</string>
     <string name="file_type_file">File</string>
 
     <string name="download_error_timeout">Connection timed out. Wait a few seconds and tap Retry download.</string>
     <string name="download_error_network">Could not reach server. Check your internet or DNS settings.</string>
     <string name="download_error_auth_expired">Download link expired or access denied. Tap Refresh link.</string>
-    <string name="download_error_cdn_blocked">The CDN refused this download. For TikTok links the saved link expires quickly - tap Smart Re-Auth to capture a fresh link from your browser session. If it still fails, switch networks (e.g. Wi‑Fi or mobile data) and try again.</string>
+    <string name="download_error_cdn_blocked">The CDN refused this download. For TikTok links the saved link expires quickly - tap Auto-refresh to capture a fresh link from your browser session. If it still fails, switch networks (e.g. Wi‑Fi or mobile data) and try again.</string>
     <string name="download_error_not_found">File not found on server. Check or refresh the source link.</string>
     <string name="download_error_range_rejected">Server rejected resume range. Restart or refresh the link.</string>
-    <string name="download_error_rate_limited">Server rate-limited requests. Wait a moment or lower thread count.</string>
+    <string name="download_error_rate_limited">Server rate-limited requests. Wait a moment or lower parallel connections.</string>
     <string name="download_error_server">Server error. Try again shortly.</string>
     <string name="download_error_storage">Not enough storage space available on device.</string>
     <string name="download_error_ssl">Secure connection failed. Check your network or DNS settings.</string>
@@ -1098,27 +1102,28 @@
 
     <!-- v1.3.0 Phase 3: Video Extractor (yt-dlp), Smart Routing & Paired Streams -->
     <string name="extractor_sheet_title">Download Video from a Page</string>
-    <string name="extractor_install_title">Install yt-dlp</string>
-    <string name="extractor_install_desc">Download the official yt-dlp plugin (~3 MB, SHA-256 verified) to extract videos and playlists from YouTube, TikTok, Instagram, X, and more.</string>
-    <string name="extractor_install_button">Install yt-dlp</string>
-    <string name="extractor_install_checking">Checking latest yt-dlp release…</string>
-    <string name="extractor_install_downloading_bytes">Downloading yt-dlp… %1$s / %2$s</string>
-    <string name="extractor_install_downloading_generic">Downloading yt-dlp… %1$s</string>
-    <string name="extractor_install_verifying">Verifying signature…</string>
-    <string name="extractor_install_error_title">Could not install yt-dlp</string>
-    <string name="extractor_lookup_title">Looking the page up…</string>
-    <string name="extractor_lookup_subtitle">Inspecting available video qualities, audio tracks, and metadata</string>
-    <string name="extractor_unsupported_abi_title">Device architecture not supported</string>
-    <string name="extractor_unsupported_abi_desc">The embedded yt-dlp extractor requires a 64-bit ARM (arm64-v8a) device. You can still use Speed Browser to capture streams from webpages.</string>
+    <string name="extractor_install_title">Install Video Downloader</string>
+    <string name="extractor_install_badge">Official &amp; verified • ~3 MB</string>
+    <string name="extractor_install_desc">Download the official plugin (~3 MB) to save HD videos &amp; playlists from YouTube, TikTok, Instagram, X, and 1,000+ sites.</string>
+    <string name="extractor_install_button">Install now</string>
+    <string name="extractor_install_checking">Checking latest version…</string>
+    <string name="extractor_install_downloading_bytes">Downloading plugin… %1$s / %2$s</string>
+    <string name="extractor_install_downloading_generic">Downloading plugin… %1$s</string>
+    <string name="extractor_install_verifying">Verifying file integrity…</string>
+    <string name="extractor_install_error_title">Couldn\'t install plugin</string>
+    <string name="extractor_lookup_title">Finding video on page…</string>
+    <string name="extractor_lookup_subtitle">Checking available video qualities and audio options</string>
+    <string name="extractor_unsupported_abi_title">Device not supported</string>
+    <string name="extractor_unsupported_abi_desc">Video Downloader requires a 64-bit device. You can still open sites in Speed Browser to capture videos automatically.</string>
 
     <string name="extractor_filename_label">Filename</string>
     <string name="extractor_quality_label">Quality</string>
     <string name="extractor_quality_dialog_title">Select quality</string>
     <string name="extractor_quality_best">Best quality</string>
-    <string name="extractor_quality_compatible">Most compatible (H.264 + AAC)</string>
+    <string name="extractor_quality_compatible">Most compatible (standard MP4)</string>
     <string name="extractor_quality_up_to">Up to %1$dp</string>
     <string name="extractor_quality_audio_only">Audio only</string>
-    <string name="extractor_quality_mux_hint">Video + audio auto-merged locally</string>
+    <string name="extractor_quality_mux_hint">Video &amp; audio auto-merged into one MP4 file</string>
     <string name="extractor_estimated_size">Est. %1$s</string>
     <string name="extractor_download_now">Download now</string>
     <string name="extractor_save_for_later">Save for later</string>
@@ -1131,27 +1136,27 @@
     <string name="extractor_playlist_loading_more">Loading more…</string>
     <string name="extractor_playlist_download_selected">Download selected (%1$d)</string>
 
-    <string name="extractor_error_title">Could not extract video</string>
+    <string name="extractor_error_title">Couldn\'t load video</string>
     <string name="extractor_tiktok_photo_title">This is a TikTok photo post</string>
     <string name="extractor_tiktok_photo_desc">TikTok photo and slideshow posts only contain images, so there is no video to download. Open the post in Speed Browser to capture a playable video instead.</string>
     <string name="extractor_error_open_browser">Open in Speed Browser to capture video</string>
-  <string name="extractor_tiktok_photo_open_browser">Open in Speed Browser</string>
+    <string name="extractor_tiktok_photo_open_browser">Open in Speed Browser</string>
     <string name="extractor_snackbar_started">Started downloading %1$s</string>
     <string name="extractor_snackbar_saved">Saved %1$s for later</string>
     <string name="extractor_snackbar_batch_started">Queued %1$d video(s) for download</string>
     <string name="extractor_snackbar_batch_saved">Saved %1$d video(s) for later</string>
 
     <string name="dialog_add_platform_detected">Video platform detected. Quality picker will open.</string>
-    <string name="dialog_add_extract_video_chip">Extract video from page</string>
+    <string name="dialog_add_extract_video_chip">Get video from page</string>
     <string name="dialog_add_open_browser_chip">Open in Speed Browser</string>
-    <string name="browser_detected_extract_page_title">Extract video with yt-dlp</string>
+    <string name="browser_detected_extract_page_title">Download video from this page</string>
     <string name="browser_detected_extract_page_desc">Choose HD quality, audio-only, or playlists from this page</string>
 
     <string name="paired_stream_downloading_streams">Downloading video &amp; audio…</string>
     <string name="paired_stream_paused_tap_to_resume">Paused • Tap to resume</string>
     <string name="paired_stream_resolving_video">Resolving video formats…</string>
-    <string name="detail_type_paired_stream">Adaptive video + audio</string>
-    <string name="detail_resume_paired_stream">Restartable adaptive stream</string>
+    <string name="detail_type_paired_stream">HD video (video + audio)</string>
+    <string name="detail_resume_paired_stream">Can restart automatically</string>
     <string name="card_paired_badge">HD • %1$s</string>
 
     <!-- Settings: Video Downloader (yt-dlp) -->
@@ -1164,8 +1169,8 @@
     <string name="settings_extractor_install_button">Install</string>
     <string name="settings_extractor_update_button">Update</string>
     <string name="settings_extractor_uninstall_button">Uninstall</string>
-    <string name="settings_extractor_installed_snackbar">yt-dlp %1$s is ready</string>
-    <string name="settings_extractor_uninstalled_snackbar">yt-dlp uninstalled</string>
-    <string name="settings_extractor_error_snackbar">yt-dlp error: %1$s</string>
-    <string name="settings_extractor_abi_unsupported">Unavailable on this device (requires arm64-v8a)</string>
+    <string name="settings_extractor_installed_snackbar">Video Downloader (%1$s) is ready</string>
+    <string name="settings_extractor_uninstalled_snackbar">Video Downloader removed</string>
+    <string name="settings_extractor_error_snackbar">Video Downloader error: %1$s</string>
+    <string name="settings_extractor_abi_unsupported">Unavailable on this device (requires a 64-bit device)</string>
 </resources>

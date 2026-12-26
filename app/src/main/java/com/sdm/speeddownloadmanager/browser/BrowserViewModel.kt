@@ -332,11 +332,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     init {
-        AdBlocker.updateWhitelistedDomains(initialSettings.adBlockerWhitelistedDomains)
-        app.adBlockFilterRepository.triggerBackgroundSyncIfNeeded(
-            scope = app.appScope,
-            adBlockEnabled = initialAdBlockerEnabled
-        )
+        if (app.settingsRepository.isLoaded) {
+            AdBlocker.updateWhitelistedDomains(initialSettings.adBlockerWhitelistedDomains)
+            app.adBlockFilterRepository.triggerBackgroundSyncIfNeeded(
+                scope = app.appScope,
+                adBlockEnabled = initialAdBlockerEnabled
+            )
+        } else {
+            viewModelScope.launch {
+                val loaded = app.settingsRepository.readCurrentSettings()
+                AdBlocker.updateWhitelistedDomains(loaded.adBlockerWhitelistedDomains)
+                adBlockerEnabledRef.set(loaded.adBlockerDefaultEnabled)
+                _uiState.update { current ->
+                    current.copy(
+                        isAdBlockerEnabled = loaded.adBlockerDefaultEnabled,
+                        whitelistedDomains = loaded.adBlockerWhitelistedDomains,
+                        isWebDarkModeEnabled = loaded.webDarkModeEnabled
+                    )
+                }
+                app.adBlockFilterRepository.triggerBackgroundSyncIfNeeded(
+                    scope = app.appScope,
+                    adBlockEnabled = loaded.adBlockerDefaultEnabled
+                )
+            }
+        }
         syncServiceWorkerTabRegistry(_uiState.value)
         SpeedBrowserServiceWorkerManager.attachHandler(serviceWorkerInterceptHandler)
 
@@ -3370,8 +3389,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        super.onCleared()
         tabPreviewCache.clearAll()
         SpeedBrowserServiceWorkerManager.detachHandler(serviceWorkerInterceptHandler)
+        SpeedBrowserServiceWorkerManager.tabRegistry.clear()
         cancelAllPendingHistorySaves()
         cancelAllActiveProbes()
         cancelAllLoadWatchdogs()

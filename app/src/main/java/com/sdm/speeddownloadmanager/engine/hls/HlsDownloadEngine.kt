@@ -1050,12 +1050,26 @@ class HlsDownloadEngine(
                             localizedString(R.string.error_hls_segment_range_ignored, segment.segmentIndex + 1)
                         )
                     }
+                } else if (rangeLength != null && response.code == 206) {
+                    val contentRange = response.header("Content-Range")
+                    val parsedStart = contentRange
+                        ?.substringAfter("bytes ", "")
+                        ?.substringBefore('-', "")
+                        ?.trim()
+                        ?.toLongOrNull()
+                    if (parsedStart != null && parsedStart != rangeOffset) {
+                        call.cancel()
+                        throw NonRetryableDownloadException(
+                            localizedString(R.string.error_hls_segment_range_ignored, segment.segmentIndex + 1)
+                        )
+                    }
                 }
 
                 val body = response.body
                     ?: throw IOException(
                         localizedString(R.string.error_hls_segment_empty_response, segment.segmentIndex + 1)
                     )
+                val expectedNetworkLength = body.contentLength().takeIf { it > 0L } ?: rangeLength
 
                 if (tempFile.exists()) {
                     tempFile.delete()
@@ -1097,6 +1111,17 @@ class HlsDownloadEngine(
                         }
                         outputStream.flush()
                     }
+                }
+
+                if (expectedNetworkLength != null && attemptNetworkBytes < expectedNetworkLength) {
+                    throw IOException(
+                        localizedString(
+                            R.string.error_chunk_connection_closed,
+                            segment.segmentIndex + 1,
+                            attemptNetworkBytes,
+                            expectedNetworkLength
+                        )
+                    )
                 }
             }
 

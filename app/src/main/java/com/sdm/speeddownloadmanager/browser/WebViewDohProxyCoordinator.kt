@@ -35,7 +35,7 @@ class WebViewDohProxyCoordinator(
     private val dohDnsResolver: DohDnsResolver,
     private val settingsRepository: SettingsRepository,
     private val proxyServerFactory: (DohDnsResolver) -> LocalDohProxyServer = { resolver ->
-        LocalDohProxyServer(dns = resolver)
+        LocalDohProxyServer(dns = resolver, blockLocalUpstreams = true)
     }
 ) {
     private data class EffectiveState(
@@ -80,7 +80,7 @@ class WebViewDohProxyCoordinator(
     }
 
     suspend fun syncNow() {
-        val settings = settingsRepository.currentSettings
+        val settings = settingsRepository.readCurrentSettings()
         syncState(
             EffectiveState(
                 dohConfig = settings.dohConfig,

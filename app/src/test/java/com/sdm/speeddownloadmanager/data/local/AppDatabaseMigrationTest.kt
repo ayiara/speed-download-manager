@@ -142,9 +142,9 @@ class AppDatabaseMigrationTest {
         }
         legacyHelper.close()
 
-        // 2. Open with Room at version 9 using MIGRATION_7_8 + MIGRATION_8_9 (executes strict schema validation)
+        // 2. Open with Room at latest version using chained migrations (executes strict schema validation)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
             .allowMainThreadQueries()
             .build()
 
@@ -298,7 +298,7 @@ class AppDatabaseMigrationTest {
             v8Helper.close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, v8DbName)
-                .addMigrations(AppDatabase.MIGRATION_8_9)
+                .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -308,6 +308,8 @@ class AppDatabaseMigrationTest {
                 assertEquals("Documents", existing.category)
                 assertEquals("SpeedDownloadManager/Documents", existing.targetSubdir)
                 assertEquals("", existing.customHeadersJson)
+                assertEquals(null, existing.etag)
+                assertEquals(null, existing.lastModified)
             } finally {
                 db.close()
             }

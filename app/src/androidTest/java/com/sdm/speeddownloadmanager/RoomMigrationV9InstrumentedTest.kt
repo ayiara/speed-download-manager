@@ -158,9 +158,9 @@ class RoomMigrationV9InstrumentedTest {
                 }
                 legacyHelper.close()
 
-                // 2. Execute chained MIGRATION_7_8 -> MIGRATION_8_9 on native Android SQLite with Room validation
+                // 2. Execute chained migrations on native Android SQLite with Room validation
                 val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-                    .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+                    .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
                     .build()
                 migratedDb = db
 

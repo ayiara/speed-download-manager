@@ -34,28 +34,29 @@ class NetworkBatteryMonitor(
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val isRegistered = AtomicBoolean(false)
+    private val snapshotLock = Any()
 
     @Volatile
     private var lastSnapshot: NetworkBatterySnapshot = queryCurrentSnapshot()
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            refreshAndNotify()
+            refreshNetworkAndNotify()
         }
 
         override fun onCapabilitiesChanged(
             network: Network,
             networkCapabilities: NetworkCapabilities
         ) {
-            refreshAndNotify()
+            refreshNetworkAndNotify()
         }
 
         override fun onLost(network: Network) {
-            refreshAndNotify()
+            refreshNetworkAndNotify()
         }
 
         override fun onUnavailable() {
-            refreshAndNotify()
+            refreshNetworkAndNotify()
         }
     }
 
@@ -63,19 +64,21 @@ class NetworkBatteryMonitor(
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_BATTERY_CHANGED) return
             val batteryState = parseBatteryIntent(intent)
-            val current = lastSnapshot
-            val updated = current.copy(
-                batteryPercent = batteryState.first,
-                isCharging = batteryState.second
-            )
-            emitIfChanged(updated)
+            updateSnapshotLocked { current ->
+                current.copy(
+                    batteryPercent = batteryState.first,
+                    isCharging = batteryState.second
+                )
+            }
         }
     }
 
     fun start() {
         if (!isRegistered.compareAndSet(false, true)) return
 
-        lastSnapshot = queryCurrentSnapshot()
+        synchronized(snapshotLock) {
+            lastSnapshot = queryCurrentSnapshot()
+        }
 
         runCatching {
             connectivityManager.registerDefaultNetworkCallback(networkCallback)
@@ -113,25 +116,42 @@ class NetworkBatteryMonitor(
 
     fun currentSnapshot(): NetworkBatterySnapshot {
         val fresh = queryCurrentSnapshot()
-        lastSnapshot = fresh
+        synchronized(snapshotLock) {
+            lastSnapshot = fresh
+        }
         return fresh
     }
 
-    private fun refreshAndNotify() {
-        val updated = queryCurrentSnapshot()
-        emitIfChanged(updated)
+    private fun refreshNetworkAndNotify() {
+        val (isConnected, isWifi) = queryNetworkState()
+        updateSnapshotLocked { current ->
+            current.copy(
+                isConnected = isConnected,
+                isWifi = isWifi
+            )
+        }
     }
 
-    private fun emitIfChanged(updated: NetworkBatterySnapshot) {
-        val previous = lastSnapshot
-        if (updated != previous) {
-            lastSnapshot = updated
+    private fun updateSnapshotLocked(
+        transform: (NetworkBatterySnapshot) -> NetworkBatterySnapshot
+    ) {
+        val changedSnapshot: NetworkBatterySnapshot? = synchronized(snapshotLock) {
+            val previous = lastSnapshot
+            val updated = transform(previous)
+            if (updated != previous) {
+                lastSnapshot = updated
+                updated
+            } else {
+                null
+            }
+        }
+        if (changedSnapshot != null) {
             AppLog.d(
                 TAG,
-                "State berubah: connected=${updated.isConnected}, wifi=${updated.isWifi}, " +
-                    "battery=${updated.batteryPercent}%, charging=${updated.isCharging}"
+                "State berubah: connected=${changedSnapshot.isConnected}, wifi=${changedSnapshot.isWifi}, " +
+                    "battery=${changedSnapshot.batteryPercent}%, charging=${changedSnapshot.isCharging}"
             )
-            onStateChanged(updated)
+            onStateChanged(changedSnapshot)
         }
     }
 

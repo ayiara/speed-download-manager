@@ -16,12 +16,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
 import com.sdm.speeddownloadmanager.ui.DownloadViewModel
@@ -45,11 +45,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         val app = application as SpeedDownloadApp
+        val settingsRepository = app.settingsRepository
+        splashScreen.setKeepOnScreenCondition { !settingsRepository.isLoaded }
+
         val viewModelProvider = ViewModelProvider(this)
         downloadViewModel = viewModelProvider[DownloadViewModel::class.java]
         browserViewModel = viewModelProvider[BrowserViewModel::class.java]
@@ -68,10 +71,8 @@ class MainActivity : ComponentActivity() {
             handleIncomingIntent(intent)
         }
 
-        val settingsRepository = app.settingsRepository
-
         setContent {
-            val appSettings by settingsRepository.settingsFlow.collectAsState()
+            val appSettings by settingsRepository.settingsFlow.collectAsStateWithLifecycle()
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (appSettings.themeMode) {
                 AppThemeMode.SYSTEM -> systemDark

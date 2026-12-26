@@ -131,9 +131,9 @@ class RoomMigrationInstrumentedTest {
             }
             legacyHelper.close()
 
-            // 2. Open as v9 with Room using MIGRATION_7_8 + MIGRATION_8_9 (triggers Room's strict schema validation)
+            // 2. Open with Room using chained migrations (triggers Room's strict schema validation)
             val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-                .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9)
+                .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
                 .build()
             migratedDb = db
 

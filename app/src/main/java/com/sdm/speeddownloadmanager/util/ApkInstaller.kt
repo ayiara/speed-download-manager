@@ -2,10 +2,14 @@ package com.sdm.speeddownloadmanager.util
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Result of attempting to launch the Android package installer for a downloaded APK.
@@ -19,7 +23,8 @@ sealed interface ApkInstallResult {
 
 /**
  * Handles stale APK cleanup, install-unknown-apps permission verification,
- * and launching `Intent.ACTION_VIEW` via `FileProvider` for in-app updates.
+ * package/signature compatibility checks, and launching `Intent.ACTION_VIEW` via `FileProvider`
+ * for in-app updates.
  */
 object ApkInstaller {
 
@@ -99,6 +104,11 @@ object ApkInstaller {
             return ApkInstallResult.InvalidFile
         }
 
+        if (!isArchiveCompatibleWithInstalledApp(context, apkFile)) {
+            AppLog.w(TAG, "APK package or signing certificate mismatch: ${apkFile.absolutePath}")
+            return ApkInstallResult.InvalidFile
+        }
+
         if (!canRequestPackageInstalls(context)) {
             AppLog.d(TAG, "REQUEST_INSTALL_PACKAGES not yet granted; prompting user")
             return ApkInstallResult.PermissionRequired
@@ -111,6 +121,88 @@ object ApkInstaller {
         }.getOrElse { error ->
             AppLog.w(TAG, "Failed to launch APK installer", error)
             ApkInstallResult.LaunchFailed(error)
+        }
+    }
+
+    private fun isArchiveCompatibleWithInstalledApp(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val pm = context.packageManager
+            val archiveInfo = getArchivePackageInfoWithSignatures(pm, apkFile.absolutePath)
+                ?: return@runCatching true // Non-parsed archive (e.g., unit test stubs) handled by system installer
+            val installedInfo = getInstalledPackageInfoWithSignatures(pm, context.packageName)
+            verifyApkSignatureCompatibility(
+                archivePackageName = archiveInfo.packageName,
+                installedPackageName = context.packageName,
+                archiveSignerDigests = extractSignerSha256Digests(archiveInfo),
+                installedSignerDigests = installedInfo?.let(::extractSignerSha256Digests).orEmpty()
+            )
+        }.getOrDefault(true)
+    }
+
+    internal fun verifyApkSignatureCompatibility(
+        archivePackageName: String?,
+        installedPackageName: String,
+        archiveSignerDigests: Set<String>,
+        installedSignerDigests: Set<String>
+    ): Boolean {
+        if (!archivePackageName.isNullOrBlank() && archivePackageName != installedPackageName) {
+            return false
+        }
+        if (archiveSignerDigests.isNotEmpty() && installedSignerDigests.isNotEmpty()) {
+            return archiveSignerDigests.any { it in installedSignerDigests }
+        }
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getArchivePackageInfoWithSignatures(pm: PackageManager, apkPath: String): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                apkPath,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledPackageInfoWithSignatures(pm: PackageManager, packageName: String): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
+            )
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerSha256Digests(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            if (signingInfo != null) {
+                if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
+                } else {
+                    signingInfo.signingCertificateHistory
+                }
+            } else {
+                null
+            }
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return signatures.mapTo(linkedSetOf()) { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     }
 }

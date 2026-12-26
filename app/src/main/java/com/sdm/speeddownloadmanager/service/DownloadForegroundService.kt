@@ -75,6 +75,7 @@ class DownloadForegroundService : Service() {
     private val pendingControlOps = AtomicInteger(0)
 
     private lateinit var networkBatteryMonitor: NetworkBatteryMonitor
+    private lateinit var powerLocks: DownloadPowerLocks
 
     @Volatile
     private var isInForeground = false
@@ -104,6 +105,7 @@ class DownloadForegroundService : Service() {
         isServiceRunning = true
         isTimedOut = false
         createNotificationChannels()
+        powerLocks = DownloadPowerLocks(applicationContext, "SDM_FGS")
         lastSettingsSnapshot = app.settingsRepository.currentSettings
 
         networkBatteryMonitor = NetworkBatteryMonitor(applicationContext) { snapshot ->
@@ -114,6 +116,8 @@ class DownloadForegroundService : Service() {
         networkBatteryMonitor.start()
 
         serviceScope.launch {
+            val loaded = app.settingsRepository.readCurrentSettings()
+            lastSettingsSnapshot = loaded
             app.settingsRepository.settingsFlow
                 .drop(1)
                 .collect { newSettings ->
@@ -132,39 +136,46 @@ class DownloadForegroundService : Service() {
 
         when (action) {
             ACTION_START_OR_RESUME -> {
-                if (taskId != INVALID_TASK_ID && !isTimedOut) {
-                    if (ensureForegroundStarted(getString(R.string.notif_preparing))) {
-                        enqueueOrStartTask(taskId)
-                    } else {
+                // Always satisfy Android's startForegroundService() contract even if isTimedOut or invalid ID
+                val startedForeground = ensureForegroundStarted(getString(R.string.notif_preparing))
+                if (isTimedOut || taskId == INVALID_TASK_ID) {
+                    if (isTimedOut && taskId != INVALID_TASK_ID) {
                         handleForegroundStartDenied(
                             fallbackTaskIds = setOf(taskId),
                             includeAllResumable = false
                         )
+                    } else if (activeJobs.isEmpty() && pendingControlOps.get() == 0) {
+                        stopForegroundAndSelf()
                     }
+                } else if (startedForeground) {
+                    enqueueOrStartTask(taskId)
+                } else {
+                    handleForegroundStartDenied(
+                        fallbackTaskIds = setOf(taskId),
+                        includeAllResumable = false
+                    )
                 }
             }
             ACTION_START_ALL -> {
-                if (!isTimedOut) {
-                    if (ensureForegroundStarted(getString(R.string.notif_starting_queue))) {
-                        startAllTasks()
-                    } else {
-                        handleForegroundStartDenied(
-                            fallbackTaskIds = emptySet(),
-                            includeAllResumable = true
-                        )
-                    }
+                val startedForeground = ensureForegroundStarted(getString(R.string.notif_starting_queue))
+                if (isTimedOut || !startedForeground) {
+                    handleForegroundStartDenied(
+                        fallbackTaskIds = emptySet(),
+                        includeAllResumable = true
+                    )
+                } else {
+                    startAllTasks()
                 }
             }
             ACTION_DISPATCH_QUEUE -> {
-                if (!isTimedOut) {
-                    if (ensureForegroundStarted(getString(R.string.notif_starting_queue))) {
-                        dispatchQueuedTasksFromCommand()
-                    } else {
-                        handleForegroundStartDenied(
-                            fallbackTaskIds = emptySet(),
-                            includeAllResumable = true
-                        )
-                    }
+                val startedForeground = ensureForegroundStarted(getString(R.string.notif_starting_queue))
+                if (isTimedOut || !startedForeground) {
+                    handleForegroundStartDenied(
+                        fallbackTaskIds = emptySet(),
+                        includeAllResumable = true
+                    )
+                } else {
+                    dispatchQueuedTasksFromCommand()
                 }
             }
             ACTION_PAUSE -> {
@@ -197,6 +208,9 @@ class DownloadForegroundService : Service() {
                 "menjeda semua job aktif dan mendelegasikan resume ke WorkManager"
         )
         isTimedOut = true
+        if (::powerLocks.isInitialized) {
+            powerLocks.release()
+        }
 
         val waitingSnapshot = (waitingForWifiTaskIds + waitingForNetworkTaskIds + pausedForLowBatteryTaskIds).toSet()
         waitingForWifiTaskIds.clear()
@@ -213,11 +227,11 @@ class DownloadForegroundService : Service() {
         val appRef = app
         val appContext = applicationContext
         val timeoutNotice = getString(R.string.notif_timeout_paused)
-        val settings = appRef.settingsRepository.currentSettings
 
         // Persist PAUSED status and enqueue lightweight WorkManager resume on appScope so onDestroy() never cuts it short
         appRef.appScope.launch(Dispatchers.IO) {
             withContext(NonCancellable) {
+                val settings = appRef.settingsRepository.readCurrentSettings()
                 withTimeoutOrNull(TIMEOUT_JOIN_BUDGET_MS) {
                     activeEntries.forEach { (_, job) ->
                         runCatching { job.join() }
@@ -284,7 +298,7 @@ class DownloadForegroundService : Service() {
                     removeTaskFromWaitSets(taskId)
                     notificationManager.cancel(statusNotificationId(taskId))
 
-                    val settings = app.settingsRepository.currentSettings
+                    val settings = app.settingsRepository.readCurrentSettings()
                     val env = networkBatteryMonitor.currentSnapshot()
 
                     if (settings.pauseOnLowBattery && env.isLowBatteryUnplugged) {
@@ -369,7 +383,7 @@ class DownloadForegroundService : Service() {
                     return@launch
                 }
 
-                val settings = app.settingsRepository.currentSettings
+                val settings = app.settingsRepository.readCurrentSettings()
                 val env = networkBatteryMonitor.currentSnapshot()
 
                 if (settings.pauseOnLowBattery && env.isLowBatteryUnplugged) {
@@ -470,7 +484,7 @@ class DownloadForegroundService : Service() {
 
     private suspend fun dispatchNextQueuedTasks() = dispatchMutex.withLock {
         if (isTimedOut) return@withLock
-        val settings = app.settingsRepository.currentSettings
+        val settings = app.settingsRepository.readCurrentSettings()
         val env = networkBatteryMonitor.currentSnapshot()
 
         if (settings.pauseOnLowBattery && env.isLowBatteryUnplugged) {
@@ -592,6 +606,9 @@ class DownloadForegroundService : Service() {
                     return@launch
                 }
 
+                if (::powerLocks.isInitialized) {
+                    powerLocks.acquireOrRefresh()
+                }
                 latestSnapshots[taskId] = DownloadProgressSnapshot(
                     taskId = taskId,
                     fileName = freshTask.fileName,
@@ -662,7 +679,7 @@ class DownloadForegroundService : Service() {
                 shouldDispatchNext = false
                 throw e
             } catch (e: Throwable) {
-                val settings = app.settingsRepository.currentSettings
+                val settings = app.settingsRepository.readCurrentSettings()
                 val env = networkBatteryMonitor.currentSnapshot()
                 val isNetworkDisconnectFailure =
                     e !is NonRetryableDownloadException &&
@@ -1312,7 +1329,10 @@ class DownloadForegroundService : Service() {
         if (!force && now - lastNotificationUpdateMs < NOTIFICATION_THROTTLE_MS) return
         lastNotificationUpdateMs = now
 
-        val snapshot = latestSnapshots.values.firstOrNull() ?: return
+        val snapshot = latestSnapshots.values.minByOrNull { it.taskId } ?: return
+        if (::powerLocks.isInitialized) {
+            powerLocks.acquireOrRefresh()
+        }
         val notification = buildProgressNotification(snapshot, latestSnapshots.size)
 
         if (!isInForeground) {
@@ -1363,6 +1383,9 @@ class DownloadForegroundService : Service() {
 
     private fun stopForegroundAndSelf() {
         isInForeground = false
+        if (::powerLocks.isInitialized) {
+            powerLocks.release()
+        }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -1632,6 +1655,9 @@ class DownloadForegroundService : Service() {
 
     override fun onDestroy() {
         isServiceRunning = false
+        if (::powerLocks.isInitialized) {
+            powerLocks.release()
+        }
         if (::networkBatteryMonitor.isInitialized) {
             networkBatteryMonitor.stop()
         }
@@ -1641,6 +1667,11 @@ class DownloadForegroundService : Service() {
         waitingForWifiTaskIds.clear()
         waitingForNetworkTaskIds.clear()
         pausedForLowBatteryTaskIds.clear()
+        taskMutexes.entries.removeIf { (taskId, mutex) ->
+            !mutex.isLocked &&
+                !activeJobs.containsKey(taskId) &&
+                !ScheduledDownloadWorker.isTaskActiveInWorker(taskId)
+        }
         evictIdleSockets("onDestroy")
         serviceScope.cancel()
         super.onDestroy()
@@ -1949,7 +1980,7 @@ class DownloadForegroundService : Service() {
                 }
             }
 
-            val settings = app.settingsRepository.currentSettings
+            val settings = app.settingsRepository.readCurrentSettings()
             if (resumableIds.isNotEmpty() || includeAllResumable) {
                 ScheduledDownloadWorker.scheduleDeferredResume(
                     context = appContext,

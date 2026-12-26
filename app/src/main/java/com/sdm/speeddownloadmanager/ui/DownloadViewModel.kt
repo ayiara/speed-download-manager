@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -227,6 +228,7 @@ data class DownloadItemUiModel(
             trimEndSec > trimStartSec
 }
 
+@Immutable
 data class DownloadListUiState(
     val activeMainTab: MainNavigationTab = MainNavigationTab.DOWNLOADS,
     val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
@@ -381,14 +383,22 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         metricsMap to globalHistory
     }
 
+    private val settingsAndScheduleFlow = combine(
+        settingsRepository.settingsFlow,
+        settingsRepository.scheduledStartTimeMs
+    ) { settings, scheduledTimeMs ->
+        settings to scheduledTimeMs
+    }
+
     val uiState: StateFlow<DownloadListUiState> = combine(
         repository.observeAllTasks(),
         runtimeTelemetryFlow,
         localFlags,
-        settingsRepository.settingsFlow,
-        settingsRepository.scheduledStartTimeMs
-    ) { tasks, telemetryPair, flags, settings, scheduledTimeMs ->
+        settingsAndScheduleFlow,
+        _activeMainTab
+    ) { tasks, telemetryPair, flags, settingsPair, activeMainTab ->
         val (metricsMap, globalSpeedHistory) = telemetryPair
+        val (settings, scheduledTimeMs) = settingsPair
         val allModels = tasks.map { task ->
             task.toUiModel(metricsMap[task.id])
         }
@@ -476,7 +486,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         val effectiveScheduleMs = scheduledTimeMs?.takeIf { it > System.currentTimeMillis() }
 
         DownloadListUiState(
-            activeMainTab = _activeMainTab.value,
+            activeMainTab = activeMainTab,
             selectedTab = flags.selectedTab,
             selectedCategory = effectiveCategory,
             availableCategories = availableCategories,
@@ -512,11 +522,13 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             refreshUrlTarget = refreshTarget,
             snackbarEvent = flags.snackbarEvent
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = DownloadListUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = DownloadListUiState()
+        )
 
     fun selectMainTab(tab: MainNavigationTab) {
         if (_activeMainTab.value != tab) {

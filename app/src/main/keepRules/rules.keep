@@ -29,10 +29,18 @@
 # -----------------------------------------------------------------------------
 # 1. Android Application Components, ViewModels & App Startup Initializers
 # -----------------------------------------------------------------------------
--keep class com.sdm.speeddownloadmanager.SpeedDownloadApp { *; }
--keep class com.sdm.speeddownloadmanager.MainActivity { *; }
--keep class com.sdm.speeddownloadmanager.service.DownloadForegroundService { *; }
--keep class com.sdm.speeddownloadmanager.service.DownloadActionReceiver { *; }
+-keep class com.sdm.speeddownloadmanager.SpeedDownloadApp {
+    <init>();
+}
+-keep class com.sdm.speeddownloadmanager.MainActivity {
+    <init>();
+}
+-keep class com.sdm.speeddownloadmanager.service.DownloadForegroundService {
+    <init>();
+}
+-keep class com.sdm.speeddownloadmanager.service.DownloadActionReceiver {
+    <init>();
+}
 -keep class * implements androidx.startup.Initializer {
     <init>();
 }

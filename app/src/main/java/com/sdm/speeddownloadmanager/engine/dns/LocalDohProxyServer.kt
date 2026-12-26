@@ -17,7 +17,8 @@ import java.net.URI
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -39,7 +40,8 @@ class LocalDohProxyServer(
     private val dns: Dns,
     private val connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
     private val headerReadTimeoutMs: Int = DEFAULT_HEADER_READ_TIMEOUT_MS,
-    private val tunnelIdleTimeoutMs: Int = DEFAULT_TUNNEL_IDLE_TIMEOUT_MS
+    private val tunnelIdleTimeoutMs: Int = DEFAULT_TUNNEL_IDLE_TIMEOUT_MS,
+    private val blockLocalUpstreams: Boolean = false
 ) : Closeable {
 
     private val lifecycleLock = Any()
@@ -83,10 +85,20 @@ class LocalDohProxyServer(
             bind(InetSocketAddress(loopback, 0), SERVER_BACKLOG)
         }
         val threadCounter = AtomicInteger(1)
-        val executor = Executors.newCachedThreadPool { task ->
-            Thread(task, "sdm-doh-proxy-${threadCounter.getAndIncrement()}").apply {
-                isDaemon = true
-            }
+        val executor = ThreadPoolExecutor(
+            CORE_WORKER_THREADS,
+            MAX_WORKER_THREADS,
+            WORKER_KEEP_ALIVE_SEC,
+            TimeUnit.SECONDS,
+            SynchronousQueue(),
+            { task ->
+                Thread(task, "sdm-doh-proxy-${threadCounter.getAndIncrement()}").apply {
+                    isDaemon = true
+                }
+            },
+            ThreadPoolExecutor.AbortPolicy()
+        ).apply {
+            allowCoreThreadTimeOut(true)
         }
 
         serverSocket = ss
@@ -120,8 +132,10 @@ class LocalDohProxyServer(
 
         runCatching { ss?.close() }
 
-        // Close every active client and upstream socket immediately to unblock relay threads
-        val snapshot = activeSockets.toList()
+        // Close every active client and upstream socket immediately to unblock relay threads.
+        // Use toTypedArray() rather than Kotlin's toList() to avoid NoSuchElementException
+        // when worker threads concurrently remove sockets from ConcurrentHashMap.KeySetView.
+        val snapshot = activeSockets.toTypedArray()
         activeSockets.clear()
         for (sock in snapshot) {
             runCatching { sock.close() }
@@ -153,6 +167,11 @@ class LocalDohProxyServer(
             if (!running.get()) {
                 runCatching { client.close() }
                 break
+            }
+            if (activeSockets.size >= MAX_ACTIVE_SOCKETS) {
+                runCatching { sendSimpleError(client.getOutputStream(), 503, "Service Unavailable") }
+                runCatching { client.close() }
+                continue
             }
             activeSockets.add(client)
             runCatching {
@@ -382,13 +401,24 @@ class LocalDohProxyServer(
 
     @Throws(IOException::class)
     private fun connectUpstream(host: String, port: Int): Socket {
+        if (blockLocalUpstreams && isBlockedLocalHostName(host)) {
+            throw IOException("Blocked local upstream host: $host")
+        }
         val addresses = dns.lookup(host)
         if (addresses.isEmpty()) {
             throw IOException("No DNS addresses returned for $host")
         }
+        val allowedAddresses = if (blockLocalUpstreams) {
+            addresses.filterNot { isBlockedLocalOrPrivateAddress(it) }
+        } else {
+            addresses
+        }
+        if (allowedAddresses.isEmpty()) {
+            throw IOException("Blocked local or private upstream address for $host")
+        }
 
         var lastError: IOException? = null
-        for (addr in addresses) {
+        for (addr in allowedAddresses) {
             if (!running.get()) {
                 throw IOException("Proxy server stopped")
             }
@@ -615,6 +645,10 @@ class LocalDohProxyServer(
         private const val TAG = "SDM_DOH_PROXY"
         const val LOOPBACK_ADDRESS = "127.0.0.1"
         private const val SERVER_BACKLOG = 64
+        private const val CORE_WORKER_THREADS = 4
+        private const val MAX_WORKER_THREADS = 64
+        private const val WORKER_KEEP_ALIVE_SEC = 30L
+        private const val MAX_ACTIVE_SOCKETS = 128
         private const val BUFFER_SIZE = 8_192
         private const val MAX_HEADER_BYTES = 64 * 1024
         const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
@@ -624,6 +658,42 @@ class LocalDohProxyServer(
 
         private val CONNECT_ESTABLISHED_RESPONSE =
             "HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray(Charsets.ISO_8859_1)
+
+        internal fun isBlockedLocalHostName(host: String): Boolean {
+            val lower = host.trim().trimEnd('.').lowercase(Locale.US)
+            return lower == "localhost" ||
+                lower.endsWith(".localhost") ||
+                lower == "0.0.0.0" ||
+                lower == "::1" ||
+                lower == "[::1]" ||
+                lower == "::" ||
+                lower == "[::]"
+        }
+
+        internal fun isBlockedLocalOrPrivateAddress(address: InetAddress): Boolean {
+            if (address.isLoopbackAddress ||
+                address.isAnyLocalAddress ||
+                address.isLinkLocalAddress ||
+                address.isSiteLocalAddress ||
+                address.isMulticastAddress
+            ) {
+                return true
+            }
+            val bytes = address.address
+            if (bytes.size == 4) {
+                val b0 = bytes[0].toInt() and 0xFF
+                val b1 = bytes[1].toInt() and 0xFF
+                // 0.0.0.0/8 ("this host"), 100.64.0.0/10 (CGNAT), 127.0.0.0/8, 169.254.0.0/16
+                if (b0 == 0 || b0 == 127) return true
+                if (b0 == 100 && (b1 and 0xC0) == 64) return true
+                if (b0 == 169 && b1 == 254) return true
+            } else if (bytes.size == 16) {
+                val b0 = bytes[0].toInt() and 0xFF
+                // Unique Local IPv6 addresses (fc00::/7)
+                if ((b0 and 0xFE) == 0xFC) return true
+            }
+            return false
+        }
 
         private fun logDebug(message: String) {
             runCatching { AppLog.d(TAG, message) }

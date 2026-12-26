@@ -1,6 +1,5 @@
 package com.sdm.speeddownloadmanager.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -20,13 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 
 @Immutable
 data class SdmExtendedColors(
@@ -203,6 +199,7 @@ private val LightColorScheme = lightColorScheme(
 internal fun ColorScheme.withAmoledBlackOverride(): ColorScheme = copy(
     background = AmoledBackground,
     surface = AmoledSurface,
+    surfaceTint = Color.Transparent,
     surfaceDim = AmoledSurfaceDim,
     surfaceContainerLowest = AmoledSurfaceContainerLowest,
     surfaceContainerLow = AmoledSurfaceContainerLow,
@@ -260,16 +257,6 @@ fun SpeedDownloadManagerTheme(
         darkTheme && amoledBlack -> AmoledExtendedColors
         darkTheme -> DarkExtendedColors
         else -> LightExtendedColors
-    }
-
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !darkTheme
-            controller.isAppearanceLightNavigationBars = !darkTheme
-        }
     }
 
     CompositionLocalProvider(LocalSdmColors provides extendedColors) {

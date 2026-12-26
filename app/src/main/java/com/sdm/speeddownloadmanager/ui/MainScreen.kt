@@ -54,7 +54,6 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
@@ -153,8 +153,8 @@ fun MainScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     // Direct 0ms active tab flow bypassing the heavy uiState combine() pipeline
-    val activeTab by downloadViewModel.activeMainTabFlow.collectAsState()
-    val pendingSharedUrlEvent by downloadViewModel.pendingSharedUrlEvent.collectAsState()
+    val activeTab by downloadViewModel.activeMainTabFlow.collectAsStateWithLifecycle()
+    val pendingSharedUrlEvent by downloadViewModel.pendingSharedUrlEvent.collectAsStateWithLifecycle()
 
     LaunchedEffect(pendingSharedUrlEvent?.id) {
         val event = pendingSharedUrlEvent ?: return@LaunchedEffect
@@ -184,7 +184,7 @@ fun MainScreen(
             }
             .distinctUntilChanged()
     }
-    val chromeState by chromeStateFlow.collectAsState(initial = MainChromeState())
+    val chromeState by chromeStateFlow.collectAsStateWithLifecycle(initialValue = MainChromeState())
 
     val browserChromeStateFlow = remember(browserViewModel) {
         browserViewModel.uiState
@@ -198,8 +198,8 @@ fun MainScreen(
             }
             .distinctUntilChanged()
     }
-    val browserChromeState by browserChromeStateFlow.collectAsState(
-        initial = MainBrowserChromeState()
+    val browserChromeState by browserChromeStateFlow.collectAsStateWithLifecycle(
+        initialValue = MainBrowserChromeState()
     )
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -295,10 +295,6 @@ fun MainScreen(
             MainNavigationTab.DOWNLOADS -> if (!hasVisitedDownloads) hasVisitedDownloads = true
             MainNavigationTab.BROWSER -> if (!hasVisitedBrowser) hasVisitedBrowser = true
             MainNavigationTab.SETTINGS -> if (!hasVisitedSettings) hasVisitedSettings = true
-        }
-        if (!isSettingsTab && settingsDestination != SettingsDestination.HUB) {
-            settingsDestination = SettingsDestination.HUB
-            settingsHighlightKey = null
         }
     }
 
@@ -506,7 +502,7 @@ fun MainScreen(
     )
 
     if (videoExtractorViewModel != null) {
-        val extractorUiState by videoExtractorViewModel.uiState.collectAsState()
+        val extractorUiState by videoExtractorViewModel.uiState.collectAsStateWithLifecycle()
         val thumbnailClient = remember(context) {
             (context.applicationContext as? SpeedDownloadApp)?.okHttpClientProvider?.resolveClient()
         }
@@ -952,7 +948,7 @@ private fun MainDialogsHost(
             }
             .distinctUntilChanged()
     }
-    val dialogsState by dialogsStateFlow.collectAsState(initial = MainDialogsState())
+    val dialogsState by dialogsStateFlow.collectAsStateWithLifecycle(initialValue = MainDialogsState())
 
     if (dialogsState.isAddDialogVisible) {
         AddDownloadDialog(

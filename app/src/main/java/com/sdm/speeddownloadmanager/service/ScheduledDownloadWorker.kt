@@ -65,6 +65,9 @@ class ScheduledDownloadWorker(
     }
 
     private val latestSnapshots = ConcurrentHashMap<Long, DownloadProgressSnapshot>()
+    private val powerLocks: DownloadPowerLocks by lazy {
+        DownloadPowerLocks(applicationContext, "SDM_WORKER")
+    }
 
     @Volatile
     private var lastNotificationUpdateMs = 0L
@@ -93,7 +96,7 @@ class ScheduledDownloadWorker(
             app.startupRecoveryJob.join()
             ensureNotificationChannels()
 
-            val settings = app.settingsRepository.currentSettings
+            val settings = app.settingsRepository.readCurrentSettings()
             val monitor = NetworkBatteryMonitor(applicationContext) {}
             val env = monitor.currentSnapshot()
 
@@ -147,6 +150,8 @@ class ScheduledDownloadWorker(
             )
             AppLog.d(TAG, "ScheduledDownloadWorker foreground promoted=$promotedToForeground, tasks=${eligibleTasks.size}")
 
+            powerLocks.acquireOrRefresh()
+
             // Mark eligible tasks QUEUED so UI reflects active queue
             eligibleTasks.forEach { task ->
                 if (!DownloadForegroundService.isTaskActive(task.id) &&
@@ -174,7 +179,8 @@ class ScheduledDownloadWorker(
                             runSingleTaskInWorker(
                                 app = app,
                                 taskId = taskId,
-                                needsDeferredRetry = needsDeferredRetry
+                                needsDeferredRetry = needsDeferredRetry,
+                                powerLocks = powerLocks
                             )
                         }
                     }
@@ -182,7 +188,7 @@ class ScheduledDownloadWorker(
             }
 
             if (needsDeferredRetry.isNotEmpty()) {
-                val liveSettings = app.settingsRepository.currentSettings
+                val liveSettings = app.settingsRepository.readCurrentSettings()
                 scheduleDeferredResume(
                     context = applicationContext,
                     requireWifi = liveSettings.wifiOnly,
@@ -204,6 +210,12 @@ class ScheduledDownloadWorker(
             )
             withContext(NonCancellable) {
                 val candidateIds = (activeWorkerJobs.keys + dispatchedTaskIds).toSet()
+                val jobsToJoin = candidateIds.mapNotNull { id -> activeWorkerJobs[id] }
+                jobsToJoin.forEach { it.cancel() }
+                kotlinx.coroutines.withTimeoutOrNull(CANCEL_JOIN_BUDGET_MS) {
+                    jobsToJoin.forEach { job -> runCatching { job.join() } }
+                }
+
                 val tasksToReschedule = mutableListOf<Long>()
                 candidateIds.forEach { taskId ->
                     val task = app.repository.getTask(taskId)
@@ -226,7 +238,7 @@ class ScheduledDownloadWorker(
                     }
                 }
                 if (!cancelledByApp && tasksToReschedule.isNotEmpty()) {
-                    val liveSettings = app.settingsRepository.currentSettings
+                    val liveSettings = app.settingsRepository.readCurrentSettings()
                     scheduleDeferredResume(
                         context = applicationContext,
                         requireWifi = liveSettings.wifiOnly,
@@ -245,6 +257,7 @@ class ScheduledDownloadWorker(
             AppLog.w(TAG, "ScheduledDownloadWorker gagal menjalankan antrean unduhan", e)
             Result.failure()
         } finally {
+            powerLocks.release()
             latestSnapshots.clear()
         }
     }
@@ -279,7 +292,8 @@ class ScheduledDownloadWorker(
     private suspend fun runSingleTaskInWorker(
         app: SpeedDownloadApp,
         taskId: Long,
-        needsDeferredRetry: MutableSet<Long>
+        needsDeferredRetry: MutableSet<Long>,
+        powerLocks: DownloadPowerLocks
     ) {
         val mutex = DownloadForegroundService.taskMutex(taskId)
         val startedJob = mutex.withLock {
@@ -294,6 +308,7 @@ class ScheduledDownloadWorker(
                 return@withLock null
             }
 
+            powerLocks.acquireOrRefresh()
             var jobRef: Job? = null
             val job = app.appScope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
                 val self = jobRef!!
@@ -368,7 +383,7 @@ class ScheduledDownloadWorker(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    val liveSettings = app.settingsRepository.currentSettings
+                    val liveSettings = app.settingsRepository.readCurrentSettings()
                     val env = NetworkBatteryMonitor(applicationContext) {}.currentSnapshot()
                     val isNetworkDisconnect =
                         e !is NonRetryableDownloadException &&
@@ -414,6 +429,11 @@ class ScheduledDownloadWorker(
                 startedJob.join()
             } catch (e: CancellationException) {
                 startedJob.cancel()
+                withContext(NonCancellable) {
+                    kotlinx.coroutines.withTimeoutOrNull(CANCEL_JOIN_BUDGET_MS) {
+                        runCatching { startedJob.join() }
+                    }
+                }
                 throw e
             }
         }
@@ -448,7 +468,8 @@ class ScheduledDownloadWorker(
         if (!force && now - lastNotificationUpdateMs < NOTIFICATION_THROTTLE_MS) return
         lastNotificationUpdateMs = now
 
-        val snapshot = latestSnapshots.values.firstOrNull() ?: return
+        val snapshot = latestSnapshots.values.minByOrNull { it.taskId } ?: return
+        powerLocks.acquireOrRefresh()
         val notification = buildProgressNotification(snapshot, latestSnapshots.size)
         notifySafely(WORKER_NOTIFICATION_ID, notification)
     }
@@ -668,6 +689,7 @@ class ScheduledDownloadWorker(
         private const val WORKER_NOTIFICATION_ID = 1003
         private const val NOTIFICATION_THROTTLE_MS = 500L
         private const val GUARD_RETRY_DELAY_MS = 15_000L
+        private const val CANCEL_JOIN_BUDGET_MS = 4_000L
 
         private val activeWorkerJobs = ConcurrentHashMap<Long, Job>()
         private val manuallyCancelledTaskIds = ConcurrentHashMap.newKeySet<Long>()

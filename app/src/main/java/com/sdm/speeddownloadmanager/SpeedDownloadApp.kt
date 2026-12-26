@@ -1,6 +1,7 @@
 package com.sdm.speeddownloadmanager
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
 import com.sdm.speeddownloadmanager.browser.WebViewDohProxyCoordinator
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterManager
@@ -31,6 +32,8 @@ import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer
 import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamDownloadCoordinator
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipDownloadEngine
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipInspector
+import com.sdm.speeddownloadmanager.ui.extractor.ExtractorThumbnailCache
+import com.sdm.speeddownloadmanager.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,24 +79,6 @@ class SpeedDownloadApp : Application() {
     lateinit var downloadEngine: MultiThreadDownloadEngine
         private set
 
-    lateinit var hlsPlaylistParser: HlsPlaylistParser
-        private set
-
-    lateinit var hlsDownloadEngine: HlsDownloadEngine
-        private set
-
-    lateinit var dashManifestParser: DashManifestParser
-        private set
-
-    lateinit var dashDownloadEngine: DashDownloadEngine
-        private set
-
-    lateinit var remoteZipInspector: RemoteZipInspector
-        private set
-
-    lateinit var remoteZipDownloadEngine: RemoteZipDownloadEngine
-        private set
-
     lateinit var adBlockFilterManager: AdBlockFilterManager
         private set
 
@@ -102,6 +87,71 @@ class SpeedDownloadApp : Application() {
 
     lateinit var startupRecoveryJob: Job
         private set
+
+    // Lazy secondary engines & parsers — zero cold-start overhead until first use
+    val hlsPlaylistParser: HlsPlaylistParser by lazy {
+        HlsPlaylistParser(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val hlsDownloadEngine: HlsDownloadEngine by lazy {
+        HlsDownloadEngine(
+            context = applicationContext,
+            okHttpClient = okHttpClient,
+            repository = repository,
+            fileExporter = fileExporter,
+            playlistParser = hlsPlaylistParser,
+            settingsRepository = settingsRepository,
+            bandwidthLimiter = bandwidthLimiter,
+            segmentMuxer = HlsSegmentMuxer(applicationContext),
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val dashManifestParser: DashManifestParser by lazy {
+        DashManifestParser(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val dashDownloadEngine: DashDownloadEngine by lazy {
+        DashDownloadEngine(
+            context = applicationContext,
+            okHttpClient = okHttpClient,
+            repository = repository,
+            fileExporter = fileExporter,
+            manifestParser = dashManifestParser,
+            settingsRepository = settingsRepository,
+            bandwidthLimiter = bandwidthLimiter,
+            segmentMuxer = DashSegmentMuxer(applicationContext),
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val remoteZipInspector: RemoteZipInspector by lazy {
+        RemoteZipInspector(
+            okHttpClient = okHttpClient,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    val remoteZipDownloadEngine: RemoteZipDownloadEngine by lazy {
+        RemoteZipDownloadEngine(
+            context = applicationContext,
+            okHttpClient = okHttpClient,
+            repository = repository,
+            fileExporter = fileExporter,
+            settingsRepository = settingsRepository,
+            bandwidthLimiter = bandwidthLimiter,
+            clientProvider = okHttpClientProvider::resolveClient
+        )
+    }
+
+    @Volatile
+    private var isYtDlpRunnerInitialized = false
 
     // Strictly lazy extractor & paired-stream components — 0 ms startup impact in onCreate()
     val pythonRuntimeManager: PythonRuntimeManager by lazy {
@@ -116,6 +166,7 @@ class SpeedDownloadApp : Application() {
     }
 
     val ytDlpProcessRunner: YtDlpProcessRunner by lazy {
+        isYtDlpRunnerInitialized = true
         YtDlpProcessRunner(
             runtimeManager = pythonRuntimeManager,
             installer = ytDlpInstaller
@@ -230,49 +281,6 @@ class SpeedDownloadApp : Application() {
             bandwidthLimiter = bandwidthLimiter,
             clientProvider = okHttpClientProvider::resolveClient
         )
-        hlsPlaylistParser = HlsPlaylistParser(
-            okHttpClient = okHttpClient,
-            clientProvider = okHttpClientProvider::resolveClient
-        )
-        hlsDownloadEngine = HlsDownloadEngine(
-            context = applicationContext,
-            okHttpClient = okHttpClient,
-            repository = repository,
-            fileExporter = fileExporter,
-            playlistParser = hlsPlaylistParser,
-            settingsRepository = settingsRepository,
-            bandwidthLimiter = bandwidthLimiter,
-            segmentMuxer = HlsSegmentMuxer(applicationContext),
-            clientProvider = okHttpClientProvider::resolveClient
-        )
-        dashManifestParser = DashManifestParser(
-            okHttpClient = okHttpClient,
-            clientProvider = okHttpClientProvider::resolveClient
-        )
-        dashDownloadEngine = DashDownloadEngine(
-            context = applicationContext,
-            okHttpClient = okHttpClient,
-            repository = repository,
-            fileExporter = fileExporter,
-            manifestParser = dashManifestParser,
-            settingsRepository = settingsRepository,
-            bandwidthLimiter = bandwidthLimiter,
-            segmentMuxer = DashSegmentMuxer(applicationContext),
-            clientProvider = okHttpClientProvider::resolveClient
-        )
-        remoteZipInspector = RemoteZipInspector(
-            okHttpClient = okHttpClient,
-            clientProvider = okHttpClientProvider::resolveClient
-        )
-        remoteZipDownloadEngine = RemoteZipDownloadEngine(
-            context = applicationContext,
-            okHttpClient = okHttpClient,
-            repository = repository,
-            fileExporter = fileExporter,
-            settingsRepository = settingsRepository,
-            bandwidthLimiter = bandwidthLimiter,
-            clientProvider = okHttpClientProvider::resolveClient
-        )
 
         adBlockFilterManager = AdBlockFilterManager(
             context = applicationContext,
@@ -285,23 +293,42 @@ class SpeedDownloadApp : Application() {
             clientProvider = okHttpClientProvider::resolveClient
         )
         appScope.launch(Dispatchers.IO) {
-            runCatching { adBlockFilterManager.reloadFromStorage() }
-            runCatching { adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
+            runSuspendCatching { adBlockFilterManager.reloadFromStorage() }
+            runSuspendCatching { adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
         }
 
         // Ensure tasks interrupted by previous process death are marked PAUSED so they can be resumed cleanly.
         startupRecoveryJob = appScope.launch {
-            runCatching {
+            runSuspendCatching {
                 repository.recoverInterruptedTasks()
             }
         }
         // Async lightweight sweep of orphaned .part files and hls_task_* directories after recovery finishes.
         appScope.launch(Dispatchers.IO) {
             startupRecoveryJob.join()
-            runCatching {
+            runSuspendCatching {
                 repository.cleanupOrphanedTempFiles(
                     fileExporter.getTempDownloadsDir(applicationContext)
                 )
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            ExtractorThumbnailCache.clear()
+            if (::okHttpClient.isInitialized) {
+                runCatching { okHttpClient.connectionPool.evictAll() }
+            }
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            if (isYtDlpRunnerInitialized) {
+                runCatching { ytDlpProcessRunner.shutdownWorker("onTrimMemory($level)") }
             }
         }
     }
