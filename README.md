@@ -9,6 +9,10 @@ A fast, modern, open-source Android download manager and built-in media browser 
 [![GitHub Release](https://img.shields.io/github/v/release/ayiara/speed-download-manager?label=Release)](https://github.com/ayiara/speed-download-manager/releases)
 [![Android CI](https://github.com/ayiara/speed-download-manager/actions/workflows/android.yml/badge.svg)](https://github.com/ayiara/speed-download-manager/actions/workflows/android.yml)
 
+<p align="center">
+  <img src="docs/screenshots/showcase-hero.png" width="100%" alt="Speed Download Manager — Dark AMOLED Showcase" />
+</p>
+
 ---
 
 ## What's New in v1.3.1
@@ -46,9 +50,14 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ## Screenshots
 
-| Downloads | Speed Browser | Media & File Grabber |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/downloads.jpg" width="240" alt="Downloads" /> | <img src="docs/screenshots/browser.jpg" width="240" alt="Speed Browser" /> | <img src="docs/screenshots/media-grabber.jpg" width="240" alt="Media & File Grabber" /> |
+<p align="center">
+  <img src="docs/screenshots/showcase-downloads.png" width="31%" alt="Blazing Downloads — Multi-Thread Engine" />
+  &nbsp;
+  <img src="docs/screenshots/showcase-browser.png" width="31%" alt="Speed Browser — Ad-Free Browsing" />
+  &nbsp;
+  <img src="docs/screenshots/showcase-media-grabber.png" width="31%" alt="Media & Video Grabber — Auto Media Sniffer" />
+</p>
+
 ---
 
 ## Tech Stack & Requirements
