@@ -68,6 +68,14 @@ class ConnectionLimitException(
 
 private class RangeAccessDeniedException(message: String) : IOException(message)
 
+private class RemoteFileChangedException(message: String) : IOException(message)
+
+internal data class ContentRangeBounds(
+    val start: Long,
+    val end: Long,
+    val total: Long
+)
+
 private enum class ChunkWorkerOutcome {
     COMPLETED,
     SCALED_DOWN
@@ -154,278 +162,313 @@ class MultiThreadDownloadEngine(
         val activeThreadsAtomic = AtomicInteger(0)
 
         try {
-            val prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
-            val tempFile = prepared.tempFile
-            val chunks = prepared.chunks
-            val totalBytes = prepared.totalBytes
-            var supportsRange = prepared.supportsRange
-            val fileName = prepared.fileName
-            val mimeType = prepared.mimeType
-            var targetThreads = prepared.targetThreads
+            var prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
+            var restartCount = 0
+            while (true) {
+                val tempFile = prepared.tempFile
+                val chunks = prepared.chunks
+                val totalBytes = prepared.totalBytes
+                var supportsRange = prepared.supportsRange
+                val fileName = prepared.fileName
+                val mimeType = prepared.mimeType
+                var targetThreads = prepared.targetThreads
+                val ifRangeValidator = resolveIfRangeValidator(prepared.etag, prepared.lastModified)
 
-            val trackedChunks = CopyOnWriteArrayList(
-                chunks.map { entity ->
-                    TrackedChunkState(
-                        chunkId = entity.id,
-                        chunkIndex = entity.chunkIndex,
-                        startByte = entity.startByte,
-                        initialEndByte = entity.endByte,
-                        initialDownloadedBytes = entity.downloadedBytes,
-                        initialCompleted = entity.isCompleted
-                    )
-                }
-            )
-
-            totalDownloadedAtomic.set(chunks.sumOf { it.downloadedBytes })
-
-            val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
-            var useDirectPositional = supportsRange && totalBytes > 0L
-
-            if (incompleteStates.isNotEmpty()) {
-                val preallocateBytes = if (useDirectPositional) totalBytes else -1L
-                val positionalWriter = DirectPositionalWriter.open(
-                    context = context,
-                    file = tempFile,
-                    preallocateBytes = preallocateBytes,
-                    isResuming = prepared.isResuming
+                val trackedChunks = CopyOnWriteArrayList(
+                    chunks.map { entity ->
+                        TrackedChunkState(
+                            chunkId = entity.id,
+                            chunkIndex = entity.chunkIndex,
+                            startByte = entity.startByte,
+                            initialEndByte = entity.endByte,
+                            initialDownloadedBytes = entity.downloadedBytes,
+                            initialCompleted = entity.isCompleted
+                        )
+                    }
                 )
-                try {
-                    coroutineScope {
-                        val tickerJob = launch {
-                            var lastSampleTime = SystemClock.elapsedRealtime()
-                            var lastSampleBytes = totalDownloadedAtomic.get()
-                            var smoothedSpeed = 0.0
-                            var sessionPeakSpeedBps = 0L
 
-                            while (isActive) {
-                                delay(PROGRESS_FLUSH_INTERVAL_MS)
-                                val now = SystemClock.elapsedRealtime()
-                                val currentBytes = totalDownloadedAtomic.get()
-                                val elapsedMs = (now - lastSampleTime).coerceAtLeast(1L)
-                                val deltaBytes = (currentBytes - lastSampleBytes).coerceAtLeast(0L)
+                totalDownloadedAtomic.set(chunks.sumOf { it.downloadedBytes })
 
-                                val instantSpeed = (deltaBytes * 1000.0) / elapsedMs
-                                smoothedSpeed = if (deltaBytes == 0L && instantSpeed == 0.0) {
-                                    val decayed = smoothedSpeed * 0.4
-                                    if (decayed < 128.0) 0.0 else decayed
-                                } else if (smoothedSpeed == 0.0) {
-                                    instantSpeed
-                                } else {
-                                    (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
-                                }
+                val incompleteStates = trackedChunks.filter { !it.isCompleted.get() }
+                var useDirectPositional = supportsRange && totalBytes > 0L
 
-                                val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
-                                sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
-                                val etaSeconds = if (totalBytes > 0L && speedBytesPerSec > 0L) {
-                                    ((totalBytes - currentBytes).coerceAtLeast(0L)) / speedBytesPerSec
-                                } else {
-                                    null
-                                }
-                                val activeThreads = activeThreadsAtomic.get()
-                                val threadBlocks = computeThreadBlocks(
-                                    chunks = trackedChunks,
-                                    totalBytes = totalBytes,
-                                    targetThreads = targetThreads,
-                                    supportsRange = supportsRange
-                                )
-                                val segmentMapProgresses = threadBlocks.map { it.progress }
+                var needsCleanRestart = false
+                if (incompleteStates.isNotEmpty()) {
+                    val preallocateBytes = if (useDirectPositional) totalBytes else -1L
+                    val positionalWriter = DirectPositionalWriter.open(
+                        context = context,
+                        file = tempFile,
+                        preallocateBytes = preallocateBytes,
+                        isResuming = prepared.isResuming
+                    )
+                    try {
+                        coroutineScope {
+                            val tickerJob = launch {
+                                var lastSampleTime = SystemClock.elapsedRealtime()
+                                var lastSampleBytes = totalDownloadedAtomic.get()
+                                var smoothedSpeed = 0.0
+                                var sessionPeakSpeedBps = 0L
 
-                                repository.updateTaskProgress(taskId, currentBytes)
-                                repository.updateRuntimeMetrics(
-                                    taskId,
-                                    DownloadRuntimeMetrics(
-                                        speedBytesPerSec = speedBytesPerSec,
-                                        peakSpeedBytesPerSec = sessionPeakSpeedBps,
-                                        etaSeconds = etaSeconds,
-                                        activeThreads = activeThreads,
-                                        chunkProgresses = segmentMapProgresses,
-                                        threadBlocks = threadBlocks
+                                while (isActive) {
+                                    delay(PROGRESS_FLUSH_INTERVAL_MS)
+                                    val now = SystemClock.elapsedRealtime()
+                                    val currentBytes = totalDownloadedAtomic.get()
+                                    val elapsedMs = (now - lastSampleTime).coerceAtLeast(1L)
+                                    val deltaBytes = (currentBytes - lastSampleBytes).coerceAtLeast(0L)
+
+                                    val instantSpeed = (deltaBytes * 1000.0) / elapsedMs
+                                    smoothedSpeed = if (deltaBytes == 0L && instantSpeed == 0.0) {
+                                        val decayed = smoothedSpeed * 0.4
+                                        if (decayed < 128.0) 0.0 else decayed
+                                    } else if (smoothedSpeed == 0.0) {
+                                        instantSpeed
+                                    } else {
+                                        (smoothedSpeed * 0.65) + (instantSpeed * 0.35)
+                                    }
+
+                                    val speedBytesPerSec = smoothedSpeed.toLong().coerceAtLeast(0L)
+                                    sessionPeakSpeedBps = maxOf(sessionPeakSpeedBps, speedBytesPerSec)
+                                    val etaSeconds = if (totalBytes > 0L && speedBytesPerSec > 0L) {
+                                        ((totalBytes - currentBytes).coerceAtLeast(0L)) / speedBytesPerSec
+                                    } else {
+                                        null
+                                    }
+                                    val activeThreads = activeThreadsAtomic.get()
+                                    val threadBlocks = computeThreadBlocks(
+                                        chunks = trackedChunks,
+                                        totalBytes = totalBytes,
+                                        targetThreads = targetThreads,
+                                        supportsRange = supportsRange
                                     )
-                                )
-                                onProgress(
-                                    DownloadProgressSnapshot(
+                                    val segmentMapProgresses = threadBlocks.map { it.progress }
+
+                                    repository.updateTaskProgress(taskId, currentBytes)
+                                    repository.updateRuntimeMetrics(
+                                        taskId,
+                                        DownloadRuntimeMetrics(
+                                            speedBytesPerSec = speedBytesPerSec,
+                                            peakSpeedBytesPerSec = sessionPeakSpeedBps,
+                                            etaSeconds = etaSeconds,
+                                            activeThreads = activeThreads,
+                                            chunkProgresses = segmentMapProgresses,
+                                            threadBlocks = threadBlocks
+                                        )
+                                    )
+                                    onProgress(
+                                        DownloadProgressSnapshot(
+                                            taskId = taskId,
+                                            fileName = fileName,
+                                            downloadedBytes = currentBytes,
+                                            totalBytes = totalBytes,
+                                            speedBytesPerSec = speedBytesPerSec,
+                                            etaSeconds = etaSeconds,
+                                            activeThreads = activeThreads,
+                                            isMerging = false
+                                        )
+                                    )
+
+                                    lastSampleTime = now
+                                    lastSampleBytes = currentBytes
+                                }
+                            }
+
+                            try {
+                                val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
+                                try {
+                                    runAdaptiveWorkerPool(
+                                        sessionClient = sessionClient,
+                                        taskId = taskId,
+                                        url = initialTask.url,
+                                        cookie = initialTask.cookie,
+                                        referer = initialTask.referer,
+                                        userAgent = initialTask.userAgent,
+                                        customHeaders = customHeaders,
+                                        writer = positionalWriter,
+                                        totalBytes = totalBytes,
+                                        trackedChunks = trackedChunks,
+                                        incompleteStates = incompleteStates,
+                                        targetThreads = targetThreads,
+                                        supportsRange = supportsRange,
+                                        ifRangeValidator = ifRangeValidator,
+                                        totalDownloadedAtomic = totalDownloadedAtomic,
+                                        activeThreadsAtomic = activeThreadsAtomic
+                                    )
+                                } catch (changed: RemoteFileChangedException) {
+                                    if (!prepared.isResuming || restartCount >= 1) {
+                                        throw NonRetryableDownloadException(
+                                            changed.message ?: localizedString(R.string.error_invalid_byte_range)
+                                        )
+                                    }
+                                    AppLog.w(
+                                        DEBUG_TAG,
+                                        "Task #$taskId: remote file changed during resume (${changed.message}); restarting cleanly from byte 0"
+                                    )
+                                    needsCleanRestart = true
+                                } catch (rangeDenied: RangeAccessDeniedException) {
+                                    if (!supportsRange) {
+                                        throw NonRetryableDownloadException(
+                                            rangeDenied.message ?: localizedString(R.string.error_link_expired_reauth, 403)
+                                        )
+                                    }
+                                    val discardedBytes = totalDownloadedAtomic.getAndSet(0L)
+                                    AppLog.d(
+                                        DEBUG_TAG,
+                                        "Task #$taskId: Range request rejected with 403 (discarded=$discardedBytes B); " +
+                                            "restarting as single-stream non-Range GET"
+                                    )
+                                    supportsRange = false
+                                    targetThreads = 1
+                                    useDirectPositional = false
+                                    positionalWriter.truncate(0L)
+                                    repository.updateTaskProgress(taskId, 0L)
+                                    val singleChunkDefs = createChunkDefinitions(
+                                        taskId = taskId,
+                                        totalBytes = totalBytes,
+                                        supportsRange = false,
+                                        threadCount = 1
+                                    )
+                                    repository.updateTaskMetadata(
                                         taskId = taskId,
                                         fileName = fileName,
-                                        downloadedBytes = currentBytes,
+                                        mimeType = mimeType,
+                                        tempFilePath = tempFile.absolutePath,
                                         totalBytes = totalBytes,
-                                        speedBytesPerSec = speedBytesPerSec,
-                                        etaSeconds = etaSeconds,
-                                        activeThreads = activeThreads,
-                                        isMerging = false
+                                        supportsRange = false,
+                                        threadCount = 1,
+                                        etag = prepared.etag,
+                                        lastModified = prepared.lastModified
                                     )
-                                )
-
-                                lastSampleTime = now
-                                lastSampleBytes = currentBytes
-                            }
-                        }
-
-                        try {
-                            val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
-                            try {
-                                runAdaptiveWorkerPool(
-                                    sessionClient = sessionClient,
-                                    taskId = taskId,
-                                    url = initialTask.url,
-                                    cookie = initialTask.cookie,
-                                    referer = initialTask.referer,
-                                    userAgent = initialTask.userAgent,
-                                    customHeaders = customHeaders,
-                                    writer = positionalWriter,
-                                    totalBytes = totalBytes,
-                                    trackedChunks = trackedChunks,
-                                    incompleteStates = incompleteStates,
-                                    targetThreads = targetThreads,
-                                    supportsRange = supportsRange,
-                                    totalDownloadedAtomic = totalDownloadedAtomic,
-                                    activeThreadsAtomic = activeThreadsAtomic
-                                )
-                            } catch (rangeDenied: RangeAccessDeniedException) {
-                                if (!supportsRange) {
-                                    throw NonRetryableDownloadException(
-                                        rangeDenied.message ?: localizedString(R.string.error_link_expired_reauth, 403)
-                                    )
-                                }
-                                val discardedBytes = totalDownloadedAtomic.getAndSet(0L)
-                                AppLog.d(
-                                    DEBUG_TAG,
-                                    "Task #$taskId: Range request rejected with 403 (discarded=$discardedBytes B); " +
-                                        "restarting as single-stream non-Range GET"
-                                )
-                                supportsRange = false
-                                targetThreads = 1
-                                useDirectPositional = false
-                                repository.updateTaskProgress(taskId, 0L)
-                                val singleChunkDefs = createChunkDefinitions(
-                                    taskId = taskId,
-                                    totalBytes = totalBytes,
-                                    supportsRange = false,
-                                    threadCount = 1
-                                )
-                                repository.updateTaskMetadata(
-                                    taskId = taskId,
-                                    fileName = fileName,
-                                    mimeType = mimeType,
-                                    tempFilePath = tempFile.absolutePath,
-                                    totalBytes = totalBytes,
-                                    supportsRange = false,
-                                    threadCount = 1
-                                )
-                                val persistedSingle = repository.replaceChunks(taskId, singleChunkDefs)
-                                val singleStates = persistedSingle.map { entity ->
-                                    TrackedChunkState(
-                                        chunkId = entity.id,
-                                        chunkIndex = entity.chunkIndex,
-                                        startByte = entity.startByte,
-                                        initialEndByte = entity.endByte,
-                                        initialDownloadedBytes = entity.downloadedBytes,
-                                        initialCompleted = entity.isCompleted
+                                    val persistedSingle = repository.replaceChunks(taskId, singleChunkDefs)
+                                    val singleStates = persistedSingle.map { entity ->
+                                        TrackedChunkState(
+                                            chunkId = entity.id,
+                                            chunkIndex = entity.chunkIndex,
+                                            startByte = entity.startByte,
+                                            initialEndByte = entity.endByte,
+                                            initialDownloadedBytes = entity.downloadedBytes,
+                                            initialCompleted = entity.isCompleted
+                                        )
+                                    }
+                                    trackedChunks.clear()
+                                    trackedChunks.addAll(singleStates)
+                                    runAdaptiveWorkerPool(
+                                        sessionClient = sessionClient,
+                                        taskId = taskId,
+                                        url = initialTask.url,
+                                        cookie = initialTask.cookie,
+                                        referer = initialTask.referer,
+                                        userAgent = initialTask.userAgent,
+                                        customHeaders = customHeaders,
+                                        writer = positionalWriter,
+                                        totalBytes = totalBytes,
+                                        trackedChunks = trackedChunks,
+                                        incompleteStates = singleStates,
+                                        targetThreads = 1,
+                                        supportsRange = false,
+                                        ifRangeValidator = null,
+                                        totalDownloadedAtomic = totalDownloadedAtomic,
+                                        activeThreadsAtomic = activeThreadsAtomic
                                     )
                                 }
-                                trackedChunks.clear()
-                                trackedChunks.addAll(singleStates)
-                                runAdaptiveWorkerPool(
-                                    sessionClient = sessionClient,
-                                    taskId = taskId,
-                                    url = initialTask.url,
-                                    cookie = initialTask.cookie,
-                                    referer = initialTask.referer,
-                                    userAgent = initialTask.userAgent,
-                                    customHeaders = customHeaders,
-                                    writer = positionalWriter,
-                                    totalBytes = totalBytes,
-                                    trackedChunks = trackedChunks,
-                                    incompleteStates = singleStates,
-                                    targetThreads = 1,
-                                    supportsRange = false,
-                                    totalDownloadedAtomic = totalDownloadedAtomic,
-                                    activeThreadsAtomic = activeThreadsAtomic
-                                )
+                            } finally {
+                                tickerJob.cancel()
                             }
-                        } finally {
-                            tickerJob.cancel()
                         }
-                    }
-                } finally {
-                    // All workers inside coroutineScope have exited; flush data to disk (force(false)) and close cleanly
-                    withContext(NonCancellable) {
-                        positionalWriter.syncAndClose()
+                    } finally {
+                        // All workers inside coroutineScope have exited; flush data to disk (force(false)) and close cleanly
+                        withContext(NonCancellable) {
+                            positionalWriter.syncAndClose()
+                        }
                     }
                 }
-            }
 
-            // Zero-merge completion: all byte ranges are already in place in the single staging file (mergeMs = 0)
-            val mergeMs = 0L
-            val finalChunks = repository.getChunks(taskId)
-            val finalDownloadedBytes = finalChunks.sumOf { it.downloadedBytes }
-            val actualFileSize = tempFile.length()
+                if (needsCleanRestart) {
+                    restartCount++
+                    totalDownloadedAtomic.set(0L)
+                    repository.replaceChunks(taskId, emptyList())
+                    repository.updateTaskProgress(taskId, 0L)
+                    if (tempFile.exists()) {
+                        runCatching { tempFile.delete() }
+                    }
+                    val freshTask = repository.getTask(taskId) ?: initialTask
+                    prepared = prepareDownload(sessionClient, freshTask, emptyList(), null)
+                    continue
+                }
 
-            if (totalBytes > 0L) {
-                if (finalDownloadedBytes != totalBytes || actualFileSize != totalBytes) {
-                    throw IOException(
-                        localizedString(
-                            R.string.error_file_size_verification_failed,
-                            totalBytes,
-                            finalDownloadedBytes,
-                            actualFileSize
+                // Zero-merge completion: all byte ranges are already in place in the single staging file (mergeMs = 0)
+                val mergeMs = 0L
+                val finalChunks = repository.getChunks(taskId)
+                val finalDownloadedBytes = finalChunks.sumOf { it.downloadedBytes }
+                val actualFileSize = tempFile.length()
+
+                if (totalBytes > 0L) {
+                    if (finalDownloadedBytes != totalBytes || actualFileSize != totalBytes) {
+                        throw IOException(
+                            localizedString(
+                                R.string.error_file_size_verification_failed,
+                                totalBytes,
+                                finalDownloadedBytes,
+                                actualFileSize
+                            )
                         )
+                    }
+                }
+
+                val resolvedFinalSize = if (totalBytes > 0L) totalBytes else actualFileSize
+                repository.updateTaskProgress(taskId, resolvedFinalSize)
+
+                // Export single staging file directly via 4 MB bulk copy (no "Merging..." stage for HTTP)
+                val exportStartMs = SystemClock.elapsedRealtime()
+                var exportSucceeded = false
+                val exportInfo = try {
+                    val info = fileExporter.exportToPublicDownloads(
+                        context = context,
+                        tempFile = tempFile,
+                        fileName = fileName,
+                        mimeType = mimeType,
+                        targetSubdir = initialTask.targetSubdir
                     )
+                    exportSucceeded = true
+                    info
+                } finally {
+                    if (exportSucceeded && tempFile.exists()) {
+                        runCatching { tempFile.delete() }
+                    }
                 }
-            }
+                val exportMs = (SystemClock.elapsedRealtime() - exportStartMs).coerceAtLeast(0L)
 
-            val resolvedFinalSize = if (totalBytes > 0L) totalBytes else actualFileSize
-            repository.updateTaskProgress(taskId, resolvedFinalSize)
-
-            // Export single staging file directly via 4 MB bulk copy (no "Merging..." stage for HTTP)
-            val exportStartMs = SystemClock.elapsedRealtime()
-            var exportSucceeded = false
-            val exportInfo = try {
-                val info = fileExporter.exportToPublicDownloads(
-                    context = context,
-                    tempFile = tempFile,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    targetSubdir = initialTask.targetSubdir
+                val engineLabel = if (useDirectPositional) {
+                    HttpPerfTelemetry.ENGINE_DIRECT_POSITIONAL
+                } else {
+                    HttpPerfTelemetry.ENGINE_SEQUENTIAL_STREAM
+                }
+                lastCompletionTelemetry = HttpPerfTelemetry.logCompletion(
+                    engine = engineLabel,
+                    threads = targetThreads,
+                    sizeBytes = resolvedFinalSize,
+                    mergeMs = mergeMs,
+                    exportMs = exportMs
                 )
-                exportSucceeded = true
-                info
-            } finally {
-                if (exportSucceeded && tempFile.exists()) {
-                    runCatching { tempFile.delete() }
-                }
+
+                AppLog.d(
+                    DEBUG_TAG,
+                    "downloadTask completed: taskId=$taskId, engine=$engineLabel, size=$resolvedFinalSize, " +
+                        "mergeMs=$mergeMs, exportMs=$exportMs, actualName=${exportInfo.actualFileName}, " +
+                        "relPath=${exportInfo.actualRelativePath}, exportedUri=${exportInfo.uriString}"
+                )
+
+                repository.markTaskCompleted(
+                    taskId = taskId,
+                    downloadedBytes = resolvedFinalSize,
+                    totalBytes = resolvedFinalSize,
+                    exportedUri = exportInfo.uriString,
+                    fileName = exportInfo.actualFileName,
+                    exportedRelativePath = exportInfo.actualRelativePath,
+                    category = exportInfo.category,
+                    targetSubdir = exportInfo.targetSubdir
+                )
+                break
             }
-            val exportMs = (SystemClock.elapsedRealtime() - exportStartMs).coerceAtLeast(0L)
-
-            val engineLabel = if (useDirectPositional) {
-                HttpPerfTelemetry.ENGINE_DIRECT_POSITIONAL
-            } else {
-                HttpPerfTelemetry.ENGINE_SEQUENTIAL_STREAM
-            }
-            lastCompletionTelemetry = HttpPerfTelemetry.logCompletion(
-                engine = engineLabel,
-                threads = targetThreads,
-                sizeBytes = resolvedFinalSize,
-                mergeMs = mergeMs,
-                exportMs = exportMs
-            )
-
-            AppLog.d(
-                DEBUG_TAG,
-                "downloadTask completed: taskId=$taskId, engine=$engineLabel, size=$resolvedFinalSize, " +
-                    "mergeMs=$mergeMs, exportMs=$exportMs, actualName=${exportInfo.actualFileName}, " +
-                    "relPath=${exportInfo.actualRelativePath}, exportedUri=${exportInfo.uriString}"
-            )
-
-            repository.markTaskCompleted(
-                taskId = taskId,
-                downloadedBytes = resolvedFinalSize,
-                totalBytes = resolvedFinalSize,
-                exportedUri = exportInfo.uriString,
-                fileName = exportInfo.actualFileName,
-                exportedRelativePath = exportInfo.actualRelativePath,
-                category = exportInfo.category,
-                targetSubdir = exportInfo.targetSubdir
-            )
         } catch (e: CancellationException) {
             AppLog.d(DEBUG_TAG, "downloadTask cancelled: taskId=$taskId, downloaded=${totalDownloadedAtomic.get()}")
             withContext(NonCancellable) {
@@ -461,6 +504,7 @@ class MultiThreadDownloadEngine(
         incompleteStates: List<TrackedChunkState>,
         targetThreads: Int,
         supportsRange: Boolean,
+        ifRangeValidator: String?,
         totalDownloadedAtomic: AtomicLong,
         activeThreadsAtomic: AtomicInteger
     ) = coroutineScope {
@@ -618,6 +662,8 @@ class MultiThreadDownloadEngine(
                     chunkState = nextChunk,
                     stateLock = queueMutex,
                     supportsRange = supportsRange,
+                    expectedTotalBytes = totalBytes,
+                    ifRangeValidator = ifRangeValidator,
                     totalDownloadedAtomic = totalDownloadedAtomic,
                     activeThreadsAtomic = activeThreadsAtomic,
                     onFirstByteReceived = {
@@ -822,7 +868,9 @@ class MultiThreadDownloadEngine(
                 fileName = task.fileName,
                 mimeType = task.mimeType,
                 targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
-                isResuming = true
+                isResuming = true,
+                etag = task.etag,
+                lastModified = task.lastModified
             )
         }
 
@@ -856,7 +904,9 @@ class MultiThreadDownloadEngine(
                 fileName = task.fileName,
                 mimeType = task.mimeType,
                 targetThreads = task.threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
-                isResuming = true
+                isResuming = true,
+                etag = task.etag,
+                lastModified = task.lastModified
             )
         }
 
@@ -923,7 +973,9 @@ class MultiThreadDownloadEngine(
             tempFilePath = tempFile.absolutePath,
             totalBytes = totalBytes,
             supportsRange = supportsRange,
-            threadCount = effectiveThreads
+            threadCount = effectiveThreads,
+            etag = probe.etag,
+            lastModified = probe.lastModified
         )
         repository.updateTaskProgress(task.id, 0L)
         val persistedChunks = repository.replaceChunks(task.id, chunkDefinitions)
@@ -942,7 +994,9 @@ class MultiThreadDownloadEngine(
             fileName = resolvedFileName,
             mimeType = resolvedMimeType,
             targetThreads = effectiveThreads,
-            isResuming = false
+            isResuming = false,
+            etag = probe.etag,
+            lastModified = probe.lastModified
         )
     }
 
@@ -1009,6 +1063,8 @@ class MultiThreadDownloadEngine(
         var supportsRange = false
         var suggestedFileName: String? = null
         var mimeType: String? = null
+        var etag: String? = null
+        var lastModified: String? = null
         var headSucceeded = false
 
         val headRequest = Request.Builder()
@@ -1037,6 +1093,8 @@ class MultiThreadDownloadEngine(
                         response.header("Content-Disposition")
                     )
                     mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
+                    etag = sanitizeHeaderValue(response.header("ETag"))
+                    lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
                 }
             }
         } catch (e: CancellationException) {
@@ -1082,6 +1140,12 @@ class MultiThreadDownloadEngine(
                             if (mimeType.isNullOrBlank()) {
                                 mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
                             }
+                            if (etag.isNullOrBlank()) {
+                                etag = sanitizeHeaderValue(response.header("ETag"))
+                            }
+                            if (lastModified.isNullOrBlank()) {
+                                lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
+                            }
                         }
                         in 200..299 -> {
                             supportsRange = false
@@ -1096,6 +1160,12 @@ class MultiThreadDownloadEngine(
                             }
                             if (mimeType.isNullOrBlank()) {
                                 mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
+                            }
+                            if (etag.isNullOrBlank()) {
+                                etag = sanitizeHeaderValue(response.header("ETag"))
+                            }
+                            if (lastModified.isNullOrBlank()) {
+                                lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
                             }
                             if (contentLength < 0L || contentLength > 65_536L) {
                                 probeCall.cancel()
@@ -1169,6 +1239,12 @@ class MultiThreadDownloadEngine(
                                 if (mimeType.isNullOrBlank()) {
                                     mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
                                 }
+                                if (etag.isNullOrBlank()) {
+                                    etag = sanitizeHeaderValue(response.header("ETag"))
+                                }
+                                if (lastModified.isNullOrBlank()) {
+                                    lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
+                                }
                                 if (contentLength < 0L || contentLength > 65_536L) {
                                     plainGetCall.cancel()
                                 }
@@ -1206,7 +1282,9 @@ class MultiThreadDownloadEngine(
             totalBytes = totalBytes,
             supportsRange = supportsRange,
             suggestedFileName = suggestedFileName,
-            mimeType = mimeType
+            mimeType = mimeType,
+            etag = etag,
+            lastModified = lastModified
         )
     }
 
@@ -1224,6 +1302,8 @@ class MultiThreadDownloadEngine(
         chunkState: TrackedChunkState,
         stateLock: Mutex,
         supportsRange: Boolean,
+        expectedTotalBytes: Long,
+        ifRangeValidator: String?,
         totalDownloadedAtomic: AtomicLong,
         activeThreadsAtomic: AtomicInteger,
         onFirstByteReceived: () -> Unit,
@@ -1253,6 +1333,8 @@ class MultiThreadDownloadEngine(
                     chunkState = chunkState,
                     stateLock = stateLock,
                     supportsRange = supportsRange,
+                    expectedTotalBytes = expectedTotalBytes,
+                    ifRangeValidator = ifRangeValidator,
                     isRetry = attempt > 0,
                     attempt = attempt,
                     totalDownloadedAtomic = totalDownloadedAtomic,
@@ -1265,6 +1347,8 @@ class MultiThreadDownloadEngine(
                 return ChunkWorkerOutcome.COMPLETED
             } catch (e: CancellationException) {
                 AppLog.d(DEBUG_TAG, "Task #$taskId Worker #$workerIndex Chunk #${chunkState.chunkIndex} cancelled")
+                throw e
+            } catch (e: RemoteFileChangedException) {
                 throw e
             } catch (e: RangeAccessDeniedException) {
                 if (workerIndex > 0) {
@@ -1349,6 +1433,8 @@ class MultiThreadDownloadEngine(
         chunkState: TrackedChunkState,
         stateLock: Mutex,
         supportsRange: Boolean,
+        expectedTotalBytes: Long,
+        ifRangeValidator: String?,
         isRetry: Boolean,
         attempt: Int,
         totalDownloadedAtomic: AtomicLong,
@@ -1397,8 +1483,12 @@ class MultiThreadDownloadEngine(
 
         val requestingRange = supportsRange && requestedEndByte >= 0L
         val rangeHeader = if (requestingRange) "bytes=$startPosition-$requestedEndByte" else null
+        val sentIfRange = requestingRange && !ifRangeValidator.isNullOrBlank()
         if (rangeHeader != null) {
             requestBuilder.header("Range", rangeHeader)
+            if (sentIfRange) {
+                requestBuilder.header("If-Range", ifRangeValidator!!)
+            }
         }
 
         AppLog.d(
@@ -1412,6 +1502,8 @@ class MultiThreadDownloadEngine(
 
         var lastFlushedBytes = chunkDownloaded
         var lastFlushTime = SystemClock.elapsedRealtime()
+        var lastDiskSyncBytes = chunkDownloaded
+        var lastDiskSyncTime = lastFlushTime
         var completed = false
         var markedActive = false
         var buffered = 0
@@ -1457,7 +1549,14 @@ class MultiThreadDownloadEngine(
 
         try {
             call.execute().use { response ->
-                validateChunkResponse(response, requestingRange, chunkState.chunkIndex)
+                validateChunkResponse(
+                    response = response,
+                    requestingRange = requestingRange,
+                    chunkIndex = chunkState.chunkIndex,
+                    expectedStartByte = startPosition,
+                    expectedTotalBytes = expectedTotalBytes,
+                    sentIfRange = sentIfRange
+                )
 
                 // If single-thread chunk received 200 OK (including non-Range retries), restart cleanly from offset 0
                 var shouldTruncateFile = false
@@ -1471,6 +1570,7 @@ class MultiThreadDownloadEngine(
                     totalDownloadedAtomic.addAndGet(-rollback)
                     chunkState.downloadedBytes.set(0L)
                     lastFlushedBytes = 0L
+                    lastDiskSyncBytes = 0L
                     shouldTruncateFile = chunkState.currentTotalBytes() <= 0L
                 }
 
@@ -1501,6 +1601,16 @@ class MultiThreadDownloadEngine(
                         if (now - lastFlushTime >= PROGRESS_FLUSH_INTERVAL_MS ||
                             unsavedDelta >= PROGRESS_FLUSH_BYTE_THRESHOLD
                         ) {
+                            // Periodically fdatasync staging file before persisting chunk progress to Room
+                            // so abrupt power loss cannot leave SQLite ahead of durable filesystem blocks.
+                            val unsyncedDiskDelta = chunkDownloaded - lastDiskSyncBytes
+                            if (now - lastDiskSyncTime >= DISK_SYNC_INTERVAL_MS ||
+                                unsyncedDiskDelta >= DISK_SYNC_BYTE_THRESHOLD
+                            ) {
+                                writer.syncData()
+                                lastDiskSyncTime = now
+                                lastDiskSyncBytes = chunkDownloaded
+                            }
                             repository.updateChunkProgress(
                                 chunkId = chunkState.chunkId,
                                 downloadedBytes = chunkDownloaded,
@@ -1641,12 +1751,38 @@ class MultiThreadDownloadEngine(
     private fun validateChunkResponse(
         response: Response,
         requestingRange: Boolean,
-        chunkIndex: Int
+        chunkIndex: Int,
+        expectedStartByte: Long = 0L,
+        expectedTotalBytes: Long = -1L,
+        sentIfRange: Boolean = false
     ) {
         val code = response.code
         when {
-            code == 206 -> return
+            code == 206 -> {
+                if (requestingRange) {
+                    val contentRange = response.header("Content-Range")
+                    if (!contentRange.isNullOrBlank()) {
+                        val bounds = parseContentRangeBounds(contentRange)
+                        if (bounds == null || bounds.start != expectedStartByte) {
+                            throw NonRetryableDownloadException(
+                                localizedString(R.string.error_invalid_byte_range)
+                            )
+                        }
+                        if (expectedTotalBytes > 0L && bounds.total > 0L && bounds.total != expectedTotalBytes) {
+                            throw RemoteFileChangedException(
+                                "Remote file size changed (${bounds.total} != $expectedTotalBytes)"
+                            )
+                        }
+                    }
+                }
+                return
+            }
             code == 200 -> {
+                if (requestingRange && sentIfRange && (chunkIndex > 0 || expectedStartByte > 0L)) {
+                    throw RemoteFileChangedException(
+                        "Remote file modified while resuming (If-Range returned HTTP 200)"
+                    )
+                }
                 if (requestingRange && chunkIndex > 0) {
                     throw NonRetryableDownloadException(
                         localizedString(R.string.error_chunk_unexpected_http_200)
@@ -1820,13 +1956,58 @@ class MultiThreadDownloadEngine(
         val fileName: String,
         val mimeType: String,
         val targetThreads: Int,
-        val isResuming: Boolean
+        val isResuming: Boolean,
+        val etag: String? = null,
+        val lastModified: String? = null
     )
 
     companion object {
         const val MIN_MULTITHREAD_BYTES = 1_048_576L // 1 MB
         val USER_AGENT: String
             get() = BrowserUserAgentProvider.getMobileUserAgent()
+
+        /**
+         * Selects a valid RFC 9110 §13.1.5 `If-Range` validator: prefers a strong `ETag`
+         * (excluding weak `W/` tags) and falls back to `Last-Modified`.
+         */
+        internal fun resolveIfRangeValidator(etag: String?, lastModified: String?): String? {
+            val cleanEtag = sanitizeHeaderValue(etag)
+            if (cleanEtag != null &&
+                !cleanEtag.startsWith("W/", ignoreCase = true) &&
+                cleanEtag.startsWith('"') &&
+                cleanEtag.endsWith('"') &&
+                cleanEtag.length >= 2
+            ) {
+                return cleanEtag
+            }
+            return sanitizeHeaderValue(lastModified)
+        }
+
+        /**
+         * Parses `Content-Range: bytes <start>-<end>/<total|*>` into exact numeric bounds.
+         * Returns `null` if the header does not contain a valid byte range.
+         */
+        internal fun parseContentRangeBounds(contentRange: String?): ContentRangeBounds? {
+            if (contentRange.isNullOrBlank()) return null
+            val trimmed = contentRange.trim()
+            if (!trimmed.startsWith("bytes ", ignoreCase = true)) return null
+            val afterUnit = trimmed.substring(6).trim()
+            val slashIdx = afterUnit.indexOf('/')
+            if (slashIdx <= 0) return null
+            val rangePart = afterUnit.substring(0, slashIdx).trim()
+            val totalPart = afterUnit.substring(slashIdx + 1).trim()
+            val dashIdx = rangePart.indexOf('-')
+            if (dashIdx <= 0) return null
+            val start = rangePart.substring(0, dashIdx).trim().toLongOrNull() ?: return null
+            val end = rangePart.substring(dashIdx + 1).trim().toLongOrNull() ?: return null
+            if (start < 0L || end < start) return null
+            val total = if (totalPart == "*") {
+                -1L
+            } else {
+                totalPart.toLongOrNull()?.takeIf { it > end } ?: return null
+            }
+            return ContentRangeBounds(start = start, end = end, total = total)
+        }
 
         fun sanitizeHeaderValue(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
@@ -1868,6 +2049,8 @@ class MultiThreadDownloadEngine(
         private const val DEBUG_TAG = "SDM_DEBUG"
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val PROGRESS_FLUSH_BYTE_THRESHOLD = 256L * 1024L // 256 KB
+        private const val DISK_SYNC_INTERVAL_MS = 2_000L
+        private const val DISK_SYNC_BYTE_THRESHOLD = 4L * 1024L * 1024L // 4 MB
         private const val WRITE_COALESCE_MAX_WAIT_NS = 100L * 1_000_000L // 100 ms
         private const val RAMP_UP_INTERVAL_MS = 600L
         private const val SCALE_DOWN_SHORT_RETRIES = 1

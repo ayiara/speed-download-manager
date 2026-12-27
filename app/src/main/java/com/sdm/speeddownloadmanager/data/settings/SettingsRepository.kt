@@ -129,6 +129,10 @@ class SettingsRepository(context: Context) {
     private val dataStore: DataStore<Preferences> = context.applicationContext.settingsDataStore
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    private val _isLoaded = java.util.concurrent.atomic.AtomicBoolean(false)
+    val isLoaded: Boolean
+        get() = _isLoaded.get()
+
     private val safePreferencesFlow = dataStore.data.catch { exception ->
         if (exception is IOException) {
             AppLog.w(TAG, "Gagal membaca DataStore preferensi, menggunakan nilai default", exception)
@@ -139,7 +143,9 @@ class SettingsRepository(context: Context) {
     }
 
     val settingsFlow: StateFlow<AppSettings> = safePreferencesFlow
-        .map { prefs -> prefs.toAppSettings() }
+        .map { prefs ->
+            prefs.toAppSettings().also { _isLoaded.set(true) }
+        }
         .stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
@@ -162,7 +168,7 @@ class SettingsRepository(context: Context) {
      * all preceding `dataStore.edit` mutations without waiting for [settingsFlow] propagation.
      */
     suspend fun readCurrentSettings(): AppSettings =
-        safePreferencesFlow.first().toAppSettings()
+        safePreferencesFlow.first().toAppSettings().also { _isLoaded.set(true) }
 
     suspend fun setDefaultThreadCount(value: Int) {
         val clamped = value.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -388,7 +394,7 @@ class SettingsRepository(context: Context) {
             if (clean.password.isEmpty()) {
                 prefs.remove(KEY_PROXY_PASSWORD)
             } else {
-                prefs[KEY_PROXY_PASSWORD] = clean.password
+                prefs[KEY_PROXY_PASSWORD] = SecretCipher.encrypt(clean.password)
             }
         }
     }
@@ -587,7 +593,7 @@ class SettingsRepository(context: Context) {
             proxyHost = this[KEY_PROXY_HOST].orEmpty().trim(),
             proxyPort = (this[KEY_PROXY_PORT] ?: 0).coerceIn(0, ProxyConfig.MAX_PORT),
             proxyUsername = this[KEY_PROXY_USERNAME].orEmpty().trim(),
-            proxyPassword = this[KEY_PROXY_PASSWORD].orEmpty(),
+            proxyPassword = SecretCipher.decrypt(this[KEY_PROXY_PASSWORD].orEmpty()),
             dohMode = parsedDohMode,
             customDohUrl = this[KEY_CUSTOM_DOH_URL].orEmpty().trim()
         )

@@ -107,6 +107,65 @@ class CopyPolishParityTest {
         assertEquals("HD • %1\$s", idStrings["card_paired_badge"])
     }
 
+    @Test
+    fun updateNotConfiguredHasNoDeveloperLeak() {
+        val enMsg = enStrings["update_not_configured"].orEmpty()
+        val idMsg = idStrings["update_not_configured"].orEmpty()
+        assertFalse("EN update message must not expose AppLinks.kt", enMsg.contains("AppLinks"))
+        assertFalse("EN update message must not expose GITHUB_OWNER", enMsg.contains("GITHUB_OWNER"))
+        assertFalse("ID update message must not expose AppLinks.kt", idMsg.contains("AppLinks"))
+        assertFalse("ID update message must not expose GITHUB_OWNER", idMsg.contains("GITHUB_OWNER"))
+    }
+
+    @Test
+    fun indonesianTerminologyIsConsistentForSettingsAndBookmarks() {
+        assertEquals("Pengaturan", idStrings["nav_settings"])
+        val backupKeys = listOf(
+            "settings_backup_export_success",
+            "settings_backup_restore_dialog_body",
+            "settings_backup_restore_success",
+            "settings_backup_restore_success_no_dups"
+        )
+        for (key in backupKeys) {
+            val value = idStrings[key].orEmpty()
+            assertFalse("$key should use 'bookmark' instead of 'markah'", value.contains("markah", ignoreCase = true))
+            assertTrue("$key should mention 'bookmark'", value.contains("bookmark", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun everydayCopyAvoidsSnifferAndStreamingProtocolJargon() {
+        val snifferKeys = listOf("source_browser_sniffer", "detected_empty_body")
+        for (key in snifferKeys) {
+            assertFalse("EN $key should avoid 'Sniffer'", enStrings[key].orEmpty().contains("sniffer", ignoreCase = true))
+            assertFalse("ID $key should avoid 'Sniffer'", idStrings[key].orEmpty().contains("sniffer", ignoreCase = true))
+        }
+        val qualityTitleKeys = listOf("hls_choose_quality_title", "dash_choose_quality_title")
+        for (key in qualityTitleKeys) {
+            val en = enStrings[key].orEmpty()
+            val id = idStrings[key].orEmpty()
+            assertFalse("EN $key should avoid HLS/DASH jargon", en.contains("HLS") || en.contains("DASH"))
+            assertFalse("ID $key should avoid HLS/DASH jargon", id.contains("HLS") || id.contains("DASH"))
+        }
+    }
+
+    @Test
+    fun emptyStateGuideAndExtractorBadgeExistInBothLocales() {
+        val keys = listOf(
+            "empty_guide_title",
+            "empty_guide_step_share",
+            "empty_guide_step_paste",
+            "empty_guide_step_browser",
+            "extractor_install_badge"
+        )
+        for (key in keys) {
+            assertTrue("Missing EN string: $key", enStrings[key].orEmpty().isNotBlank())
+            assertTrue("Missing ID string: $key", idStrings[key].orEmpty().isNotBlank())
+        }
+        assertFalse(enStrings["extractor_install_badge"].orEmpty().contains("SHA-256"))
+        assertFalse(idStrings["extractor_install_badge"].orEmpty().contains("SHA-256"))
+    }
+
     private fun resolveResFile(relativeResPath: String): File {
         val candidates = listOf(
             File("src/main/res/$relativeResPath"),

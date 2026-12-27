@@ -303,7 +303,7 @@ class DynamicOkHttpClientProvider(
                 proxyConfig = key.proxyConfig,
                 freshConnectionPool = (proxyChanged && key.proxyConfig.isEnabled) || dohChanged
             )
-            if (proxyChanged || dohChanged) {
+            if (proxyChanged || dohChanged || (cachedClient !== baseClient && cachedClient.connectionPool !== built.connectionPool)) {
                 runCatching { cachedClient.connectionPool.evictAll() }
             }
             cachedKey = key

@@ -154,7 +154,7 @@ class YtDlpProcessRunner(
         if (prewarmJob?.isActive == true) return
 
         prewarmJob = lifecycleScope.launch {
-            runCatching {
+            com.sdm.speeddownloadmanager.util.runSuspendCatching {
                 pingWorker(timeoutMs = VERSION_TIMEOUT_MS)
             }
         }

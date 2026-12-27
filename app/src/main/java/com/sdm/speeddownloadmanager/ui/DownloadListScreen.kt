@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -84,6 +86,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -146,6 +149,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
@@ -171,7 +175,7 @@ fun DownloadListRoute(
     bottomBarPadding: Dp = 0.dp,
     contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     DownloadListScreen(
@@ -790,6 +794,7 @@ fun DownloadListScreen(
                             autoCategorizeFolders = uiState.autoCategorizeFolders,
                             isMultiSelectMode = uiState.isMultiSelectMode,
                             isSelected = isSelected,
+                            isTabActive = isTabActive,
                             onCardClick = {
                                 if (uiState.isMultiSelectMode) {
                                     onToggleTaskSelection(item.id)
@@ -1157,6 +1162,7 @@ private fun SwipeableDownloadCard(
     autoCategorizeFolders: Boolean,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isTabActive: Boolean,
     onCardClick: () -> Unit,
     onCardLongClick: () -> Unit,
     onPauseClick: () -> Unit,
@@ -1277,6 +1283,7 @@ private fun SwipeableDownloadCard(
             autoCategorizeFolders = autoCategorizeFolders,
             isMultiSelectMode = isMultiSelectMode,
             isSelected = isSelected,
+            isTabActive = isTabActive,
             onCardClick = onCardClick,
             onCardLongClick = onCardLongClick,
             onPauseClick = onPauseClick,
@@ -1296,6 +1303,7 @@ private fun DownloadTaskCard(
     autoCategorizeFolders: Boolean,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
+    isTabActive: Boolean,
     onCardClick: () -> Unit,
     onCardLongClick: () -> Unit,
     onPauseClick: () -> Unit,
@@ -1351,7 +1359,8 @@ private fun DownloadTaskCard(
                 FileCategoryIconBadge(
                     category = item.category,
                     status = item.status,
-                    isSelected = isSelected
+                    isSelected = isSelected,
+                    isTabActive = isTabActive
                 )
 
                 Column(
@@ -1646,7 +1655,7 @@ private fun DownloadTaskCard(
                             barHeight = 7.dp,
                             cornerRadius = 3.5.dp,
                             gapWidth = 3.dp,
-                            isActive = true
+                            isActive = isTabActive
                         )
                     } else if (progressFraction == null) {
                         LinearProgressIndicator(
@@ -1984,7 +1993,8 @@ private fun DownloadTaskCard(
 private fun FileCategoryIconBadge(
     category: DownloadCategoryFilter,
     status: DownloadStatus,
-    isSelected: Boolean
+    isSelected: Boolean,
+    isTabActive: Boolean = true
 ) {
     val icon: ImageVector = when (category) {
         DownloadCategoryFilter.VIDEO -> Icons.Rounded.Movie
@@ -2009,8 +2019,8 @@ private fun FileCategoryIconBadge(
         MaterialTheme.colorScheme.surfaceContainerHighest
     }
 
-    // Only run infinite transition for actively DOWNLOADING tasks; defer read to Draw phase
-    val isPulsing = status == DownloadStatus.DOWNLOADING
+    // Only run infinite transition for actively DOWNLOADING tasks while tab is visible; defer read to Draw phase
+    val isPulsing = isTabActive && status == DownloadStatus.DOWNLOADING
     val dotAlphaState: State<Float>? = if (isPulsing) {
         val transition = rememberInfiniteTransition(label = "status_dot_pulse")
         transition.animateFloat(
@@ -2434,10 +2444,13 @@ private fun EmptyDownloadsState(
     }
 
     Box(
-        modifier = modifier.padding(32.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
+            modifier = Modifier.widthIn(max = 400.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -2492,7 +2505,82 @@ private fun EmptyDownloadsState(
                     }
                 }
             }
+
+            if (tab == DownloadFilterTab.ALL && !hasSearchQuery) {
+                Spacer(modifier = Modifier.height(10.dp))
+                EmptyQuickGuideCard()
+            }
         }
+    }
+}
+
+@Composable
+private fun EmptyQuickGuideCard(
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = SdmTheme.cardBorder
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.empty_guide_title),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            EmptyQuickGuideRow(
+                icon = Icons.Rounded.Share,
+                text = stringResource(R.string.empty_guide_step_share)
+            )
+            EmptyQuickGuideRow(
+                icon = Icons.Rounded.ContentPaste,
+                text = stringResource(R.string.empty_guide_step_paste)
+            )
+            EmptyQuickGuideRow(
+                icon = Icons.Rounded.Public,
+                text = stringResource(R.string.empty_guide_step_browser)
+            )
+        }
+    }
+}
+
+@Composable
+private fun EmptyQuickGuideRow(
+    icon: ImageVector,
+    text: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            modifier = Modifier.size(32.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

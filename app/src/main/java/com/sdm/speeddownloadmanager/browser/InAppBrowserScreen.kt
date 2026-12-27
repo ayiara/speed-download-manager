@@ -126,6 +126,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
@@ -184,7 +185,7 @@ fun InAppBrowserScreen(
         headers: Map<String, String>
     ) -> Unit = { _, _ -> }
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTab = uiState.activeTab
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -205,6 +206,11 @@ fun InAppBrowserScreen(
     val browserSnackbarHostState = remember { SnackbarHostState() }
 
     val webViewsByTabId = remember { LinkedHashMap<String, WebView>() }
+    val savedWebViewStateByTab = remember { HashMap<String, android.os.Bundle>() }
+    val webViewLastUsedByTab = remember { HashMap<String, Long>() }
+    val activeTempPopups = remember {
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap<WebView, Boolean>())
+    }
     val webViewIsPrivateByTab = remember { HashMap<String, Boolean>() }
     val appliedDesktopModeByTab = remember { HashMap<String, Boolean>() }
     val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
@@ -544,15 +550,20 @@ fun InAppBrowserScreen(
             val hadNormalWebView = webViewIsPrivateByTab.values.any { !it }
             val hadPrivateWebView = webViewIsPrivateByTab.values.any { it }
             val allWebViews = webViewsByTabId.values.toList()
+            val allTempPopups = activeTempPopups.toList()
             pendingThumbnailJobs.values.forEach { it.cancel() }
             pendingThumbnailJobs.clear()
             webViewsByTabId.clear()
+            savedWebViewStateByTab.clear()
+            webViewLastUsedByTab.clear()
+            activeTempPopups.clear()
             webViewIsPrivateByTab.clear()
             appliedDesktopModeByTab.clear()
             appliedWebDarkModeByTab.clear()
             tabUserAgentByTab.clear()
             temporarilyAllowedUrlByTab.clear()
             documentStartAntiPopunderController.detachAll()
+            allTempPopups.forEach { destroyWebViewSafely(it) }
             allWebViews.forEach { destroyWebViewSafely(it) }
             if (hadNormalWebView) {
                 runCatching { CookieManager.getInstance().flush() }
@@ -802,6 +813,8 @@ fun InAppBrowserScreen(
                             for (removedId in removedIds) {
                                 cancelPendingThumbnailCapture(removedId)
                                 val removedWebView = webViewsByTabId.remove(removedId)
+                                savedWebViewStateByTab.remove(removedId)
+                                webViewLastUsedByTab.remove(removedId)
                                 webViewIsPrivateByTab.remove(removedId)
                                 appliedDesktopModeByTab.remove(removedId)
                                 appliedWebDarkModeByTab.remove(removedId)
@@ -813,88 +826,128 @@ fun InAppBrowserScreen(
                                     destroyWebViewSafely(removedWebView)
                                 }
                             }
+                            // Drop saved bundles for closed tabs that had already been evicted
+                            savedWebViewStateByTab.keys.retainAll(activeTabIds)
+                            webViewLastUsedByTab.keys.retainAll(activeTabIds)
 
-                            fun getOrCreateWebView(tab: BrowserTabState): WebView {
-                                return webViewsByTabId.getOrPut(tab.tabId) {
-                                    createConfiguredWebView(
-                                        context = container.context,
-                                        tabId = tab.tabId,
-                                        isDesktopMode = tab.isDesktopMode,
-                                        isPrivate = tab.isPrivate,
-                                        isWebDarkModeProvider = { currentWebDarkMode },
-                                        viewModel = viewModel,
-                                        tabUserAgentByTab = tabUserAgentByTab,
-                                        temporarilyAllowedUrlByTab = temporarilyAllowedUrlByTab,
-                                        documentStartAntiPopunderController = documentStartAntiPopunderController,
-                                        onDownloadIntercepted = { req ->
-                                            if (currentReAuthTarget != null) {
-                                                currentOnReAuthCaptured(
-                                                    req.url,
-                                                    req.cookie,
-                                                    req.referer,
-                                                    req.userAgent
-                                                )
-                                            } else {
-                                                currentOnRequestDownload(req)
-                                            }
-                                        },
-                                        onLongPressHitTest = { target ->
-                                            hitTestTarget = target
-                                        },
-                                        onShowFullscreen = { customView, callback ->
-                                            enterFullscreenVideo(tab.tabId, customView, callback)
-                                        },
-                                        onHideFullscreen = {
-                                            exitFullscreenVideo(notifyCallback = false)
-                                        },
-                                        onPageFinishedForThumbnail = { finishedTabId, finishedWebView ->
-                                            scheduleDebouncedThumbnailCapture(finishedTabId, finishedWebView)
-                                        },
-                                        onFaviconReceived = { favTabId, icon ->
-                                            val scaled = TabPreviewCache.downscaleFavicon(icon)
-                                            if (scaled != null) {
-                                                viewModel.tabPreviewCache.putFavicon(
-                                                    tabId = favTabId,
-                                                    bitmap = scaled,
-                                                    isPrivate = tab.isPrivate
-                                                )
-                                            }
-                                        },
-                                        onRenderProcessCrashed = { crashedTabId, crashedView ->
-                                            cancelPendingThumbnailCapture(crashedTabId)
-                                            if (fullscreenCustomView != null &&
-                                                (fullscreenTabId == null || fullscreenTabId == crashedTabId)
-                                            ) {
-                                                exitFullscreenVideo(notifyCallback = false)
-                                            }
-                                            webViewsByTabId.remove(crashedTabId)
-                                            webViewIsPrivateByTab.remove(crashedTabId)
-                                            appliedDesktopModeByTab.remove(crashedTabId)
-                                            appliedWebDarkModeByTab.remove(crashedTabId)
-                                            tabUserAgentByTab.remove(crashedTabId)
-                                            temporarilyAllowedUrlByTab.remove(crashedTabId)
-                                            documentStartAntiPopunderController.detachTab(crashedTabId)
-                                            crashedView?.let { destroyWebViewSafely(it) }
-                                            viewModel.onTabRenderProcessGone(crashedTabId)
-                                        }
-                                    ).also { created ->
-                                        webViewIsPrivateByTab[tab.tabId] = tab.isPrivate
-                                        appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
-                                        appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
-                                        syncDocumentStartAntiPopunder(tab.tabId, created, tab.url)
-                                        applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
-                                        container.addView(
-                                            created,
-                                            FrameLayout.LayoutParams(
-                                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                                ViewGroup.LayoutParams.MATCH_PARENT
-                                            )
-                                        )
-                                        if (!isVisible || tab.tabId != activeTab.tabId || activeTab.isNewTabPage) {
-                                            runCatching { created.onPause() }
+                            fun evictLeastRecentlyUsedWebViews(protectedTabId: String) {
+                                while (webViewsByTabId.size > MAX_LIVE_WEBVIEWS) {
+                                    val victimId = webViewsByTabId.keys
+                                        .filter { it != protectedTabId && it != activeTab.tabId && it != fullscreenTabId }
+                                        .minByOrNull { webViewLastUsedByTab[it] ?: 0L }
+                                        ?: break
+                                    cancelPendingThumbnailCapture(victimId)
+                                    val victimWv = webViewsByTabId.remove(victimId) ?: break
+                                    val victimIsPrivate = webViewIsPrivateByTab.remove(victimId) ?: false
+                                    if (!victimIsPrivate) {
+                                        val saved = android.os.Bundle()
+                                        if (runCatching { victimWv.saveState(saved) != null }.getOrDefault(false)) {
+                                            savedWebViewStateByTab[victimId] = saved
                                         }
                                     }
+                                    appliedDesktopModeByTab.remove(victimId)
+                                    appliedWebDarkModeByTab.remove(victimId)
+                                    tabUserAgentByTab.remove(victimId)
+                                    temporarilyAllowedUrlByTab.remove(victimId)
+                                    documentStartAntiPopunderController.detachTab(victimId)
+                                    container.removeView(victimWv)
+                                    destroyWebViewSafely(victimWv)
                                 }
+                            }
+
+                            fun getOrCreateWebView(tab: BrowserTabState): WebView {
+                                webViewLastUsedByTab[tab.tabId] = android.os.SystemClock.elapsedRealtime()
+                                val existing = webViewsByTabId[tab.tabId]
+                                if (existing != null) return existing
+
+                                val created = createConfiguredWebView(
+                                    context = container.context,
+                                    tabId = tab.tabId,
+                                    isDesktopMode = tab.isDesktopMode,
+                                    isPrivate = tab.isPrivate,
+                                    isWebDarkModeProvider = { currentWebDarkMode },
+                                    viewModel = viewModel,
+                                    tabUserAgentByTab = tabUserAgentByTab,
+                                    temporarilyAllowedUrlByTab = temporarilyAllowedUrlByTab,
+                                    documentStartAntiPopunderController = documentStartAntiPopunderController,
+                                    activeTempPopups = activeTempPopups,
+                                    onDownloadIntercepted = { req ->
+                                        if (currentReAuthTarget != null) {
+                                            currentOnReAuthCaptured(
+                                                req.url,
+                                                req.cookie,
+                                                req.referer,
+                                                req.userAgent
+                                            )
+                                        } else {
+                                            currentOnRequestDownload(req)
+                                        }
+                                    },
+                                    onLongPressHitTest = { target ->
+                                        hitTestTarget = target
+                                    },
+                                    onShowFullscreen = { customView, callback ->
+                                        enterFullscreenVideo(tab.tabId, customView, callback)
+                                    },
+                                    onHideFullscreen = {
+                                        exitFullscreenVideo(notifyCallback = false)
+                                    },
+                                    onPageFinishedForThumbnail = { finishedTabId, finishedWebView ->
+                                        scheduleDebouncedThumbnailCapture(finishedTabId, finishedWebView)
+                                    },
+                                    onFaviconReceived = { favTabId, icon ->
+                                        val scaled = TabPreviewCache.downscaleFavicon(icon)
+                                        if (scaled != null) {
+                                            viewModel.tabPreviewCache.putFavicon(
+                                                tabId = favTabId,
+                                                bitmap = scaled,
+                                                isPrivate = tab.isPrivate
+                                            )
+                                        }
+                                    },
+                                    onRenderProcessCrashed = { crashedTabId, crashedView ->
+                                        cancelPendingThumbnailCapture(crashedTabId)
+                                        if (fullscreenCustomView != null &&
+                                            (fullscreenTabId == null || fullscreenTabId == crashedTabId)
+                                        ) {
+                                            exitFullscreenVideo(notifyCallback = false)
+                                        }
+                                        webViewsByTabId.remove(crashedTabId)
+                                        savedWebViewStateByTab.remove(crashedTabId)
+                                        webViewLastUsedByTab.remove(crashedTabId)
+                                        webViewIsPrivateByTab.remove(crashedTabId)
+                                        appliedDesktopModeByTab.remove(crashedTabId)
+                                        appliedWebDarkModeByTab.remove(crashedTabId)
+                                        tabUserAgentByTab.remove(crashedTabId)
+                                        temporarilyAllowedUrlByTab.remove(crashedTabId)
+                                        documentStartAntiPopunderController.detachTab(crashedTabId)
+                                        crashedView?.let { destroyWebViewSafely(it) }
+                                        viewModel.onTabRenderProcessGone(crashedTabId)
+                                    }
+                                )
+                                webViewsByTabId[tab.tabId] = created
+                                webViewIsPrivateByTab[tab.tabId] = tab.isPrivate
+                                appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
+                                appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
+                                syncDocumentStartAntiPopunder(tab.tabId, created, tab.url)
+                                applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
+                                container.addView(
+                                    created,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                                if (!tab.isPrivate) {
+                                    savedWebViewStateByTab.remove(tab.tabId)?.let { savedBundle ->
+                                        runCatching { created.restoreState(savedBundle) }
+                                    }
+                                }
+                                if (!isVisible || tab.tabId != activeTab.tabId || activeTab.isNewTabPage) {
+                                    runCatching { created.onPause() }
+                                }
+                                evictLeastRecentlyUsedWebViews(protectedTabId = tab.tabId)
+                                return created
                             }
 
                             if (!activeTab.isNewTabPage && !activeTab.isRendererCrashed) {
@@ -1554,6 +1607,7 @@ private fun createConfiguredWebView(
     tabUserAgentByTab: ConcurrentHashMap<String, String>,
     temporarilyAllowedUrlByTab: ConcurrentHashMap<String, String>,
     documentStartAntiPopunderController: DocumentStartAntiPopunderController<WebView>,
+    activeTempPopups: MutableSet<WebView>,
     onDownloadIntercepted: (PrefilledDownloadRequest) -> Unit,
     onLongPressHitTest: (BrowserHitTestTarget) -> Unit,
     onShowFullscreen: (View, WebChromeClient.CustomViewCallback?) -> Unit,
@@ -1795,11 +1849,14 @@ private fun createConfiguredWebView(
                         BrowserUserAgentProvider.stripRequestedWithHeader(this)
                     }
                 }
+                activeTempPopups.add(tempWebView)
                 val mainHandler = Handler(Looper.getMainLooper())
 
                 fun disposeTempWebView() {
                     mainHandler.post {
-                        destroyWebViewSafely(tempWebView)
+                        if (activeTempPopups.remove(tempWebView)) {
+                            destroyWebViewSafely(tempWebView)
+                        }
                     }
                 }
 
@@ -1966,14 +2023,31 @@ private fun createConfiguredWebView(
                             view?.loadUrl(safeFallback)
                             return true
                         }
-                        runCatching {
-                            val parsed = Intent.parseUri(targetUrl, Intent.URI_INTENT_SCHEME).apply {
-                                addCategory(Intent.CATEGORY_BROWSABLE)
-                                component = null
-                                selector = null
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        if (hasGesture) {
+                            runCatching {
+                                val parsed = Intent.parseUri(targetUrl, Intent.URI_INTENT_SCHEME).apply {
+                                    addCategory(Intent.CATEGORY_BROWSABLE)
+                                    component = null
+                                    selector = null
+                                    clipData = null
+                                    removeFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                                    )
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                val parsedScheme = parsed.data?.scheme?.lowercase(Locale.US)
+                                val targetsSelf = parsed.`package` == context.packageName
+                                val unsafeDataScheme = parsedScheme == "file" ||
+                                    parsedScheme == "content" ||
+                                    parsedScheme == "android-app" ||
+                                    parsedScheme == "javascript"
+                                if (!targetsSelf && !unsafeDataScheme) {
+                                    context.startActivity(parsed)
+                                }
                             }
-                            context.startActivity(parsed)
                         }
                         return true
                     }
@@ -2009,11 +2083,19 @@ private fun createConfiguredWebView(
                             scheme == "file" ||
                             scheme == "content" ||
                             scheme == "data" ||
-                            scheme == "blob"
-                        if (!isUnsafeLocalScheme) {
+                            scheme == "blob" ||
+                            scheme == "android-app"
+                        if (hasGesture && !isUnsafeLocalScheme) {
                             runCatching {
                                 val externalIntent = Intent(Intent.ACTION_VIEW, uri).apply {
                                     addCategory(Intent.CATEGORY_BROWSABLE)
+                                    clipData = null
+                                    removeFlags(
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
+                                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                                    )
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
                                 context.startActivity(externalIntent)
@@ -2701,10 +2783,16 @@ private class AdBlockJsBridge(
     private val viewModel: BrowserViewModel
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val lastNotifyMs = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Suppress("unused")
     @JavascriptInterface
     fun notifyBlocked(kind: String?) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val prev = lastNotifyMs.get()
+        if (now - prev < MIN_NOTIFY_INTERVAL_MS || !lastNotifyMs.compareAndSet(prev, now)) {
+            return
+        }
         val currentPageUrl = viewModel.pageUrlSnapshot(tabId)
         if (viewModel.isAdBlockerEffectiveForTab(tabId, currentPageUrl)) {
             mainHandler.post {
@@ -2719,6 +2807,10 @@ private class AdBlockJsBridge(
                 }
             }
         }
+    }
+
+    companion object {
+        private const val MIN_NOTIFY_INTERVAL_MS = 200L
     }
 }
 
@@ -3385,6 +3477,7 @@ internal const val BROWSER_ERROR_BACK_BUTTON_TEST_TAG = "browser_page_error_go_b
 
 private const val DEBUG_TAG = "SDM_BROWSER"
 private const val ADBLOCK_DEBUG_TAG = "SDM_ADBLOCK"
+private const val MAX_LIVE_WEBVIEWS = 4
 private const val TEMP_POPUP_WEBVIEW_TIMEOUT_MS = 4_000L
 private const val MAX_HEADLESS_POPUP_REDIRECT_HOPS = 3
 private const val AD_BLOCK_SNACKBAR_DURATION_MS = 1_800L

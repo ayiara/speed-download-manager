@@ -40,6 +40,8 @@ data class DownloadTaskEntity(
     val remoteZipUncompressedSize: Long? = null,
     val remoteZipMethod: Int? = null,
     val remoteZipCrc32: Long? = null,
+    val etag: String? = null,
+    val lastModified: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

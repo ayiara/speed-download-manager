@@ -4,10 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class DownloadActionReceiver : BroadcastReceiver() {
 
@@ -23,9 +22,11 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     return
                 }
                 val pendingResult = goAsync()
-                receiverScope.launch {
+                app.appScope.launch(Dispatchers.IO) {
                     try {
-                        DownloadForegroundService.performOfflinePause(app, taskId)
+                        withTimeoutOrNull(GO_ASYNC_TIMEOUT_MS) {
+                            DownloadForegroundService.performOfflinePause(app, taskId)
+                        }
                     } finally {
                         pendingResult.finish()
                     }
@@ -38,9 +39,11 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     return
                 }
                 val pendingResult = goAsync()
-                receiverScope.launch {
+                app.appScope.launch(Dispatchers.IO) {
                     try {
-                        DownloadForegroundService.performOfflineCancel(app, taskId)
+                        withTimeoutOrNull(GO_ASYNC_TIMEOUT_MS) {
+                            DownloadForegroundService.performOfflineCancel(app, taskId)
+                        }
                     } finally {
                         pendingResult.finish()
                     }
@@ -52,9 +55,11 @@ class DownloadActionReceiver : BroadcastReceiver() {
                     return
                 }
                 val pendingResult = goAsync()
-                receiverScope.launch {
+                app.appScope.launch(Dispatchers.IO) {
                     try {
-                        DownloadForegroundService.performOfflinePauseAll(app)
+                        withTimeoutOrNull(GO_ASYNC_TIMEOUT_MS) {
+                            DownloadForegroundService.performOfflinePauseAll(app)
+                        }
                     } finally {
                         pendingResult.finish()
                     }
@@ -71,6 +76,6 @@ class DownloadActionReceiver : BroadcastReceiver() {
         const val ACTION_PAUSE_ALL_FROM_NOTIFICATION =
             "com.sdm.speeddownloadmanager.action.PAUSE_ALL_FROM_NOTIFICATION"
 
-        private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private const val GO_ASYNC_TIMEOUT_MS = 8_000L
     }
 }

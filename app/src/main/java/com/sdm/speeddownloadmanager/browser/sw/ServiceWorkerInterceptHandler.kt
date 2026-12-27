@@ -232,7 +232,7 @@ class ServiceWorkerInterceptHandler(
     suspend fun awaitPendingProbes() {
         val snapshot = inFlightProbeJobs.values.toList()
         for (job in snapshot) {
-            runCatching { job.join() }
+            com.sdm.speeddownloadmanager.util.runSuspendCatching { job.join() }
         }
     }
 

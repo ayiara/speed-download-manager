@@ -1338,4 +1338,22 @@ class AdBlockerTest {
         assertFalse(AdBlocker.isTrustedGoogleSearchHost("googleads.google.com"))
         assertFalse(AdBlocker.isTrustedGoogleSearchHost("tpc.google.com"))
     }
+
+    @Test
+    fun cosmeticCleanerJs_protectsFloatingApkDownloadBarsAndSmallIcons() {
+        val cleanerJs = AdBlocker.getCosmeticCleanerJs()
+
+        // Must explicitly guard download/install CTAs (.apk / Install APK / Download) and banner-sized media
+        assertTrue(cleanerJs.contains("DOWNLOAD_FILE_EXT_RE"))
+        assertTrue(cleanerJs.contains("DOWNLOAD_ACTION_TEXT_RE"))
+        assertTrue(cleanerJs.contains("isDownloadOrInstallAnchor"))
+        assertTrue(cleanerJs.contains("hasBannerSizedMedia"))
+        assertTrue(cleanerJs.contains("hasLegitimateDownloadAction"))
+
+        // Must NOT blindly treat any tiny SVG/IMG inside a fixed bar as a floating ad banner
+        assertFalse(
+            "Overly broad querySelector('img, picture, svg') in hasFloatingBannerSignals causes false positives on APK download bars",
+            cleanerJs.contains("var hasMedia = el.querySelector && !!el.querySelector('img, picture, svg');")
+        )
+    }
 }

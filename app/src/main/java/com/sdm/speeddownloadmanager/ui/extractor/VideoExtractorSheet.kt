@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
@@ -49,7 +50,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PlayCircleOutline
-import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -152,7 +152,7 @@ fun VideoExtractorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         VideoExtractorSheetContent(
@@ -417,7 +417,7 @@ private fun InstallYtDlpSection(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "SHA-256 • ~3 MB",
+                            text = stringResource(R.string.extractor_install_badge),
                             style = MaterialTheme.typography.labelSmall.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1074,7 +1074,7 @@ private fun PlaylistReadySection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlaylistPlay,
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(24.dp)
@@ -1723,7 +1723,7 @@ internal fun formatDurationSec(totalSeconds: Long): String {
     }
 }
 
-private object ExtractorThumbnailCache {
+internal object ExtractorThumbnailCache {
     private const val MAX_CACHE_BYTES = 6 * 1024 * 1024 // 6 MiB budget
 
     private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
@@ -1736,6 +1736,10 @@ private object ExtractorThumbnailCache {
 
     fun put(url: String, bitmap: ImageBitmap) {
         synchronized(cache) { cache.put(url, bitmap) }
+    }
+
+    fun clear() {
+        synchronized(cache) { cache.evictAll() }
     }
 }
 

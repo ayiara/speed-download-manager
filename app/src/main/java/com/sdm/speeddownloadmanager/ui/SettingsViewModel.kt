@@ -1,13 +1,11 @@
 package com.sdm.speeddownloadmanager.ui
 
-import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
-import android.webkit.WebView
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
@@ -38,14 +36,18 @@ import com.sdm.speeddownloadmanager.util.BackupSettings
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import com.sdm.speeddownloadmanager.util.UpdateChecker
+import com.sdm.speeddownloadmanager.util.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -156,6 +158,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     @androidx.annotation.VisibleForTesting
     internal var updateChecker = UpdateChecker(app.okHttpClient)
     private val deviceState = MutableStateFlow(SettingsDeviceState())
+    private val _languageChangeEvents = MutableSharedFlow<AppLanguage>(extraBufferCapacity = 4)
+    val languageChangeEvents: SharedFlow<AppLanguage> = _languageChangeEvents.asSharedFlow()
     private var updateDownloadJob: Job? = null
     private var proxyTestJob: Job? = null
 
@@ -638,12 +642,10 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepository.setUseDynamicColor(enabled) }
     }
 
-    fun setAppLanguage(language: AppLanguage, activity: Activity?) {
+    fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch {
             settingsRepository.setAppLanguage(language)
-            withContext(Dispatchers.Main) {
-                LocaleHelper.applyLanguage(app, language, activity)
-            }
+            _languageChangeEvents.tryEmit(language)
         }
     }
 
@@ -729,7 +731,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     )
                     updateChecker.downloadUpdateApk(
                         apkUrl = apkUrl,
-                        destinationFile = targetFile
+                        destinationFile = targetFile,
+                        expectedSha256 = update.expectedSha256
                     ) { downloaded, total ->
                         deviceState.update { state ->
                             if (state.updateDownloadState is UpdateDownloadState.Downloading) {
@@ -990,7 +993,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         deviceState.update { it.copy(pendingRestorePayload = null) }
     }
 
-    fun confirmPendingRestore(activity: Activity?, onMessage: (String) -> Unit) {
+    fun confirmPendingRestore(onMessage: (String) -> Unit) {
         val payload = deviceState.value.pendingRestorePayload ?: return
         if (deviceState.value.isBackupBusy) return
         deviceState.update {
@@ -1001,25 +1004,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
-            val prevLanguage = settingsRepository.currentSettings.appLanguage
+            val prevLanguage = settingsRepository.readCurrentSettings().appLanguage
             val restoreResult = withContext(Dispatchers.IO) {
-                runCatching {
+                runSuspendCatching {
                     BackupManager.restoreToStorage(
                         payload = payload,
                         settingsRepository = settingsRepository,
                         browserDao = app.database.browserDao()
                     ).also {
-                        runCatching { app.adBlockFilterManager.reloadFromStorage() }
-                        runCatching { app.adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
+                        runSuspendCatching { app.adBlockFilterManager.reloadFromStorage() }
+                        runSuspendCatching { app.adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
                     }
                 }
             }
             syncAdBlockRuleCounts()
 
             if (restoreResult.isSuccess && payload.settings.appLanguage != prevLanguage) {
-                withContext(Dispatchers.Main) {
-                    LocaleHelper.applyLanguage(app, payload.settings.appLanguage, activity)
-                }
+                _languageChangeEvents.tryEmit(payload.settings.appLanguage)
             }
 
             deviceState.update { it.copy(isBackupBusy = false) }
@@ -1084,24 +1085,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun resetToDefaults(activity: Activity?, onComplete: (String) -> Unit) {
+    fun resetToDefaults(onComplete: (String) -> Unit) {
         viewModelScope.launch {
-            val prevLanguage = settingsRepository.currentSettings.appLanguage
-            val prevTreeUri = settingsRepository.currentSettings.customDownloadTreeUri
+            val current = settingsRepository.readCurrentSettings()
+            val prevLanguage = current.appLanguage
+            val prevTreeUri = current.customDownloadTreeUri
             if (!prevTreeUri.isNullOrBlank()) {
                 withContext(Dispatchers.IO) {
                     releaseSafPermissionSafely(prevTreeUri)
                 }
             }
             settingsRepository.resetToDefaults()
-            runCatching { app.adBlockFilterManager.clearCachedLists() }
-            runCatching { app.adBlockFilterRepository.clearCachedLists() }
+            runSuspendCatching { app.adBlockFilterManager.clearCachedLists() }
+            runSuspendCatching { app.adBlockFilterRepository.clearCachedLists() }
             AdBlocker.updateWhitelistedDomains(emptySet())
             syncAdBlockRuleCounts()
             if (prevLanguage != AppLanguage.SYSTEM) {
-                withContext(Dispatchers.Main) {
-                    LocaleHelper.applyLanguage(app, AppLanguage.SYSTEM, activity)
-                }
+                _languageChangeEvents.tryEmit(AppLanguage.SYSTEM)
             }
             onComplete(app.getString(R.string.settings_reset_done))
         }
@@ -1115,25 +1115,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val result = withContext(Dispatchers.IO) {
                 app.startupRecoveryJob.join()
                 val orphanFreedBytes = cleanOrphanTempFiles()
-                val webCacheBeforeBytes = estimateWebViewCacheSize()
-                val clearedWebCache = withContext(Dispatchers.Main) {
-                    runCatching {
-                        val tempWebView = WebView(app).apply {
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            @Suppress("DEPRECATION")
-                            settings.allowFileAccessFromFileURLs = false
-                            @Suppress("DEPRECATION")
-                            settings.allowUniversalAccessFromFileURLs = false
-                        }
-                        tempWebView.clearCache(true)
-                        tempWebView.destroy()
-                        true
-                    }.getOrDefault(false)
-                }
+                val webCacheFreedBytes = cleanWebViewCacheDirs()
                 val cacheDirExtraFreed = cleanAppTempCacheDir()
-                val totalFreed = orphanFreedBytes + cacheDirExtraFreed +
-                    if (clearedWebCache) webCacheBeforeBytes else 0L
+                val totalFreed = orphanFreedBytes + cacheDirExtraFreed + webCacheFreedBytes
                 val updatedStorage = readInternalStorageInfo()
                 val remainingCache = estimateCleanableCacheBytes()
                 Triple(totalFreed, updatedStorage, remainingCache)
@@ -1156,6 +1140,29 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             }
             onComplete(summary)
         }
+    }
+
+    private fun cleanWebViewCacheDirs(): Long {
+        val cacheRoot = app.cacheDir ?: return 0L
+        val webViewDirs = listOf(
+            File(cacheRoot, "WebView"),
+            File(cacheRoot, "org.chromium.android_webview"),
+            File(cacheRoot, "http_cache")
+        )
+        var freed = 0L
+        for (dir in webViewDirs) {
+            if (!dir.exists()) continue
+            val before = calculateRecursiveSize(dir)
+            val entries = dir.listFiles().orEmpty()
+            for (entry in entries) {
+                runCatching {
+                    if (entry.isDirectory) entry.deleteRecursively() else entry.delete()
+                }
+            }
+            val after = calculateRecursiveSize(dir)
+            freed += (before - after).coerceAtLeast(0L)
+        }
+        return freed
     }
 
     private suspend fun estimateCleanableCacheBytes(): Long {

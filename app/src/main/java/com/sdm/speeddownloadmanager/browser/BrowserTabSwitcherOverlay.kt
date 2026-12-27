@@ -71,7 +71,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +80,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameMillis
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -165,7 +165,7 @@ fun BrowserTabSwitcherOverlay(
     var searchQuery by remember { mutableStateOf("") }
     var isOverflowMenuExpanded by remember { mutableStateOf(false) }
 
-    val cacheVersion by previewCache.version.collectAsState()
+    val cacheVersion by previewCache.version.collectAsStateWithLifecycle()
     val partition = remember(tabs) { partitionTabsByPrivacy(tabs) }
     val segmentTabs = if (showingPrivateTabs) partition.privateTabs else partition.normalTabs
     val displayedTabs = remember(segmentTabs, searchQuery) {

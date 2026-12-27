@@ -199,7 +199,9 @@ class DownloadRepository(
         tempFilePath: String,
         totalBytes: Long,
         supportsRange: Boolean,
-        threadCount: Int
+        threadCount: Int,
+        etag: String? = null,
+        lastModified: String? = null
     ) {
         downloadDao.updateTaskMetadata(
             taskId = taskId,
@@ -208,7 +210,9 @@ class DownloadRepository(
             tempFilePath = tempFilePath,
             totalBytes = totalBytes,
             supportsRange = supportsRange,
-            threadCount = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+            threadCount = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
+            etag = etag?.trim()?.takeIf { it.isNotEmpty() },
+            lastModified = lastModified?.trim()?.takeIf { it.isNotEmpty() }
         )
     }
 

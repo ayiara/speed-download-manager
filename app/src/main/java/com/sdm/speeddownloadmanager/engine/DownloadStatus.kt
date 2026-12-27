@@ -53,5 +53,7 @@ data class ProbeResult(
     val totalBytes: Long,
     val supportsRange: Boolean,
     val suggestedFileName: String?,
-    val mimeType: String?
+    val mimeType: String?,
+    val etag: String? = null,
+    val lastModified: String? = null
 )

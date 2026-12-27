@@ -10,6 +10,9 @@
         <exclude domain="external" path="temp_downloads" />
         <exclude domain="file" path="temp_downloads" />
 
+        <!-- Exclude DataStore settings (contains proxy credentials and sensitive network config) -->
+        <exclude domain="file" path="datastore" />
+
         <!-- Exclude WebView profile/cookies/cache and WorkManager database -->
         <exclude domain="root" path="app_webview" />
         <exclude domain="database" path="androidx.work.workdb" />
@@ -23,6 +26,9 @@
         <exclude domain="database" path="speed_download_manager.db-shm" />
         <exclude domain="external" path="temp_downloads" />
         <exclude domain="file" path="temp_downloads" />
+
+        <!-- Exclude DataStore settings (contains proxy credentials and Keystore-bound ciphertext) -->
+        <exclude domain="file" path="datastore" />
 
         <!-- Exclude WebView profile/cookies/cache and WorkManager database -->
         <exclude domain="root" path="app_webview" />

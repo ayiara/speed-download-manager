@@ -71,7 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -92,6 +92,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
@@ -139,11 +140,17 @@ fun SettingsRoute(
     bottomBarPadding: Dp = 0.dp,
     contentWindowInsets: WindowInsets = ScaffoldDefaults.contentWindowInsets
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(viewModel, activity) {
+        viewModel.languageChangeEvents.collect { language ->
+            com.sdm.speeddownloadmanager.util.LocaleHelper.applyLanguage(context, language, activity)
+        }
+    }
 
     val predictiveBackProgress = remember { Animatable(0f) }
     var backProgressAtCommit by remember { mutableFloatStateOf(0f) }
@@ -327,24 +334,27 @@ fun SettingsRoute(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithContent {
-                            val p = predictiveBackProgress.value
-                            if (isTransitionRunning && p <= 0.001f) {
-                                val shadowWidthPx = SETTINGS_EDGE_SHADOW_WIDTH.toPx()
-                                drawRect(
-                                    brush = Brush.horizontalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            Color.Black.copy(alpha = 0.18f)
-                                        ),
-                                        startX = -shadowWidthPx,
-                                        endX = 0f
-                                    ),
-                                    topLeft = Offset(-shadowWidthPx, 0f),
-                                    size = Size(shadowWidthPx, size.height)
-                                )
+                        .drawWithCache {
+                            val shadowWidthPx = SETTINGS_EDGE_SHADOW_WIDTH.toPx()
+                            val edgeShadowBrush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.18f)
+                                ),
+                                startX = -shadowWidthPx,
+                                endX = 0f
+                            )
+                            onDrawWithContent {
+                                val p = predictiveBackProgress.value
+                                if (isTransitionRunning && p <= 0.001f) {
+                                    drawRect(
+                                        brush = edgeShadowBrush,
+                                        topLeft = Offset(-shadowWidthPx, 0f),
+                                        size = Size(shadowWidthPx, size.height)
+                                    )
+                                }
+                                drawContent()
                             }
-                            drawContent()
                         }
                         .graphicsLayer {
                             val p = predictiveBackProgress.value
@@ -429,7 +439,7 @@ fun SettingsRoute(
                                     onAmoledBlackChange = viewModel::setAmoledBlack,
                                     onUseDynamicColorChange = viewModel::setUseDynamicColor,
                                     onAppLanguageChange = { lang ->
-                                        viewModel.setAppLanguage(lang, activity)
+                                        viewModel.setAppLanguage(lang)
                                     }
                                 )
                             }
@@ -511,14 +521,14 @@ fun SettingsRoute(
                                         viewModel.inspectBackupFromUri(uri, onShowMessage)
                                     },
                                     onConfirmPendingRestore = {
-                                        viewModel.confirmPendingRestore(activity, onShowMessage)
+                                        viewModel.confirmPendingRestore(onShowMessage)
                                     },
                                     onDismissPendingRestore = viewModel::dismissPendingRestore,
                                     onCleanCacheClick = {
                                         viewModel.cleanOrphanTempAndBrowserCache(onShowMessage)
                                     },
                                     onResetDefaults = {
-                                        viewModel.resetToDefaults(activity, onShowMessage)
+                                        viewModel.resetToDefaults(onShowMessage)
                                     },
                                     onShowMessage = onShowMessage
                                 )

@@ -187,7 +187,6 @@ class YtDlpInstaller(
 
                 if (!force &&
                     hadValidInstall &&
-                    previousMetadata != null &&
                     previousMetadata.sha256.equals(expectedSha256, ignoreCase = true)
                 ) {
                     runCatching {

@@ -14,6 +14,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.Locale
 
 sealed interface UpdateCheckResult {
@@ -22,7 +23,8 @@ sealed interface UpdateCheckResult {
         val latestVersion: String,
         val changelog: String,
         val releasePageUrl: String,
-        val apkDownloadUrl: String?
+        val apkDownloadUrl: String?,
+        val expectedSha256: String? = null
     ) : UpdateCheckResult
 
     data object NotConfigured : UpdateCheckResult
@@ -85,6 +87,7 @@ class UpdateChecker(
                 val changelog = json.optString("body", "").trim()
 
                 var apkUrl: String? = null
+                var apkSha256: String? = null
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
@@ -94,6 +97,7 @@ class UpdateChecker(
                         if (name.endsWith(".apk", ignoreCase = true)) {
                             if (isTrustedGitHubHttpsUrl(downloadUrl)) {
                                 apkUrl = downloadUrl
+                                apkSha256 = parseSha256Digest(asset.optString("digest", ""))
                                 break
                             } else if (downloadUrl.isNotEmpty()) {
                                 AppLog.w(TAG, "Ignoring untrusted or non-HTTPS APK download URL")
@@ -110,7 +114,8 @@ class UpdateChecker(
                         latestVersion = tagName,
                         changelog = changelog,
                         releasePageUrl = htmlUrl,
-                        apkDownloadUrl = apkUrl
+                        apkDownloadUrl = apkUrl,
+                        expectedSha256 = apkSha256
                     )
                 } else {
                     UpdateCheckResult.UpToDate(currentVersion = currentVersion)
@@ -129,16 +134,21 @@ class UpdateChecker(
 
     /**
      * Streams a GitHub Releases APK asset directly to [destinationFile] while reporting
-     * progress on [onProgress]. Validates the URL is a trusted GitHub HTTPS URL and ensures
-     * the resulting file is non-empty.
+     * progress on [onProgress]. Validates the URL is a trusted GitHub HTTPS URL, enforces
+     * exact byte length when `Content-Length` is known, and verifies SHA-256 when provided.
      */
     suspend fun downloadUpdateApk(
         apkUrl: String,
         destinationFile: File,
+        expectedSha256: String? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): File = withContext(Dispatchers.IO) {
         if (!isTrustedGitHubHttpsUrl(apkUrl)) {
             throw IOException("Untrusted update APK URL")
+        }
+        val normalizedExpectedSha256 = parseSha256Digest(expectedSha256)
+        if (!expectedSha256.isNullOrBlank() && normalizedExpectedSha256 == null) {
+            throw IOException("Invalid expected SHA-256 digest format")
         }
 
         destinationFile.parentFile?.let { parent ->
@@ -168,6 +178,11 @@ class UpdateChecker(
                 val totalBytes = body.contentLength()
                 var downloadedBytes = 0L
                 var lastReportTimeMs = 0L
+                val digest = if (normalizedExpectedSha256 != null) {
+                    MessageDigest.getInstance("SHA-256")
+                } else {
+                    null
+                }
 
                 onProgress(0L, totalBytes)
 
@@ -179,6 +194,7 @@ class UpdateChecker(
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
+                            digest?.update(buffer, 0, read)
                             downloadedBytes += read
 
                             val now = System.currentTimeMillis()
@@ -193,6 +209,17 @@ class UpdateChecker(
 
                 if (downloadedBytes <= 0L || !partFile.exists() || partFile.length() <= 0L) {
                     throw IOException("Downloaded APK is empty")
+                }
+                if (totalBytes > 0L && downloadedBytes != totalBytes) {
+                    throw IOException(
+                        "Incomplete APK download (received $downloadedBytes of $totalBytes bytes)"
+                    )
+                }
+                if (digest != null && normalizedExpectedSha256 != null) {
+                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha256.equals(normalizedExpectedSha256, ignoreCase = true)) {
+                        throw IOException("APK SHA-256 checksum mismatch")
+                    }
                 }
 
                 onProgress(downloadedBytes, if (totalBytes > 0L) totalBytes else downloadedBytes)
@@ -226,6 +253,16 @@ class UpdateChecker(
         private const val PLACEHOLDER_OWNER = "YOUR_USERNAME"
         private const val APK_BUFFER_SIZE = 32 * 1024
         private const val PROGRESS_REPORT_INTERVAL_MS = 100L
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+        internal fun parseSha256Digest(raw: String?): String? {
+            val cleaned = raw?.trim()
+                ?.removePrefix("sha256:")
+                ?.removePrefix("SHA256:")
+                ?.trim()
+                ?: return null
+            return cleaned.takeIf { SHA256_HEX_REGEX.matches(it) }?.lowercase(Locale.US)
+        }
 
         /**
          * Validates that [rawUrl] is a strict HTTPS URL pointing to a trusted GitHub host

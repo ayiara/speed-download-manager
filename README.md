@@ -11,12 +11,12 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ---
 
-## What's New in v1.3.0
+## What's New in v1.3.1
 
-- **Built-in Video Downloader (`yt-dlp` + Embedded 16KB-Aligned Python & QuickJS-NG):** Smart URL routing for 1,000+ sites (including playlists, TikTok cookie sync & photo-mode handling, and warm worker caching), native MediaMuxer paired video+audio MP4 muxing, and rich Markdown release notes in In-App Updates.
-- **Chrome-Style Tab Organizer & Smoother UI/UX:** Upgraded 2-column Visual Tab Switcher with lift-and-glide drag-and-drop reordering, swipe-to-close visual feedback, plain-language English & Indonesian copy for everyday users, simplified Add Download dialog, and Compose performance improvements (`@Immutable` UI models, lazy `contentType`, and memory-budgeted downsampled thumbnails).
-- **Hardened Download Engine & Media Sniffer:** Fixed DASH byte-range `206` validation, instant cancellation, and `Retry-After` backoff; added `text/html` web-page response protection and HTTP `429`/`503` `Retry-After` handling; eliminated Cloudflare `cf-ray` false-positive CDN-block errors; added HLS mid-stream expiry recovery & `Accept-Encoding: identity`; and upgraded `DisguisedMediaProber` with non-Range fallback and clearer guidance for encrypted iframe streams.
-- **Deduplicated AdBlock Filter Management:** Clean filter list summaries and accurate active rule counts in Settings.
+- **Download Engine Integrity & Background Reliability:** Added persistent `ETag`/`Last-Modified` resume validation (Room schema v10) and strict `Content-Range` bounds verification to prevent corrupt merges; hardened Foreground Service lifecycle, reference-counted CPU/Wi-Fi WakeLocks, WorkManager scheduled downloads, and structured coroutine cancellation.
+- **Security & In-App Update Hardening:** Encrypted stored proxy credentials with Android Keystore **AES-256-GCM**, hardened backup/network security configs, added **SHA-256 checksum + signing certificate verification** for In-App APK updates, and fortified the local DoH proxy with SSRF/private-IP protection and bounded concurrency.
+- **Memory, Performance & AMOLED Polish:** Added an LRU-bounded WebView pool for multi-tab memory stability, eliminated blocking IO paths in Service Worker interception and video extraction, adopted lifecycle-aware Compose state collection, and refined true Dark AMOLED surfaces.
+- **Plain-Language UX & First-Time Flow:** Completed full English & Indonesian copywriting polish to remove technical jargon from everyday screens, added a minimalist **3-step Quick-Start Guide** to the empty Downloads screen, and expanded automated regression coverage to **427 unit tests**.
 
 ---
 
