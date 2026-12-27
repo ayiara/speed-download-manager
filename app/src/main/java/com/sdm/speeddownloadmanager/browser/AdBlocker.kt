@@ -1741,6 +1741,9 @@ object AdBlocker {
                 var REDIRECT_PATH_RE = /\/(?:go|out|visit|click|redirect)(?:\/|$)/i;
                 var GIF_EXT_RE = /\.gif(?:$|[?#\s,])/i;
                 var AD_KEYWORD_RE = /(?:slot|gacor|togel|judi|casino|maxwin|wede|\bwd\b|scatter|\bjp\b|\bbet\b|poker|toto|bonus|deposit|iklan|promo|sponsor|banner)/i;
+                var HARD_AD_KEYWORD_RE = /(?:slot|gacor|togel|judi|casino|maxwin|wede|scatter|poker|toto|iklan|sponsor)/i;
+                var DOWNLOAD_FILE_EXT_RE = /\.(?:apk|xapk|apkm|apks|ipa|exe|msi|dmg|pkg|deb|rpm|zip|rar|7z|tar|gz|iso|pdf|mp4|mkv|mp3|m4a)(?:$|[?#])/i;
+                var DOWNLOAD_ACTION_TEXT_RE = /\b(?:download|unduh|install|pasang|apk|get\s+app|open\s+app)\b/i;
                 var LUCKY_NUM_RE = /(?:777|88)/;
                 var PLAYER_CLASS_RE = /(?:^|[\s_-])(vjs|video-js|jw-|jwplayer|plyr|artplayer|dplayer|video-player|embed-responsive)(?:$|[\s_-])/i;
                 var SERVER_EPS_CLASS_RE = /(?:^|[\s_-])(server|episode|eps|mirror|pilih-server)(?:$|[\s_-])/i;
@@ -1897,6 +1900,72 @@ object AdBlocker {
                     };
                 }
 
+                function isHardAdOrShortenerLink(linkInfo) {
+                    if (!linkInfo) return false;
+                    if (isShortenerHost(linkInfo.host)) return true;
+                    var hostPath = linkInfo.host + linkInfo.path;
+                    return HARD_AD_KEYWORD_RE.test(hostPath + linkInfo.search) || LUCKY_NUM_RE.test(hostPath);
+                }
+
+                function hasBannerSizedMedia(container) {
+                    if (!container || !container.querySelectorAll) return false;
+                    var sources = container.querySelectorAll('picture source');
+                    for (var s = 0; s < sources.length; s++) {
+                        var srcset = (sources[s].getAttribute('srcset') || sources[s].getAttribute('data-srcset') || '').toLowerCase();
+                        if (GIF_EXT_RE.test(srcset)) return true;
+                    }
+                    var imgs = container.querySelectorAll('img');
+                    for (var i = 0; i < Math.min(imgs.length, 10); i++) {
+                        var img = imgs[i];
+                        var src = (img.currentSrc || img.getAttribute('src') || img.getAttribute('data-src') ||
+                            img.getAttribute('data-lazy-src') || img.getAttribute('data-original') || '').toLowerCase();
+                        if (GIF_EXT_RE.test(src)) return true;
+
+                        if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                            if (img.naturalWidth >= 160 && img.naturalHeight >= 30 &&
+                                (img.naturalWidth / img.naturalHeight) >= 2.2) {
+                                return true;
+                            }
+                        }
+                        var attrW = parseInt(img.getAttribute('width') || '0', 10);
+                        var attrH = parseInt(img.getAttribute('height') || '0', 10);
+                        if (attrW >= 160 && attrH >= 30 && (attrW / attrH) >= 2.2) {
+                            return true;
+                        }
+                        var r = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+                        if (r && r.width >= 160 && r.height >= 30 && (r.width / r.height) >= 2.2) {
+                            return true;
+                        }
+                    }
+                    var svgs = container.querySelectorAll('svg');
+                    for (var j = 0; j < Math.min(svgs.length, 6); j++) {
+                        var sr = svgs[j].getBoundingClientRect ? svgs[j].getBoundingClientRect() : null;
+                        if (sr && sr.width >= 220 && sr.height >= 35 && (sr.width / sr.height) >= 3.0) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function isDownloadOrInstallAnchor(anchor) {
+                    if (!anchor || anchor.nodeType !== 1 || anchor.tagName !== 'A') return false;
+                    var linkInfo = parseExternalOrRedirectorLink(anchor);
+                    if (linkInfo && isHardAdOrShortenerLink(linkInfo)) return false;
+
+                    if (anchor.hasAttribute('download')) return true;
+                    var rawHref = (anchor.getAttribute('href') || '').trim();
+                    if (rawHref && DOWNLOAD_FILE_EXT_RE.test(rawHref)) return true;
+
+                    var text = ((anchor.innerText || anchor.textContent || '') + ' ' +
+                        (anchor.getAttribute('aria-label') || '') + ' ' +
+                        (anchor.getAttribute('title') || '')).trim();
+                    if (text.length > 0 && text.length <= 40 && DOWNLOAD_ACTION_TEXT_RE.test(text) &&
+                        !hasBannerSizedMedia(anchor)) {
+                        return true;
+                    }
+                    return false;
+                }
+
                 function checkImageBannerSignal(anchor, linkInfo) {
                     var imgs = anchor.querySelectorAll('img');
                     var sources = anchor.querySelectorAll('picture source');
@@ -1945,11 +2014,11 @@ object AdBlocker {
                         }
                     }
 
-                    // SVG banner link eksternal dengan kata kunci iklan atau rasio banner lebar
+                    // SVG banner link eksternal hanya untuk kata kunci iklan kuat atau rasio banner lebar
                     if (imgs.length === 0) {
                         var svg = anchor.querySelector('svg');
                         if (svg) {
-                            if (linkHasKeyword) return true;
+                            if (isHardAdOrShortenerLink(linkInfo) || HARD_AD_KEYWORD_RE.test(anchorMeta)) return true;
                             var svgRect = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
                             if (svgRect && svgRect.width >= 250 && svgRect.height >= 35 &&
                                 (svgRect.width / svgRect.height) >= 3.2) {
@@ -1969,6 +2038,7 @@ object AdBlocker {
                         if (!a || a.getAttribute('data-sdm-ad-hidden') === '1') continue;
                         if (!a.querySelector || !a.querySelector('img, picture, svg')) continue;
                         if (isProtectedElement(a)) continue;
+                        if (isDownloadOrInstallAnchor(a)) continue;
 
                         var textLen = (a.innerText || a.textContent || '').trim().length;
                         if (textLen > 30) continue;
@@ -2009,24 +2079,45 @@ object AdBlocker {
                     return targetArea > 0 && overlapArea >= targetArea * 0.5;
                 }
 
-                function hasFloatingBannerSignals(el) {
+                function hasFloatingBannerSignals(el, textLen) {
                     var anchors = el.querySelectorAll ? el.querySelectorAll('a[href]') : [];
                     var hasExternal = false;
+                    var hasAdBannerAnchor = false;
+                    var hasLegitimateDownloadAction = false;
                     var hasHiddenAd = el.querySelector && !!el.querySelector('[data-sdm-ad-hidden="1"]');
+
                     for (var i = 0; i < anchors.length; i++) {
-                        if (parseExternalOrRedirectorLink(anchors[i])) {
+                        var anchor = anchors[i];
+                        if (anchor.getAttribute('data-sdm-ad-hidden') === '1') continue;
+                        if (isDownloadOrInstallAnchor(anchor)) {
+                            hasLegitimateDownloadAction = true;
+                            continue;
+                        }
+                        var linkInfo = parseExternalOrRedirectorLink(anchor);
+                        if (linkInfo) {
                             hasExternal = true;
-                            break;
+                            if (isHardAdOrShortenerLink(linkInfo) ||
+                                checkImageBannerSignal(anchor, linkInfo) ||
+                                hasBannerSizedMedia(anchor)) {
+                                hasAdBannerAnchor = true;
+                            }
                         }
                     }
-                    if (!hasExternal && !hasHiddenAd) return false;
 
-                    var hasMedia = el.querySelector && !!el.querySelector('img, picture, svg');
-                    if (hasMedia || hasHiddenAd) return true;
+                    // Lindungi bar unduhan/instalasi sah (mis. "Install APK" / "Download")
+                    if (hasLegitimateDownloadAction && !hasAdBannerAnchor) return false;
+                    if (hasHiddenAd && !hasLegitimateDownloadAction) return true;
+                    if (hasAdBannerAnchor) return true;
+                    if (!hasExternal) return false;
+
+                    // Hanya anggap media sebagai banner iklan jika benar-benar berukuran banner/GIF (bukan ikon SVG/PNG kecil)
+                    if (hasBannerSizedMedia(el)) return true;
 
                     var buttons = el.querySelectorAll ? el.querySelectorAll('button, span, a, div') : [];
                     for (var j = 0; j < Math.min(buttons.length, 12); j++) {
-                        if (isTrivialCloseButton(buttons[j])) return true;
+                        if (isTrivialCloseButton(buttons[j])) {
+                            return textLen <= 12 || hasBannerSizedMedia(el);
+                        }
                     }
                     return false;
                 }
@@ -2097,7 +2188,7 @@ object AdBlocker {
                         var pinnedTop = rect.top <= 24 && rect.bottom <= (vh * 0.35);
                         var isBannerHeight = rect.height >= 30 && rect.height <= (vh * 0.32);
                         if ((pinnedBottom || pinnedTop) && isBannerHeight && textLen <= 60 &&
-                            hasFloatingBannerSignals(el)) {
+                            hasFloatingBannerSignals(el, textLen)) {
                             hideElement(el);
                         }
                     }
