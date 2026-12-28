@@ -679,18 +679,57 @@
     <string name="category_other">Other</string>
 
     <string name="selection_count">%1$d selected</string>
+    <plurals name="selection_count_plural">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="action_select_all">Select all</string>
+    <string name="action_deselect_all">Clear</string>
+    <string name="action_share">Share</string>
     <string name="cd_clear_selection">Clear selection</string>
     <string name="cd_select_all">Select all visible</string>
     <string name="cd_pause_selected">Pause selected</string>
     <string name="cd_resume_selected">Resume selected</string>
     <string name="cd_delete_selected">Delete selected</string>
     <string name="dialog_delete_selected_title">Delete %1$d downloads?</string>
+    <plurals name="dialog_delete_selected_title_plural">
+        <item quantity="one">Delete %1$d download?</item>
+        <item quantity="other">Delete %1$d downloads?</item>
+    </plurals>
     <string name="dialog_delete_selected_body">Selected tasks will be removed from the list. Active tasks will be stopped and temporary files cleared. Completed files remain safe in Downloads.</string>
+    <string name="dialog_delete_selected_body_with_files">Selected tasks will be removed from the list, active downloads will be stopped, and completed files will be permanently deleted from storage.</string>
+    <string name="dialog_delete_selected_also_files">Also delete downloaded files from storage</string>
     <string name="msg_selected_paused">Paused %1$d selected downloads</string>
+    <plurals name="msg_selected_paused_plural">
+        <item quantity="one">Paused %1$d download</item>
+        <item quantity="other">Paused %1$d downloads</item>
+    </plurals>
     <string name="msg_selected_resumed">Resumed %1$d selected downloads</string>
+    <plurals name="msg_selected_resumed_plural">
+        <item quantity="one">Resumed %1$d download</item>
+        <item quantity="other">Resumed %1$d downloads</item>
+    </plurals>
+    <plurals name="msg_selected_retried_plural">
+        <item quantity="one">Retrying %1$d download</item>
+        <item quantity="other">Retrying %1$d downloads</item>
+    </plurals>
     <string name="msg_selected_deleted">Removed %1$d downloads</string>
+    <plurals name="msg_selected_deleted_plural">
+        <item quantity="one">Removed %1$d download</item>
+        <item quantity="other">Removed %1$d downloads</item>
+    </plurals>
+    <plurals name="msg_selected_deleted_with_files_plural">
+        <item quantity="one">Removed %1$d download and deleted %2$d file from storage</item>
+        <item quantity="other">Removed %1$d downloads (deleted %2$d from storage)</item>
+    </plurals>
     <string name="msg_selected_none_pausable">No active downloads in selection to pause</string>
-    <string name="msg_selected_none_resumable">No paused or failed downloads in selection to resume</string>
+    <string name="msg_selected_none_resumable">No paused downloads in selection to resume</string>
+    <string name="msg_selected_none_retryable">No failed downloads in selection to retry</string>
+    <string name="share_downloads_chooser_title">Share downloads</string>
+    <string name="msg_share_files_missing">Selected files could not be found in storage</string>
+    <string name="msg_no_app_to_share">No app available to share these files</string>
+    <string name="msg_share_permission_denied">Permission denied while preparing files to share</string>
+    <string name="msg_share_files_failed">Unable to share selected files</string>
 
     <string name="telemetry_active_only">%1$d active</string>
     <string name="telemetry_active_and_queued">%1$d active • %2$d queued</string>

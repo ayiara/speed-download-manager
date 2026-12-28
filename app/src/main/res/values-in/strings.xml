@@ -679,18 +679,50 @@
     <string name="category_other">Lainnya</string>
 
     <string name="selection_count">%1$d dipilih</string>
+    <plurals name="selection_count_plural">
+        <item quantity="other">%1$d dipilih</item>
+    </plurals>
+    <string name="action_select_all">Pilih semua</string>
+    <string name="action_deselect_all">Batalkan</string>
+    <string name="action_share">Bagikan</string>
     <string name="cd_clear_selection">Batalkan pilihan</string>
     <string name="cd_select_all">Pilih semua yang tampil</string>
     <string name="cd_pause_selected">Jeda terpilih</string>
     <string name="cd_resume_selected">Lanjutkan terpilih</string>
     <string name="cd_delete_selected">Hapus terpilih</string>
     <string name="dialog_delete_selected_title">Hapus %1$d unduhan?</string>
+    <plurals name="dialog_delete_selected_title_plural">
+        <item quantity="other">Hapus %1$d unduhan?</item>
+    </plurals>
     <string name="dialog_delete_selected_body">Tugas terpilih akan dihapus dari daftar. Tugas aktif akan dihentikan dan file sementara dibersihkan. File selesai tetap aman di Downloads.</string>
+    <string name="dialog_delete_selected_body_with_files">Tugas terpilih akan dihapus dari daftar, unduhan aktif akan dihentikan, dan file selesai akan dihapus permanen dari penyimpanan.</string>
+    <string name="dialog_delete_selected_also_files">Hapus juga file dari penyimpanan</string>
     <string name="msg_selected_paused">Menjeda %1$d unduhan terpilih</string>
+    <plurals name="msg_selected_paused_plural">
+        <item quantity="other">Menjeda %1$d unduhan</item>
+    </plurals>
     <string name="msg_selected_resumed">Melanjutkan %1$d unduhan terpilih</string>
+    <plurals name="msg_selected_resumed_plural">
+        <item quantity="other">Melanjutkan %1$d unduhan</item>
+    </plurals>
+    <plurals name="msg_selected_retried_plural">
+        <item quantity="other">Mencoba ulang %1$d unduhan</item>
+    </plurals>
     <string name="msg_selected_deleted">Menghapus %1$d unduhan</string>
+    <plurals name="msg_selected_deleted_plural">
+        <item quantity="other">Menghapus %1$d unduhan</item>
+    </plurals>
+    <plurals name="msg_selected_deleted_with_files_plural">
+        <item quantity="other">Menghapus %1$d unduhan (%2$d file dihapus dari penyimpanan)</item>
+    </plurals>
     <string name="msg_selected_none_pausable">Tidak ada unduhan aktif yang dapat dijeda</string>
-    <string name="msg_selected_none_resumable">Tidak ada unduhan terjeda atau gagal yang dapat dilanjutkan</string>
+    <string name="msg_selected_none_resumable">Tidak ada unduhan terjeda yang dapat dilanjutkan</string>
+    <string name="msg_selected_none_retryable">Tidak ada unduhan gagal yang dapat dicoba lagi</string>
+    <string name="share_downloads_chooser_title">Bagikan unduhan</string>
+    <string name="msg_share_files_missing">File terpilih tidak ditemukan di penyimpanan</string>
+    <string name="msg_no_app_to_share">Tidak ada aplikasi yang dapat membagikan file ini</string>
+    <string name="msg_share_permission_denied">Izin ditolak saat menyiapkan file untuk dibagikan</string>
+    <string name="msg_share_files_failed">Gagal membagikan file terpilih</string>
 
     <string name="telemetry_active_only">%1$d aktif</string>
     <string name="telemetry_active_and_queued">%1$d aktif • %2$d antre</string>

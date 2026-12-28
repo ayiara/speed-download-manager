@@ -1,8 +1,10 @@
 package com.sdm.speeddownloadmanager.ui
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
@@ -20,13 +22,17 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -70,6 +77,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderZip
@@ -92,6 +100,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -141,13 +151,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.R
@@ -158,7 +173,10 @@ import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
@@ -177,6 +195,7 @@ fun DownloadListRoute(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     DownloadListScreen(
         uiState = uiState,
@@ -187,6 +206,17 @@ fun DownloadListRoute(
         onClearSelection = viewModel::clearSelection,
         onPauseSelected = viewModel::pauseSelected,
         onResumeSelected = viewModel::resumeSelected,
+        onRetrySelected = viewModel::retrySelected,
+        onShareSelected = {
+            scope.launch {
+                shareSelectedDownloads(
+                    context = context,
+                    items = uiState.selectedShareableItems,
+                    onShareLaunched = viewModel::clearSelection,
+                    onError = viewModel::showMessage
+                )
+            }
+        },
         onDeleteSelected = viewModel::deleteSelected,
         onToggleQuickSpeedLimit = viewModel::toggleQuickSpeedLimit,
         onOpenSearch = viewModel::openSearch,
@@ -274,7 +304,9 @@ fun DownloadListScreen(
     onClearSelection: () -> Unit = {},
     onPauseSelected: () -> Unit = {},
     onResumeSelected: () -> Unit = {},
-    onDeleteSelected: () -> Unit = {},
+    onRetrySelected: () -> Unit = {},
+    onShareSelected: () -> Unit = {},
+    onDeleteSelected: (deleteFilesFromStorage: Boolean) -> Unit = {},
     onToggleQuickSpeedLimit: () -> Unit = {},
     onPeekZip: (
         url: String,
@@ -372,6 +404,8 @@ fun DownloadListScreen(
                 label = "downloads_topbar_mode"
             ) { multiSelectActive ->
                 if (multiSelectActive) {
+                    val selectedCount = uiState.selectedTaskIds.size
+                    val allVisibleSelected = uiState.batchActions.allVisibleSelected
                     TopAppBar(
                         navigationIcon = {
                             IconButton(onClick = onClearSelection) {
@@ -383,39 +417,44 @@ fun DownloadListScreen(
                         },
                         title = {
                             Text(
-                                text = stringResource(
-                                    R.string.selection_count,
-                                    uiState.selectedTaskIds.size
+                                text = pluralStringResource(
+                                    R.plurals.selection_count_plural,
+                                    selectedCount,
+                                    selectedCount
                                 ),
                                 style = MaterialTheme.typography.titleMedium.tabular(),
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
                         actions = {
-                            IconButton(onClick = onSelectAllVisible) {
+                            TextButton(
+                                onClick = onSelectAllVisible,
+                                enabled = uiState.items.isNotEmpty()
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.SelectAll,
-                                    contentDescription = stringResource(R.string.cd_select_all)
+                                    imageVector = if (allVisibleSelected) {
+                                        Icons.Rounded.Deselect
+                                    } else {
+                                        Icons.Rounded.SelectAll
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            }
-                            IconButton(onClick = onPauseSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Pause,
-                                    contentDescription = stringResource(R.string.cd_pause_selected)
-                                )
-                            }
-                            IconButton(onClick = onResumeSelected) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = stringResource(R.string.cd_resume_selected)
-                                )
-                            }
-                            IconButton(onClick = { showDeleteSelectedDialog = true }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = stringResource(R.string.cd_delete_selected),
-                                    tint = MaterialTheme.colorScheme.error
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(
+                                        if (allVisibleSelected) {
+                                            R.string.action_deselect_all
+                                        } else {
+                                            R.string.action_select_all
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                             }
                         },
@@ -609,11 +648,14 @@ fun DownloadListScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            Column(
+                modifier = Modifier.fillMaxSize()
+            ) {
             val scheduledTimeMs = uiState.scheduledStartTimeMs
             AnimatedVisibility(
                 visible = scheduledTimeMs != null,
@@ -813,6 +855,34 @@ fun DownloadListScreen(
                     }
                 }
             }
+            }
+
+            // Adaptive Contextual Bottom Action Bar (replaces floating navigation dock during multi-select)
+            AnimatedVisibility(
+                visible = uiState.isMultiSelectMode,
+                enter = slideInVertically(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it }
+                ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+                exit = slideOutVertically(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                    targetOffsetY = { it }
+                ) + fadeOut(animationSpec = tween(durationMillis = 120)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                MultiSelectBottomActionBar(
+                    actions = uiState.batchActions,
+                    onPauseClick = onPauseSelected,
+                    onResumeClick = onResumeSelected,
+                    onRetryClick = onRetrySelected,
+                    onShareClick = onShareSelected,
+                    onDeleteClick = { showDeleteSelectedDialog = true }
+                )
+            }
         }
     }
 
@@ -849,6 +919,9 @@ fun DownloadListScreen(
 
     if (showDeleteSelectedDialog && uiState.selectedTaskIds.isNotEmpty()) {
         val count = uiState.selectedTaskIds.size
+        val hasDeletableStorageFiles = uiState.batchActions.hasDeletableStorageFiles
+        var deleteFilesFromStorage by remember(showDeleteSelectedDialog) { mutableStateOf(false) }
+
         AlertDialog(
             onDismissRequest = { showDeleteSelectedDialog = false },
             icon = {
@@ -860,22 +933,83 @@ fun DownloadListScreen(
             },
             title = {
                 Text(
-                    text = stringResource(R.string.dialog_delete_selected_title, count),
+                    text = pluralStringResource(
+                        R.plurals.dialog_delete_selected_title_plural,
+                        count,
+                        count
+                    ),
                     fontWeight = FontWeight.SemiBold
                 )
             },
             text = {
-                Text(
-                    text = stringResource(R.string.dialog_delete_selected_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = stringResource(
+                            if (deleteFilesFromStorage && hasDeletableStorageFiles) {
+                                R.string.dialog_delete_selected_body_with_files
+                            } else {
+                                R.string.dialog_delete_selected_body
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (hasDeletableStorageFiles) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (deleteFilesFromStorage) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (deleteFilesFromStorage) {
+                                    MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .toggleable(
+                                        value = deleteFilesFromStorage,
+                                        role = Role.Checkbox,
+                                        onValueChange = { deleteFilesFromStorage = it }
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Checkbox(
+                                    checked = deleteFilesFromStorage,
+                                    onCheckedChange = null,
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = MaterialTheme.colorScheme.error,
+                                        checkmarkColor = MaterialTheme.colorScheme.onError
+                                    )
+                                )
+                                Text(
+                                    text = stringResource(R.string.dialog_delete_selected_also_files),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
+                        val removeStorageFiles = deleteFilesFromStorage && hasDeletableStorageFiles
                         showDeleteSelectedDialog = false
-                        onDeleteSelected()
+                        onDeleteSelected(removeStorageFiles)
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -1323,7 +1457,7 @@ private fun DownloadTaskCard(
         SdmTheme.cardBorder
     }
     val cardContainerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
@@ -1332,6 +1466,11 @@ private fun DownloadTaskCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(cardShape)
+            .semantics {
+                if (isMultiSelectMode) {
+                    selected = isSelected
+                }
+            }
             .combinedClickable(
                 onClick = onCardClick,
                 onLongClick = {
@@ -1359,7 +1498,7 @@ private fun DownloadTaskCard(
                 FileCategoryIconBadge(
                     category = item.category,
                     status = item.status,
-                    isSelected = isSelected,
+                    isSelected = false,
                     isTabActive = isTabActive
                 )
 
@@ -1532,31 +1671,15 @@ private fun DownloadTaskCard(
                         modifier = Modifier.size(48.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Surface(
-                            modifier = Modifier.size(24.dp),
-                            shape = CircleShape,
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                Color.Transparent
-                            },
-                            border = if (isSelected) {
-                                null
-                            } else {
-                                BorderStroke(2.dp, MaterialTheme.colorScheme.outline)
-                            }
-                        ) {
-                            if (isSelected) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary,
+                                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                                uncheckedColor = MaterialTheme.colorScheme.outline
+                            )
+                        )
                     }
                 } else if (item.status == DownloadStatus.FAILED) {
                     // Subtle overflow menu instead of a duplicate circular Play/Retry button
@@ -2675,6 +2798,199 @@ private fun openDownloadedFile(
         onError(context.getString(R.string.msg_open_permission_denied))
     } catch (_: Exception) {
         onError(context.getString(R.string.msg_open_file_failed))
+    }
+}
+
+@Composable
+private fun MultiSelectBottomActionBar(
+    actions: BatchSelectionActions,
+    onPauseClick: () -> Unit,
+    onResumeClick: () -> Unit,
+    onRetryClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        tonalElevation = 3.dp,
+        shadowElevation = 8.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (actions.canPause) {
+                BatchBarActionButton(
+                    icon = Icons.Rounded.Pause,
+                    label = stringResource(R.string.action_pause),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onPauseClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (actions.canResume) {
+                BatchBarActionButton(
+                    icon = Icons.Rounded.PlayArrow,
+                    label = stringResource(R.string.action_resume),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onResumeClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (actions.canRetry) {
+                BatchBarActionButton(
+                    icon = Icons.Rounded.Refresh,
+                    label = stringResource(R.string.action_retry),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onRetryClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (actions.canShare) {
+                BatchBarActionButton(
+                    icon = Icons.Rounded.Share,
+                    label = stringResource(R.string.action_share),
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    onClick = onShareClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (actions.canDelete) {
+                BatchBarActionButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = stringResource(R.string.action_delete),
+                    contentColor = MaterialTheme.colorScheme.error,
+                    onClick = onDeleteClick,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchBarActionButton(
+    icon: ImageVector,
+    label: String,
+    contentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private suspend fun shareSelectedDownloads(
+    context: Context,
+    items: List<DownloadItemUiModel>,
+    onShareLaunched: () -> Unit,
+    onError: (String) -> Unit
+) {
+    val resolvedPairs = withContext(Dispatchers.IO) {
+        val authority = "${context.packageName}.fileprovider"
+        items.mapNotNull { item ->
+            val rawUri = item.exportedUri?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val parsed = runCatching { rawUri.toUri() }.getOrNull() ?: return@mapNotNull null
+            val shareUri: Uri = when {
+                parsed.scheme.equals("file", ignoreCase = true) -> {
+                    val target = parsed.path?.let(::File)
+                        ?.takeIf { it.exists() && it.isFile && it.canRead() }
+                        ?: return@mapNotNull null
+                    runCatching { FileProvider.getUriForFile(context, authority, target) }
+                        .getOrNull() ?: return@mapNotNull null
+                }
+                parsed.scheme.equals("content", ignoreCase = true) -> {
+                    if (!FileExporter.isExportedFileReadable(context, rawUri)) {
+                        return@mapNotNull null
+                    }
+                    parsed
+                }
+                else -> return@mapNotNull null
+            }
+            val mime = item.mimeType
+                .takeIf { it.isNotBlank() && it != "application/octet-stream" }
+                ?: runCatching { context.contentResolver.getType(shareUri) }.getOrNull()
+            shareUri to mime
+        }
+    }
+
+    if (resolvedPairs.isEmpty()) {
+        onError(context.getString(R.string.msg_share_files_missing))
+        return
+    }
+
+    val uris = resolvedPairs.map { it.first }
+    val commonMime = DownloadMultiSelectPolicy.resolveCommonShareMimeType(
+        resolvedPairs.map { it.second }
+    )
+
+    val shareIntent = if (uris.size == 1) {
+        val singleUri = uris.first()
+        Intent(Intent.ACTION_SEND).apply {
+            type = commonMime
+            putExtra(Intent.EXTRA_STREAM, singleUri)
+            clipData = ClipData.newRawUri(null, singleUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    } else {
+        val multiClip = ClipData.newRawUri(null, uris.first()).apply {
+            for (index in 1 until uris.size) {
+                addItem(ClipData.Item(uris[index]))
+            }
+        }
+        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = commonMime
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            clipData = multiClip
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    val chooser = Intent.createChooser(
+        shareIntent,
+        context.getString(R.string.share_downloads_chooser_title)
+    ).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    try {
+        context.startActivity(chooser)
+        onShareLaunched()
+    } catch (_: ActivityNotFoundException) {
+        onError(context.getString(R.string.msg_no_app_to_share))
+    } catch (_: SecurityException) {
+        onError(context.getString(R.string.msg_share_permission_denied))
+    } catch (_: Exception) {
+        onError(context.getString(R.string.msg_share_files_failed))
     }
 }
 

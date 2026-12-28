@@ -293,14 +293,14 @@ fun MainScreen(
     val isSettingsTab = activeTab == MainNavigationTab.SETTINGS
     val isSettingsSubPage = isSettingsTab && settingsDestination != SettingsDestination.HUB
 
-    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, tab switcher, or Settings sub-pages
+    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, tab switcher, Settings sub-pages, or Downloads multi-select
     val showMainBottomNav = when (activeTab) {
         MainNavigationTab.BROWSER ->
             browserChromeState.isNewTabPage &&
                 !browserChromeState.isFullscreenVideo &&
                 !browserChromeState.isTabSwitcherVisible
         MainNavigationTab.SETTINGS -> !isSettingsSubPage
-        MainNavigationTab.DOWNLOADS -> true
+        MainNavigationTab.DOWNLOADS -> !chromeState.isMultiSelectMode
     }
 
     LaunchedEffect(activeTab) {
@@ -358,8 +358,9 @@ fun MainScreen(
         derivedStateOf { isBrowserTab || browserAlphaState.value > 0.001f }
     }
 
+    val hasBottomBarOverlay = showMainBottomNav || (isDownloadsTab && chromeState.isMultiSelectMode)
     val snackbarBottomOffsetState = animateDpAsState(
-        targetValue = if (showMainBottomNav) MainBottomNavHeight else 0.dp,
+        targetValue = if (hasBottomBarOverlay) MainBottomNavHeight else 0.dp,
         animationSpec = tween(durationMillis = 260, easing = MainNavEmphasizedDecelerate),
         label = "main_snackbar_bottom_offset"
     )
