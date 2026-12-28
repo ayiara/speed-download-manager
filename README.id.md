@@ -113,6 +113,6 @@ Kontribusi, laporan bug, dan saran fitur sangat disambut! Silakan baca [CONTRIBU
 
 ## Lisensi & Pembuat
 
-Dirilis di bawah [Lisensi MIT](LICENSE).
+Dirilis di bawah [Lisensi MIT](LICENSE). Lihat [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) untuk daftar lengkap lisensi dan atribusi komponen sumber terbuka pihak ketiga.
 
 Dibuat dan dikelola oleh **[Ayiara](https://github.com/ayiara)**.

@@ -276,6 +276,18 @@ fun MainScreen(
     var settingsReturnDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
     var settingsHighlightKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val pendingOpenAboutEvent by settingsViewModel.pendingOpenAboutEvent.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOpenAboutEvent) {
+        if (pendingOpenAboutEvent != null) {
+            hasVisitedSettings = true
+            settingsReturnDestination = SettingsDestination.HUB
+            settingsDestination = SettingsDestination.ABOUT
+            settingsHighlightKey = com.sdm.speeddownloadmanager.ui.settings.SettingsHighlightKeys.CHECK_UPDATES
+            downloadViewModel.selectMainTab(MainNavigationTab.SETTINGS)
+            settingsViewModel.consumePendingOpenAboutEvent(downloadViewModel::showMessage)
+        }
+    }
+
     val isDownloadsTab = activeTab == MainNavigationTab.DOWNLOADS
     val isBrowserTab = activeTab == MainNavigationTab.BROWSER
     val isSettingsTab = activeTab == MainNavigationTab.SETTINGS

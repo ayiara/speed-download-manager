@@ -36,6 +36,7 @@ sealed interface ReleaseNotesInlineSpan {
 
     data class Plain(override val text: String) : ReleaseNotesInlineSpan
     data class Bold(override val text: String) : ReleaseNotesInlineSpan
+    data class Italic(override val text: String) : ReleaseNotesInlineSpan
     data class Code(override val text: String) : ReleaseNotesInlineSpan
 }
 
@@ -73,17 +74,82 @@ private val BULLET_REGEX = Regex("""^\s*[-*+]\s+(.+)$""")
 private val ORDERED_REGEX = Regex("""^\s*(\d+)\.\s+(.+)$""")
 private val BLOCKQUOTE_REGEX = Regex("""^\s*>\s?(.*)$""")
 private val DIVIDER_REGEX = Regex("""^\s*(?:-{3,}|\*{3,}|_{3,})\s*$""")
+private val CODE_FENCE_REGEX = Regex("""^\s*```.*$""")
+private val VERIFICATION_HEADING_REGEX =
+    Regex("""(?i)\b(?:verification|checksums?|sha-?256)\b""")
+private val SHA256_HASH_LINE_REGEX = Regex("""(?i)\b[0-9a-f]{64}\b""")
 
 /**
- * Parses GitHub Releases Markdown into structured [ReleaseNotesBlock] items with
- * raw Markdown syntax (`##`, `###`, `- `, `1. `, `> `, `**bold**`, `` `code` ``)
- * stripped cleanly while preserving exact text content (including SHA-256 hashes).
+ * Strips technical SHA-256 verification sections (e.g. `## Verification (SHA-256)`) and
+ * raw 64-character hex digest lines from release notes shown to users in the UI dialog.
+ *
+ * This is purely a display transform and does not alter the raw release `body` used by
+ * the backend updater for SHA-256 verification.
  */
-fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNotesBlock> {
-    if (markdown.isBlank()) return emptyList()
+fun stripTechnicalVerificationSection(markdown: String): String {
+    if (markdown.isBlank()) return ""
 
     val normalized = markdown.replace("\r\n", "\n").replace('\r', '\n')
     val lines = normalized.split('\n')
+    val kept = mutableListOf<String>()
+    var skippingSectionLevel: Int? = null
+    var inCodeFence = false
+
+    for (rawLine in lines) {
+        val trimmed = rawLine.trim()
+        if (CODE_FENCE_REGEX.matches(trimmed)) {
+            inCodeFence = !inCodeFence
+            continue
+        }
+
+        val headingMatch = if (!inCodeFence) HEADING_REGEX.matchEntire(trimmed) else null
+        if (headingMatch != null) {
+            val level = headingMatch.groupValues[1].length
+            val headingText = headingMatch.groupValues[2].trim()
+            if (VERIFICATION_HEADING_REGEX.containsMatchIn(headingText)) {
+                skippingSectionLevel = level
+                continue
+            } else if (skippingSectionLevel != null && level <= skippingSectionLevel) {
+                skippingSectionLevel = null
+            }
+        }
+
+        if (skippingSectionLevel != null) continue
+        if (SHA256_HASH_LINE_REGEX.containsMatchIn(rawLine)) continue
+
+        kept.add(rawLine)
+    }
+
+    // Trim trailing blank lines and orphaned horizontal rules left after stripping verification blocks
+    while (kept.isNotEmpty()) {
+        val last = kept.last().trim()
+        if (last.isEmpty() || DIVIDER_REGEX.matches(last)) {
+            kept.removeAt(kept.lastIndex)
+        } else {
+            break
+        }
+    }
+
+    return kept.joinToString("\n").trim()
+}
+
+/**
+ * Parses GitHub Releases Markdown into structured [ReleaseNotesBlock] items with
+ * raw Markdown syntax (`##`, `###`, `- `, `1. `, `> `, `**bold**`, `*italic*`, `` `code` ``)
+ * stripped cleanly and technical SHA-256 verification blocks hidden from the dialog UI.
+ */
+fun parseReleaseNotesBlocks(
+    markdown: String,
+    hideVerificationSection: Boolean = true
+): List<ReleaseNotesBlock> {
+    val prepared = if (hideVerificationSection) {
+        stripTechnicalVerificationSection(markdown)
+    } else {
+        markdown.replace("\r\n", "\n").replace('\r', '\n')
+    }
+    if (prepared.isBlank()) return emptyList()
+
+    val lines = prepared.split('\n')
     val blocks = mutableListOf<ReleaseNotesBlock>()
     val paragraphBuffer = mutableListOf<String>()
     val blockquoteBuffer = mutableListOf<String>()
@@ -109,6 +175,11 @@ fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNotesBlock> {
     for (rawLine in lines) {
         val trimmed = rawLine.trim()
         if (trimmed.isEmpty()) {
+            flushParagraph()
+            flushBlockquote()
+            continue
+        }
+        if (CODE_FENCE_REGEX.matches(trimmed)) {
             flushParagraph()
             flushBlockquote()
             continue
@@ -184,8 +255,8 @@ fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNotesBlock> {
 }
 
 /**
- * Parses inline `**bold**` and `` `code` `` spans in a single linear pass without
- * losing characters on unclosed delimiters.
+ * Parses inline `**bold**`, `*italic*`, `` `code` ``, and `[label](url)` spans in a single
+ * linear pass without losing characters on unclosed delimiters.
  */
 fun parseReleaseNotesInlineSpans(text: String): List<ReleaseNotesInlineSpan> {
     if (text.isEmpty()) return emptyList()
@@ -234,6 +305,33 @@ fun parseReleaseNotesInlineSpans(text: String): List<ReleaseNotesInlineSpan> {
                 }
             }
 
+            text[i] == '*' && (i + 1 < len && !text[i + 1].isWhitespace() && text[i + 1] != '*') -> {
+                val closeIdx = findClosingSingleAsterisk(text, startIndex = i + 1)
+                if (closeIdx > i + 1) {
+                    flushPlain()
+                    spans.add(ReleaseNotesInlineSpan.Italic(text.substring(i + 1, closeIdx)))
+                    i = closeIdx + 1
+                } else {
+                    plain.append('*')
+                    i++
+                }
+            }
+
+            text[i] == '[' -> {
+                val closeBracket = text.indexOf(']', startIndex = i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < len && text[closeBracket + 1] == '(') {
+                    val closeParen = text.indexOf(')', startIndex = closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = text.substring(i + 1, closeBracket)
+                        plain.append(label)
+                        i = closeParen + 1
+                        continue
+                    }
+                }
+                plain.append('[')
+                i++
+            }
+
             else -> {
                 plain.append(text[i])
                 i++
@@ -243,6 +341,24 @@ fun parseReleaseNotesInlineSpans(text: String): List<ReleaseNotesInlineSpan> {
 
     flushPlain()
     return spans
+}
+
+private fun findClosingSingleAsterisk(text: String, startIndex: Int): Int {
+    var idx = startIndex
+    val len = text.length
+    while (idx < len) {
+        if (text[idx] == '\n') return -1
+        if (text[idx] == '*') {
+            val prevIsAsterisk = idx > 0 && text[idx - 1] == '*'
+            val nextIsAsterisk = idx + 1 < len && text[idx + 1] == '*'
+            val prevIsWhitespace = idx > startIndex && text[idx - 1].isWhitespace()
+            if (!prevIsAsterisk && !nextIsAsterisk && !prevIsWhitespace) {
+                return idx
+            }
+        }
+        idx++
+    }
+    return -1
 }
 
 private fun appendBoldWithEmbeddedCode(
@@ -291,8 +407,17 @@ fun buildReleaseNotesAnnotatedString(
             is ReleaseNotesInlineSpan.Bold -> {
                 withStyle(
                     SpanStyle(
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = boldColor
+                    )
+                ) {
+                    append(span.text)
+                }
+            }
+            is ReleaseNotesInlineSpan.Italic -> {
+                withStyle(
+                    SpanStyle(
+                        fontStyle = FontStyle.Italic
                     )
                 ) {
                     append(span.text)
@@ -327,14 +452,14 @@ fun ReleaseNotesText(
     val bodyStyle = MaterialTheme.typography.bodySmall
     val headingColor = colorScheme.onSurface
     val bodyColor = colorScheme.onSurfaceVariant
-    val codeColor = colorScheme.onSurface
-    val codeBackground = colorScheme.surfaceContainerHighest
+    val codeColor = colorScheme.primary
+    val codeBackground = colorScheme.surfaceContainerHighest.copy(alpha = 0.85f)
     val quoteBarColor = colorScheme.primary.copy(alpha = 0.65f)
     val quoteBackground = colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         blocks.forEachIndexed { index, block ->
             when (block) {
@@ -356,13 +481,15 @@ fun ReleaseNotesText(
                         color = headingColor,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = if (index > 0) 4.dp else 0.dp)
+                            .padding(top = if (index > 0) 6.dp else 0.dp)
                     )
                 }
 
                 is ReleaseNotesBlock.BulletItem -> {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Text(
@@ -388,7 +515,9 @@ fun ReleaseNotesText(
 
                 is ReleaseNotesBlock.NumberedItem -> {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp),
                         verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {

@@ -597,6 +597,9 @@
     <string name="licenses_sheet_subtitle">Speed Download Manager is built with these open-source libraries:</string>
     <string name="license_apache_2">Apache License 2.0</string>
     <string name="license_mit">MIT License</string>
+    <string name="license_unlicense">The Unlicense</string>
+    <string name="license_psf_2">PSF License 2.0</string>
+    <string name="license_public_domain">Public Domain</string>
 
     <!-- ViewModel Snackbars & Messages -->
     <string name="msg_added_to_queue">Download added to queue</string>
@@ -628,6 +631,11 @@
     <string name="notif_channel_status_desc">Alerts when downloads complete or fail with sound</string>
     <string name="notif_channel_status_silent_name">Download status (silent)</string>
     <string name="notif_channel_status_silent_desc">Silent alerts for completed, failed, or paused downloads</string>
+    <string name="notif_channel_updates_name">App updates</string>
+    <string name="notif_channel_updates_desc">Alerts when a new version of Speed Download Manager is available</string>
+    <string name="notif_app_update_title">Update available (%1$s)</string>
+    <string name="notif_app_update_body">Tap to view what\'s new and install Speed Download Manager %1$s.</string>
+    <string name="settings_about_notify_permission_hint">Notifications are disabled in Android Settings. Enable them for Speed Download Manager to receive update alerts.</string>
 
     <string name="notif_preparing">Preparing download…</string>
     <string name="notif_starting_queue">Starting download queue…</string>

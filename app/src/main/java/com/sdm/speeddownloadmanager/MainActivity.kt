@@ -32,6 +32,7 @@ import com.sdm.speeddownloadmanager.ui.readHttpUrlFromClipboard
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
 import com.sdm.speeddownloadmanager.util.IntentUrlExtractor
 import com.sdm.speeddownloadmanager.util.LocaleHelper
+import com.sdm.speeddownloadmanager.util.UpdateNotificationHelper
 
 class MainActivity : ComponentActivity() {
 
@@ -118,6 +119,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Dual-trigger update check (primary foreground passive check + periodic WorkManager sync)
+                // Runs lazily after UI mount — zero work in SpeedDownloadApp.onCreate().
+                LaunchedEffect(appSettings.notifyUpdates) {
+                    settingsViewModel.onMainScreenVisibleSyncAutoUpdates(appSettings.notifyUpdates)
+                }
+
                 MainScreen(
                     downloadViewModel = downloadViewModel,
                     browserViewModel = browserViewModel,
@@ -145,6 +152,14 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == UpdateNotificationHelper.ACTION_OPEN_APP_UPDATE &&
+            !intent.getBooleanExtra(EXTRA_UPDATE_INTENT_CONSUMED, false)
+        ) {
+            intent.putExtra(EXTRA_UPDATE_INTENT_CONSUMED, true)
+            downloadViewModel.selectMainTab(com.sdm.speeddownloadmanager.ui.MainNavigationTab.SETTINGS)
+            settingsViewModel.openAboutFromUpdateNotification()
+            return
+        }
         if (intent.getBooleanExtra(EXTRA_SHARE_INTENT_CONSUMED, false)) return
         val extractedUrl = IntentUrlExtractor.extractUrl(intent) ?: return
         intent.putExtra(EXTRA_SHARE_INTENT_CONSUMED, true)
@@ -154,5 +169,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_SHARE_INTENT_CONSUMED =
             "com.sdm.speeddownloadmanager.extra.SHARE_INTENT_CONSUMED"
+        private const val EXTRA_UPDATE_INTENT_CONSUMED =
+            "com.sdm.speeddownloadmanager.extra.UPDATE_INTENT_CONSUMED"
     }
 }

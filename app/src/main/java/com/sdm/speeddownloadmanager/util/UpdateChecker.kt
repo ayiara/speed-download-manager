@@ -87,6 +87,7 @@ class UpdateChecker(
                 val changelog = json.optString("body", "").trim()
 
                 var apkUrl: String? = null
+                var apkAssetName: String? = null
                 var apkSha256: String? = null
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
@@ -97,6 +98,7 @@ class UpdateChecker(
                         if (name.endsWith(".apk", ignoreCase = true)) {
                             if (isTrustedGitHubHttpsUrl(downloadUrl)) {
                                 apkUrl = downloadUrl
+                                apkAssetName = name
                                 apkSha256 = parseSha256Digest(asset.optString("digest", ""))
                                 break
                             } else if (downloadUrl.isNotEmpty()) {
@@ -104,6 +106,9 @@ class UpdateChecker(
                             }
                         }
                     }
+                }
+                if (apkSha256 == null) {
+                    apkSha256 = extractSha256FromReleaseBody(changelog, apkAssetName)
                 }
 
                 val currentVersion = BuildConfig.VERSION_NAME
@@ -254,6 +259,7 @@ class UpdateChecker(
         private const val APK_BUFFER_SIZE = 32 * 1024
         private const val PROGRESS_REPORT_INTERVAL_MS = 100L
         private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+        private val SHA256_INLINE_REGEX = Regex("""(?i)\b([0-9a-f]{64})\b""")
 
         internal fun parseSha256Digest(raw: String?): String? {
             val cleaned = raw?.trim()
@@ -262,6 +268,54 @@ class UpdateChecker(
                 ?.trim()
                 ?: return null
             return cleaned.takeIf { SHA256_HEX_REGEX.matches(it) }?.lowercase(Locale.US)
+        }
+
+        /**
+         * Extracts a 64-character hex SHA-256 checksum from a raw GitHub Release body
+         * (e.g. under a `Verification (SHA-256)` section). Prefers a line mentioning
+         * [apkAssetName] when provided, otherwise returns the first valid SHA-256 hash
+         * found on a SHA-256/verification-related line.
+         */
+        fun extractSha256FromReleaseBody(
+            body: String?,
+            apkAssetName: String? = null
+        ): String? {
+            if (body.isNullOrBlank()) return null
+            val lines = body.replace("\r\n", "\n").replace('\r', '\n').lines()
+            val normalizedAsset = apkAssetName?.trim()?.takeIf { it.isNotEmpty() }
+
+            if (normalizedAsset != null) {
+                for (line in lines) {
+                    if (line.contains(normalizedAsset, ignoreCase = true)) {
+                        val match = SHA256_INLINE_REGEX.find(line)
+                        if (match != null) {
+                            return match.groupValues[1].lowercase(Locale.US)
+                        }
+                    }
+                }
+            }
+
+            var inVerificationBlock = false
+            for (line in lines) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("#")) {
+                    inVerificationBlock = trimmed.contains("sha", ignoreCase = true) ||
+                        trimmed.contains("verification", ignoreCase = true) ||
+                        trimmed.contains("checksum", ignoreCase = true)
+                    continue
+                }
+                if (inVerificationBlock ||
+                    trimmed.contains("sha256", ignoreCase = true) ||
+                    trimmed.contains("sha-256", ignoreCase = true) ||
+                    trimmed.contains(".apk", ignoreCase = true)
+                ) {
+                    val match = SHA256_INLINE_REGEX.find(line)
+                    if (match != null) {
+                        return match.groupValues[1].lowercase(Locale.US)
+                    }
+                }
+            }
+            return null
         }
 
         /**

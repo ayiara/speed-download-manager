@@ -25,25 +25,27 @@ class UpdateDialogMarkdownInstrumentedTest {
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
     private val sampleReleaseNotes = """
-        ## Speed Download Manager v1.3.0
+        ## Speed Download Manager v1.3.3
 
         ### Highlights
         - **Native MediaMuxer:** Zero-bloat MP4 & WebM remuxing via `NativeMp4Muxer`.
         * **Clean Update Notes:** Readable Markdown without raw syntax.
 
         1. Tap **Download & Install** below.
-        2. Verify checksum `$sampleSha256`.
 
         > Note: Existing downloads remain untouched.
+
+        ### Verification (SHA-256)
+        - `SpeedDownloadManager-v1.3.3.apk`: `$sampleSha256`
     """.trimIndent()
 
     @Test
     fun updateDialog_rendersFormattedMarkdownWithoutRawMarkersInLightAndDarkThemes() {
         val update = UpdateCheckResult.UpdateAvailable(
-            latestVersion = "v1.3.0",
+            latestVersion = "v1.3.3",
             changelog = sampleReleaseNotes,
-            releasePageUrl = "https://github.com/example/sdm/releases/tag/v1.3.0",
-            apkDownloadUrl = "https://github.com/example/sdm/releases/download/v1.3.0/sdm.apk"
+            releasePageUrl = "https://github.com/example/sdm/releases/tag/v1.3.3",
+            apkDownloadUrl = "https://github.com/example/sdm/releases/download/v1.3.3/sdm.apk"
         )
 
         composeTestRule.setContent {
@@ -69,17 +71,23 @@ class UpdateDialogMarkdownInstrumentedTest {
         composeTestRule.onNodeWithTag("update_dialog_release_notes").assertIsDisplayed()
 
         // Clean formatted text is rendered
-        composeTestRule.onNodeWithText("Speed Download Manager v1.3.0").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Speed Download Manager v1.3.3").assertIsDisplayed()
         composeTestRule.onNodeWithText("Highlights").assertIsDisplayed()
         composeTestRule.onNodeWithText(
             "Native MediaMuxer: Zero-bloat MP4 & WebM remuxing via NativeMp4Muxer.",
             substring = true
         ).assertIsDisplayed()
-        composeTestRule.onNodeWithText(sampleSha256, substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithText(
             "Note: Existing downloads remain untouched.",
             substring = true
         ).assertIsDisplayed()
+
+        // Technical Verification (SHA-256) block must stay hidden from user dialog text
+        assertTrue(
+            "Raw SHA-256 hash must not be rendered in update dialog",
+            composeTestRule.onAllNodesWithText(sampleSha256, substring = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
 
         // No raw Markdown syntax markers leak into the UI
         assertTrue(

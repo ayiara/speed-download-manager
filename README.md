@@ -113,6 +113,6 @@ Contributions, bug reports, and feature suggestions are welcome! Please read [CO
 
 ## License & Author
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party open-source licenses and attributions.
 
 Created and maintained by **[Ayiara](https://github.com/ayiara)**.

@@ -597,6 +597,9 @@
     <string name="licenses_sheet_subtitle">Speed Download Manager dibangun menggunakan pustaka open source berikut:</string>
     <string name="license_apache_2">Lisensi Apache 2.0</string>
     <string name="license_mit">Lisensi MIT</string>
+    <string name="license_unlicense">The Unlicense</string>
+    <string name="license_psf_2">Lisensi PSF 2.0</string>
+    <string name="license_public_domain">Domain Publik</string>
 
     <!-- ViewModel Snackbars & Messages -->
     <string name="msg_added_to_queue">Unduhan ditambahkan ke antrean</string>
@@ -628,6 +631,11 @@
     <string name="notif_channel_status_desc">Pemberitahuan saat unduhan selesai atau gagal dengan suara</string>
     <string name="notif_channel_status_silent_name">Status unduhan (senyap)</string>
     <string name="notif_channel_status_silent_desc">Pemberitahuan senyap saat unduhan selesai, gagal, atau dijeda</string>
+    <string name="notif_channel_updates_name">Pembaruan aplikasi</string>
+    <string name="notif_channel_updates_desc">Pemberitahuan saat versi baru Speed Download Manager tersedia</string>
+    <string name="notif_app_update_title">Pembaruan tersedia (%1$s)</string>
+    <string name="notif_app_update_body">Ketuk untuk melihat apa yang baru dan pasang Speed Download Manager %1$s.</string>
+    <string name="settings_about_notify_permission_hint">Notifikasi dimatikan di Pengaturan Android. Aktifkan untuk Speed Download Manager agar pemberitahuan pembaruan dapat muncul.</string>
 
     <string name="notif_preparing">Menyiapkan unduhan…</string>
     <string name="notif_starting_queue">Memulai antrean unduhan…</string>
