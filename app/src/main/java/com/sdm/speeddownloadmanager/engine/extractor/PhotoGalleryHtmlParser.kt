@@ -75,6 +75,8 @@ object PhotoGalleryHtmlParser {
 
     const val PLATFORM_TIKTOK = "tiktok"
     const val PLATFORM_INSTAGRAM = "instagram"
+    const val PLATFORM_PINTEREST = "pinterest"
+    const val PLATFORM_X = "x"
 
     const val SOURCE_EMBED_GQL = "embed_gql"
     const val SOURCE_WEB_JSON = "web_json"
@@ -83,6 +85,9 @@ object PhotoGalleryHtmlParser {
     const val SOURCE_OG_IMAGE_FALLBACK = "og_image_fallback"
     const val SOURCE_TIKTOK_HTTP_JSON = "tiktok_http_json"
     const val SOURCE_TIKTOK_PYTHON_JSON = "tiktok_python_json"
+    const val SOURCE_PINTEREST_HTTP_HTML = "pinterest_http_html"
+    const val SOURCE_X_SYNDICATION_JSON = "x_syndication_json"
+    const val SOURCE_X_HTML = "x_html"
 
     private val TIKTOK_UNIVERSAL_SCRIPT_REGEX = Regex(
         pattern = """<script[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""",
@@ -1178,4 +1183,600 @@ object PhotoGalleryHtmlParser {
     private fun hostOf(url: String): String? =
         runCatching { URI(url.trim()).host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT) }.getOrNull()
             ?.takeIf { it.isNotEmpty() }
+
+    // =========================================================================
+    // Pinterest Image Pin & X (Twitter) Photo Tweet Parsers (Additive & Isolated)
+    // =========================================================================
+
+    private const val MAX_X_TWEET_PHOTOS = 4
+    private const val MAX_PINTEREST_CAROUSEL_PHOTOS = 10
+
+    private val PINTEREST_ORIGINALS_URL_REGEX = Regex(
+        pattern = """https?://i\.pinimg\.com/originals/[A-Za-z0-9/_-]+\.(?:jpe?g|png|webp)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val PINTEREST_SIZE_PATH_REGEX = Regex(
+        pattern = """^/(originals|\d+x\d*)/(.+)$""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val PINTEREST_LD_JSON_SCRIPT_REGEX = Regex(
+        pattern = """<script[^>]*type=["']application/ld\+json["'][^>]*>(.*?)</script>""",
+        options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val PINTEREST_DATA_SCRIPT_REGEX = Regex(
+        pattern = """<script[^>]*(?:id=["']__PWS_INITIAL_PROPS__["']|data-relay-response|type=["']application/json["'])[^>]*>(.*?)</script>""",
+        options = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val TWITTER_IMAGE_META_REGEX = Regex(
+        pattern = """<meta[^>]*name=["']twitter:image(?::src)?["'][^>]*content=["']([^"']+)["']""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val TWITTER_IMAGE_META_CONTENT_FIRST_REGEX = Regex(
+        pattern = """<meta[^>]*content=["']([^"']+)["'][^>]*name=["']twitter:image(?::src)?["']""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val OG_DESCRIPTION_REGEX = Regex(
+        pattern = """<meta[^>]*property=["']og:description["'][^>]*content=["']([^"']+)["']""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val X_MEDIA_URL_REGEX = Regex(
+        pattern = """https?://pbs\.twimg\.com/media/[A-Za-z0-9_-]+(?:\.(?:jpe?g|png|webp)(?::[a-z]+)?)?(?:\?[^"'\s<>\\)]*)?""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val X_FORMAT_QUERY_REGEX = Regex(
+        pattern = """(?:^|[?&])format=(jpg|jpeg|png|webp)(?:&|$)""",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private data class ScoredPinterestCandidate(
+        val url: String,
+        val width: Int? = null,
+        val height: Int? = null,
+        val score: Int
+    )
+
+    /**
+     * Parses a Pinterest Pin page's HTML/embedded JSON to extract the highest-resolution Pin
+     * image(s), prioritizing `i.pinimg.com/originals/...` and filtering out avatars, UI icons,
+     * and small board thumbnails.
+     */
+    fun parsePinterestPinPhotoFromHtml(
+        html: String,
+        pageUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        extractionSource: String = SOURCE_PINTEREST_HTTP_HTML
+    ): PhotoGalleryResult? {
+        if (html.isBlank()) return null
+
+        val expectedPinId = SocialPlatformUrlHelper.extractPinterestPinId(pageUrl)
+        var resolvedPinId = expectedPinId
+        var resolvedTitle: String? = null
+        var resolvedAuthor: String? = null
+
+        val originalsByCanonicalKey = LinkedHashMap<String, String>()
+        for (match in PINTEREST_ORIGINALS_URL_REGEX.findAll(html)) {
+            val rawUrl = unescapeHtmlUrl(match.value)
+            if (!isValidPinterestPinImageUrl(rawUrl)) continue
+            val key = canonicalPinterestImageKey(rawUrl)
+            if (key.isNotEmpty()) {
+                originalsByCanonicalKey.putIfAbsent(key, rawUrl)
+            }
+        }
+
+        val selectedByKey = LinkedHashMap<String, ScoredPinterestCandidate>()
+
+        fun considerCandidate(rawUrl: String?, width: Int? = null, height: Int? = null) {
+            val clean = rawUrl?.let(::unescapeHtmlUrl)?.takeIf { it.isNotBlank() } ?: return
+            if (!isValidPinterestPinImageUrl(clean)) return
+            val key = canonicalPinterestImageKey(clean).ifEmpty { clean }
+            val upgradedUrl = originalsByCanonicalKey[key] ?: clean
+            val score = pinterestImageQualityScore(upgradedUrl)
+            val existing = selectedByKey[key]
+            if (existing == null || score > existing.score) {
+                selectedByKey[key] = ScoredPinterestCandidate(
+                    url = upgradedUrl,
+                    width = width,
+                    height = height,
+                    score = score
+                )
+            }
+        }
+
+        // 1. Structured Pin JSON blocks (__PWS_INITIAL_PROPS__, data-relay-response, application/json)
+        for (match in PINTEREST_DATA_SCRIPT_REGEX.findAll(html)) {
+            val body = match.groupValues.getOrNull(1)?.trim().orEmpty()
+            if (body.length < 20 || !body.contains("pinimg.com")) continue
+            val root = runCatching { JSONObject(body) }.getOrNull() ?: continue
+            val pinNode = findPinterestPinNode(root, expectedPinId) ?: continue
+
+            if (resolvedPinId.isNullOrBlank()) {
+                resolvedPinId = pinNode.optString("id", "").trim()
+                    .ifEmpty { pinNode.optString("entityId", "").trim() }
+                    .takeIf { it.isNotEmpty() }
+            }
+            if (resolvedTitle.isNullOrBlank()) {
+                resolvedTitle = pinNode.optString("grid_title", "").trim().takeIf { it.isNotEmpty() }
+                    ?: pinNode.optString("title", "").trim().takeIf { it.isNotEmpty() }
+                    ?: pinNode.optString("seo_title", "").trim().takeIf { it.isNotEmpty() }
+                    ?: pinNode.optString("description", "").trim().takeIf { it.isNotEmpty() }
+            }
+            if (resolvedAuthor.isNullOrBlank()) {
+                val pinner = pinNode.optJSONObject("pinner") ?: pinNode.optJSONObject("native_creator")
+                resolvedAuthor = pinner?.optString("username", "")?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: pinner?.optString("full_name", "")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+
+            // Multi-image Pin carousel slots (if present)
+            val carouselSlots = pinNode.optJSONObject("carousel_data")?.optJSONArray("carousel_slots")
+            if (carouselSlots != null && carouselSlots.length() > 0) {
+                for (i in 0 until minOf(carouselSlots.length(), MAX_PINTEREST_CAROUSEL_PHOTOS)) {
+                    val slot = carouselSlots.optJSONObject(i) ?: continue
+                    val slotImages = slot.optJSONObject("images")
+                    extractBestPinterestImageFromImagesObject(slotImages)?.let { best ->
+                        considerCandidate(best.url, best.width, best.height)
+                    }
+                }
+            }
+
+            // Primary Pin image
+            if (selectedByKey.isEmpty()) {
+                extractBestPinterestImageFromImagesObject(pinNode.optJSONObject("images"))?.let { best ->
+                    considerCandidate(best.url, best.width, best.height)
+                }
+                if (selectedByKey.isEmpty()) {
+                    considerCandidate(pinNode.optString("image_large_url", ""))
+                }
+            }
+
+            if (selectedByKey.isNotEmpty()) break
+        }
+
+        // 2. JSON-LD <script type="application/ld+json">
+        if (selectedByKey.isEmpty()) {
+            for (match in PINTEREST_LD_JSON_SCRIPT_REGEX.findAll(html)) {
+                val body = match.groupValues.getOrNull(1)?.trim().orEmpty()
+                val obj = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                val imageField = obj.opt("image")
+                when (imageField) {
+                    is String -> considerCandidate(imageField)
+                    is JSONObject -> considerCandidate(
+                        imageField.optString("url", ""),
+                        imageField.optInt("width", 0).takeIf { it > 0 },
+                        imageField.optInt("height", 0).takeIf { it > 0 }
+                    )
+                    is JSONArray -> {
+                        for (i in 0 until minOf(imageField.length(), MAX_PINTEREST_CAROUSEL_PHOTOS)) {
+                            val el = imageField.opt(i)
+                            if (el is String) considerCandidate(el)
+                            else if (el is JSONObject) considerCandidate(el.optString("url", ""))
+                        }
+                    }
+                }
+                if (resolvedTitle.isNullOrBlank()) {
+                    resolvedTitle = obj.optString("headline", "").trim().takeIf { it.isNotEmpty() }
+                        ?: obj.optString("name", "").trim().takeIf { it.isNotEmpty() }
+                }
+                if (resolvedAuthor.isNullOrBlank()) {
+                    resolvedAuthor = obj.optJSONObject("author")?.optString("name", "")?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }
+                if (selectedByKey.isNotEmpty()) break
+            }
+        }
+
+        // 3. OpenGraph / Twitter meta tags (e.g. og:image)
+        if (selectedByKey.isEmpty()) {
+            val metaCandidates = listOfNotNull(
+                OG_IMAGE_REGEX.find(html)?.groupValues?.getOrNull(1),
+                OG_IMAGE_CONTENT_FIRST_REGEX.find(html)?.groupValues?.getOrNull(1),
+                TWITTER_IMAGE_META_REGEX.find(html)?.groupValues?.getOrNull(1),
+                TWITTER_IMAGE_META_CONTENT_FIRST_REGEX.find(html)?.groupValues?.getOrNull(1)
+            )
+            for (raw in metaCandidates) {
+                considerCandidate(raw)
+                if (selectedByKey.isNotEmpty()) break
+            }
+        }
+
+        // 4. Last resort: explicit i.pinimg.com/originals/... URL present in HTML
+        if (selectedByKey.isEmpty() && originalsByCanonicalKey.isNotEmpty()) {
+            considerCandidate(originalsByCanonicalKey.values.first())
+        }
+
+        if (selectedByKey.isEmpty()) return null
+
+        val finalId = resolvedPinId?.takeIf { it.isNotBlank() } ?: "pin"
+        val ogTitle = OG_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1)
+            ?.let(::unescapeHtmlText)?.trim()?.takeIf { it.isNotEmpty() }
+        val finalTitle = resolvedTitle?.let(::unescapeHtmlText)?.takeIf { it.isNotBlank() }
+            ?: ogTitle
+            ?: "Pinterest Pin"
+
+        val items = selectedByKey.values
+            .take(MAX_PINTEREST_CAROUSEL_PHOTOS)
+            .mapIndexed { idx, candidate ->
+                ExtractedPhotoItem(
+                    id = "${finalId}_pin_${idx + 1}",
+                    imageUrl = candidate.url,
+                    thumbnailUrl = candidate.url,
+                    width = candidate.width,
+                    height = candidate.height,
+                    extension = inferImageExtension(candidate.url),
+                    isVideo = false
+                )
+            }
+
+        return PhotoGalleryResult(
+            id = finalId,
+            platform = PLATFORM_PINTEREST,
+            title = finalTitle,
+            author = resolvedAuthor?.let(::unescapeHtmlText)?.takeIf { it.isNotBlank() },
+            webpageUrl = pageUrl.trim(),
+            items = items,
+            httpHeaders = ensureDefaultReferer(headers, "https://www.pinterest.com/"),
+            extractionSource = extractionSource
+        )
+    }
+
+    internal fun isValidPinterestPinImageUrl(url: String): Boolean {
+        if (!isHttpUrl(url)) return false
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT) ?: return false
+        if (host != "i.pinimg.com") return false
+
+        val pathLower = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
+        if (pathLower.isEmpty()) return false
+        if (pathLower.contains("/avatars/") ||
+            pathLower.contains("/user/") ||
+            pathLower.contains("/users/") ||
+            pathLower.contains("default_") ||
+            pathLower.contains("favicon") ||
+            pathLower.contains("sprite") ||
+            pathLower.contains("logo") ||
+            pathLower.startsWith("/30x30") ||
+            pathLower.startsWith("/60x60") ||
+            pathLower.startsWith("/75x75") ||
+            pathLower.startsWith("/136x136") ||
+            pathLower.startsWith("/140x140") ||
+            pathLower.startsWith("/170x") ||
+            pathLower.startsWith("/236x") ||
+            pathLower.startsWith("/280x280")
+        ) {
+            return false
+        }
+        return pathLower.endsWith(".jpg") ||
+            pathLower.endsWith(".jpeg") ||
+            pathLower.endsWith(".png") ||
+            pathLower.endsWith(".webp")
+    }
+
+    internal fun canonicalPinterestImageKey(url: String): String {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return ""
+        val path = uri.rawPath.orEmpty()
+        val match = PINTEREST_SIZE_PATH_REGEX.find(path)
+        return match?.groupValues?.getOrNull(2)?.lowercase(Locale.ROOT)
+            ?: path.trimStart('/').lowercase(Locale.ROOT)
+    }
+
+    private fun pinterestImageQualityScore(url: String): Int {
+        val path = runCatching { URI(url.trim()).rawPath.orEmpty() }.getOrDefault("")
+        val sizeSegment = PINTEREST_SIZE_PATH_REGEX.find(path)?.groupValues?.getOrNull(1)
+            ?.lowercase(Locale.ROOT).orEmpty()
+        return when {
+            sizeSegment == "originals" -> 10_000
+            sizeSegment.endsWith("x") -> sizeSegment.removeSuffix("x").toIntOrNull() ?: 400
+            sizeSegment.contains('x') -> sizeSegment.substringBefore('x').toIntOrNull() ?: 400
+            else -> 400
+        }
+    }
+
+    private fun extractBestPinterestImageFromImagesObject(imagesObj: JSONObject?): ScoredPinterestCandidate? {
+        if (imagesObj == null) return null
+        var best: ScoredPinterestCandidate? = null
+        val preferredKeys = listOf("orig", "originals", "1200x", "736x", "564x", "474x")
+        val keys = LinkedHashSet<String>(preferredKeys)
+        val iter = imagesObj.keys()
+        while (iter.hasNext()) {
+            keys.add(iter.next())
+        }
+        for (key in keys) {
+            val entry = imagesObj.optJSONObject(key) ?: continue
+            val url = entry.optString("url", "").trim().let(::unescapeHtmlUrl)
+            if (!isValidPinterestPinImageUrl(url)) continue
+            val width = entry.optInt("width", 0).takeIf { it > 0 }
+            val height = entry.optInt("height", 0).takeIf { it > 0 }
+            val score = pinterestImageQualityScore(url) + (if (key == "orig" || key == "originals") 500 else 0)
+            if (best == null || score > best.score) {
+                best = ScoredPinterestCandidate(url = url, width = width, height = height, score = score)
+            }
+        }
+        return best
+    }
+
+    private fun findPinterestPinNode(root: JSONObject, expectedPinId: String?): JSONObject? {
+        var bestFallback: JSONObject? = null
+
+        fun walk(node: Any?, depth: Int): JSONObject? {
+            if (node == null || depth > 14) return null
+            when (node) {
+                is JSONObject -> {
+                    val hasImages = node.optJSONObject("images") != null ||
+                        node.optJSONObject("carousel_data")?.optJSONArray("carousel_slots") != null ||
+                        node.optString("image_large_url", "").contains("pinimg.com")
+                    if (hasImages) {
+                        val nodeId = node.optString("id", "").trim()
+                            .ifEmpty { node.optString("entityId", "").trim() }
+                        if (!expectedPinId.isNullOrBlank() && nodeId == expectedPinId) {
+                            return node
+                        }
+                        if (bestFallback == null) {
+                            bestFallback = node
+                        }
+                    }
+                    val keys = node.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val child = node.opt(k)
+                        if (child is JSONObject || child is JSONArray) {
+                            walk(child, depth + 1)?.let { return it }
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until node.length()) {
+                        val child = node.opt(i)
+                        if (child is JSONObject || child is JSONArray) {
+                            walk(child, depth + 1)?.let { return it }
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        return walk(root, 0) ?: bestFallback
+    }
+
+    /**
+     * Parses X (Twitter) photo-only tweets (1–4 photos) from public syndication JSON
+     * (`cdn.syndication.twimg.com/tweet-result`) or FxTwitter/VxTwitter JSON.
+     *
+     * Skips `video` and `animated_gif` entries so video/GIF tweets continue using `yt-dlp`.
+     */
+    fun parseXPhotoTweetFromJson(
+        jsonText: String,
+        pageUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        extractionSource: String = SOURCE_X_SYNDICATION_JSON
+    ): PhotoGalleryResult? {
+        val root = runCatching { JSONObject(jsonText.trim()) }.getOrNull() ?: return null
+        val tweetObj = root.optJSONObject("tweet") ?: root
+
+        val tweetId = tweetObj.optString("id_str", "").trim()
+            .ifEmpty { tweetObj.optString("id", "").trim() }
+            .ifEmpty { SocialPlatformUrlHelper.extractXTweetId(pageUrl).orEmpty() }
+            .ifEmpty { "tweet" }
+
+        val userObj = tweetObj.optJSONObject("user") ?: tweetObj.optJSONObject("author")
+        val author = userObj?.optString("screen_name", "")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: userObj?.optString("screenName", "")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: SocialPlatformUrlHelper.extractXHandle(pageUrl)
+
+        val title = tweetObj.optString("text", "").trim().takeIf { it.isNotEmpty() }
+            ?: author?.let { "@$it" }
+            ?: "X Photos"
+
+        val items = mutableListOf<ExtractedPhotoItem>()
+        val seenKeys = LinkedHashSet<String>()
+
+        fun addPhotoCandidate(rawUrl: String?, width: Int? = null, height: Int? = null) {
+            if (items.size >= MAX_X_TWEET_PHOTOS) return
+            val clean = rawUrl?.let(::unescapeHtmlUrl)?.takeIf { it.isNotBlank() } ?: return
+            if (!isValidXTweetPhotoUrl(clean)) return
+            val key = canonicalXMediaKey(clean).ifEmpty { clean }
+            if (!seenKeys.add(key)) return
+            val upgraded = upgradeXPhotoUrlToBestQuality(clean)
+            items.add(
+                ExtractedPhotoItem(
+                    id = "${tweetId}_photo_${items.size + 1}",
+                    imageUrl = upgraded,
+                    thumbnailUrl = upgraded,
+                    width = width,
+                    height = height,
+                    extension = inferXPhotoExtension(upgraded),
+                    isVideo = false
+                )
+            )
+        }
+
+        // 1. Syndication `mediaDetails[]` (only type == "photo")
+        val mediaDetails = tweetObj.optJSONArray("mediaDetails")
+        if (mediaDetails != null) {
+            for (i in 0 until mediaDetails.length()) {
+                val entry = mediaDetails.optJSONObject(i) ?: continue
+                val type = entry.optString("type", "").trim().lowercase(Locale.ROOT)
+                if (type.isNotEmpty() && type != "photo" && type != "image") continue
+                val url = entry.optString("media_url_https", "").trim()
+                    .ifEmpty { entry.optString("media_url", "").trim() }
+                val origInfo = entry.optJSONObject("original_info")
+                val w = origInfo?.optInt("width", 0)?.takeIf { it > 0 }
+                val h = origInfo?.optInt("height", 0)?.takeIf { it > 0 }
+                addPhotoCandidate(url, w, h)
+            }
+        }
+
+        // 2. Syndication `photos[]` or FxTwitter `media.photos[]`
+        val photosArrays = listOfNotNull(
+            tweetObj.optJSONArray("photos"),
+            tweetObj.optJSONObject("media")?.optJSONArray("photos")
+        )
+        for (arr in photosArrays) {
+            for (i in 0 until arr.length()) {
+                val photo = arr.optJSONObject(i) ?: continue
+                val url = photo.optString("url", "").trim()
+                val w = photo.optInt("width", 0).takeIf { it > 0 }
+                val h = photo.optInt("height", 0).takeIf { it > 0 }
+                addPhotoCandidate(url, w, h)
+            }
+        }
+
+        if (items.isEmpty()) return null
+
+        return PhotoGalleryResult(
+            id = tweetId,
+            platform = PLATFORM_X,
+            title = title,
+            author = author,
+            webpageUrl = pageUrl.trim(),
+            items = items,
+            httpHeaders = ensureDefaultReferer(headers, "https://x.com/"),
+            extractionSource = extractionSource
+        )
+    }
+
+    /**
+     * Lightweight HTML fallback for X (Twitter) photo tweets (1–4 photos): extracts valid
+     * `pbs.twimg.com/media/...` photo URLs, upgrades them to `name=orig`, and strictly filters
+     * out `profile_images`, emoji, video thumbnails, and ad cards.
+     */
+    fun parseXPhotoTweetFromHtml(
+        html: String,
+        pageUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        extractionSource: String = SOURCE_X_HTML
+    ): PhotoGalleryResult? {
+        if (html.isBlank()) return null
+
+        val tweetId = SocialPlatformUrlHelper.extractXTweetId(pageUrl) ?: "tweet"
+        val author = SocialPlatformUrlHelper.extractXHandle(pageUrl)
+        val ogDesc = OG_DESCRIPTION_REGEX.find(html)?.groupValues?.getOrNull(1)
+            ?.let(::unescapeHtmlText)?.trim()?.takeIf { it.isNotEmpty() }
+        val ogTitle = OG_TITLE_REGEX.find(html)?.groupValues?.getOrNull(1)
+            ?.let(::unescapeHtmlText)?.trim()?.takeIf { it.isNotEmpty() }
+        val title = ogDesc ?: ogTitle ?: author?.let { "@$it" } ?: "X Photos"
+
+        val items = mutableListOf<ExtractedPhotoItem>()
+        val seenKeys = LinkedHashSet<String>()
+
+        fun addCandidate(rawUrl: String?) {
+            if (items.size >= MAX_X_TWEET_PHOTOS) return
+            val clean = rawUrl?.let(::unescapeHtmlUrl)?.takeIf { it.isNotBlank() } ?: return
+            if (!isValidXTweetPhotoUrl(clean)) return
+            val key = canonicalXMediaKey(clean).ifEmpty { clean }
+            if (!seenKeys.add(key)) return
+            val upgraded = upgradeXPhotoUrlToBestQuality(clean)
+            items.add(
+                ExtractedPhotoItem(
+                    id = "${tweetId}_photo_${items.size + 1}",
+                    imageUrl = upgraded,
+                    thumbnailUrl = upgraded,
+                    extension = inferXPhotoExtension(upgraded),
+                    isVideo = false
+                )
+            )
+        }
+
+        for (match in OG_IMAGE_REGEX.findAll(html)) {
+            addCandidate(match.groupValues.getOrNull(1))
+        }
+        for (match in OG_IMAGE_CONTENT_FIRST_REGEX.findAll(html)) {
+            addCandidate(match.groupValues.getOrNull(1))
+        }
+        for (match in TWITTER_IMAGE_META_REGEX.findAll(html)) {
+            addCandidate(match.groupValues.getOrNull(1))
+        }
+        for (match in TWITTER_IMAGE_META_CONTENT_FIRST_REGEX.findAll(html)) {
+            addCandidate(match.groupValues.getOrNull(1))
+        }
+        for (match in X_MEDIA_URL_REGEX.findAll(html)) {
+            addCandidate(match.value)
+        }
+
+        if (items.isEmpty()) return null
+
+        return PhotoGalleryResult(
+            id = tweetId,
+            platform = PLATFORM_X,
+            title = title,
+            author = author,
+            webpageUrl = pageUrl.trim(),
+            items = items,
+            httpHeaders = ensureDefaultReferer(headers, "https://x.com/"),
+            extractionSource = extractionSource
+        )
+    }
+
+    internal fun isValidXTweetPhotoUrl(url: String): Boolean {
+        if (!isHttpUrl(url)) return false
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT) ?: return false
+        if (host != "pbs.twimg.com") return false
+
+        val pathLower = uri.rawPath.orEmpty().lowercase(Locale.ROOT)
+        if (!pathLower.startsWith("/media/")) return false
+        if (pathLower.contains("profile_images") ||
+            pathLower.contains("profile_banners") ||
+            pathLower.contains("emoji") ||
+            pathLower.contains("twemoji") ||
+            pathLower.contains("card_img") ||
+            pathLower.contains("ext_tw_video_thumb") ||
+            pathLower.contains("amplify_video_thumb") ||
+            pathLower.contains("tweet_video_thumb") ||
+            pathLower.contains("semantic_core_img") ||
+            pathLower.contains("hashflags")
+        ) {
+            return false
+        }
+        val mediaSegment = pathLower.removePrefix("/media/").substringBefore('/')
+        return mediaSegment.length >= 6
+    }
+
+    internal fun canonicalXMediaKey(url: String): String {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return ""
+        val path = uri.rawPath.orEmpty()
+        if (!path.startsWith("/media/", ignoreCase = true)) return ""
+        return path.substringAfter("/media/")
+            .substringBefore('/')
+            .substringBefore(':')
+            .substringBefore('.')
+            .trim()
+            .lowercase(Locale.ROOT)
+    }
+
+    /**
+     * Upgrades any `pbs.twimg.com/media/...` photo URL to original quality (`name=orig`) while
+     * preserving the image format (`jpg`, `png`, `webp`).
+     */
+    internal fun upgradeXPhotoUrlToBestQuality(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return trimmed
+        val host = uri.host?.lowercase(Locale.ROOT) ?: return trimmed
+        if (host != "pbs.twimg.com") return trimmed
+
+        val rawPath = uri.rawPath.orEmpty()
+        val cleanPath = rawPath.substringBefore(':')
+        val formatFromQuery = X_FORMAT_QUERY_REGEX.find(uri.rawQuery.orEmpty())
+            ?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+        val hasPathExt = cleanPath.lowercase(Locale.ROOT).let {
+            it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".png") || it.endsWith(".webp")
+        }
+
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: "https"
+        return if (formatFromQuery != null) {
+            "$scheme://$host$cleanPath?format=$formatFromQuery&name=orig"
+        } else if (hasPathExt) {
+            "$scheme://$host$cleanPath?name=orig"
+        } else {
+            "$scheme://$host$cleanPath?format=jpg&name=orig"
+        }
+    }
+
+    private fun inferXPhotoExtension(url: String): String {
+        val formatFromQuery = X_FORMAT_QUERY_REGEX.find(url.substringAfter('?', ""))
+            ?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+        if (formatFromQuery != null) {
+            return if (formatFromQuery == "jpeg") "jpg" else formatFromQuery
+        }
+        return inferImageExtension(url)
+    }
 }

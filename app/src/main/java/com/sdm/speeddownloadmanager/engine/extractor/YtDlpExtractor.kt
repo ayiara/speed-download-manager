@@ -45,6 +45,26 @@ fun interface TikTokPhotoHtmlFetcher {
 }
 
 /**
+ * SSRF-hardened redirect resolver for Pinterest (`pin.it/...`) and Facebook share links
+ * (`fb.watch/...`, `facebook.com/share/r|v|p/...`).
+ */
+fun interface SocialShortLinkResolver {
+    suspend fun resolveRedirect(url: String, timeoutMs: Long): String?
+}
+
+/**
+ * Lightweight SSRF-hardened HTTP text fetcher for Pinterest Pin HTML and X (Twitter) photo
+ * fallback payloads.
+ */
+fun interface SocialPhotoPageFetcher {
+    suspend fun fetchText(
+        url: String,
+        headers: Map<String, String>,
+        timeoutMs: Long
+    ): Pair<String, String>?
+}
+
+/**
  * High-level headless media extractor facade powered by [YtDlpProcessRunner] (persistent warm
  * worker) and [YtDlpJsonParser].
  */
@@ -56,7 +76,10 @@ class YtDlpExtractor(
     private val cookieCacheDir: File? = null,
     private val silentPhotoGalleryResolverProvider: (() -> SilentWebViewPhotoGalleryResolver?)? = null,
     private val tikTokRedirectResolver: TikTokRedirectResolver = defaultTikTokRedirectResolver(),
-    private val tikTokPhotoHtmlFetcher: TikTokPhotoHtmlFetcher = defaultTikTokPhotoHtmlFetcher()
+    private val tikTokPhotoHtmlFetcher: TikTokPhotoHtmlFetcher = defaultTikTokPhotoHtmlFetcher(),
+    private val socialShortLinkResolver: SocialShortLinkResolver = defaultSocialShortLinkResolver(),
+    private val socialPhotoPageFetcher: SocialPhotoPageFetcher = defaultSocialPhotoPageFetcher(),
+    private val extractInfoJsonOverride: (suspend (YtDlpExtractOptions) -> Result<YtDlpWorkerExtractResult>)? = null
 ) : MediaPageExtractor {
 
     /**
@@ -127,16 +150,41 @@ class YtDlpExtractor(
             )
         }
 
+        // Isolated redirect resolution for Pinterest shortlinks (pin.it) and Facebook share links
+        // (fb.watch, /share/r/, /share/v/, /share/p/). Does not touch TikTok, Instagram, or YouTube.
+        var ytDlpTargetUrl = trimmedUrl
+        if (SocialPlatformUrlHelper.isPinterestShortLink(trimmedUrl) ||
+            SocialPlatformUrlHelper.isFacebookShareLink(trimmedUrl)
+        ) {
+            val resolved = try {
+                socialShortLinkResolver.resolveRedirect(trimmedUrl, SOCIAL_REDIRECT_TIMEOUT_MS)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                logPhotoExtractor(
+                    "Social short-link redirect failed: url=$trimmedUrl " +
+                        "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
+                )
+                null
+            }
+            if (!resolved.isNullOrBlank() &&
+                SocialPlatformUrlHelper.isAllowedRedirectTarget(trimmedUrl, resolved)
+            ) {
+                ytDlpTargetUrl = resolved.trim()
+            }
+        }
+
         val options = buildSingleOrPlaylistOptions(
-            url = trimmedUrl,
+            url = ytDlpTargetUrl,
             playlistStart = safeStart,
             playlistEnd = safeEnd,
             headers = headers
-        ).withPlatformCookies(url = trimmedUrl)
+        ).withPlatformCookies(url = ytDlpTargetUrl)
 
         val tPythonStart = System.nanoTime()
         val extractResult = try {
-            processRunner.extractInfoJson(options = options)
+            extractInfoJsonOverride?.invoke(options)
+                ?: processRunner.extractInfoJson(options = options)
         } finally {
             options.cookieFile?.let { file ->
                 runCatching { file.delete() }
@@ -153,6 +201,13 @@ class YtDlpExtractor(
             )
             if (fallbackOutcome != null) {
                 return fallbackOutcome
+            }
+            val socialPhotoOutcome = trySocialPhotoFallback(
+                targetUrl = ytDlpTargetUrl,
+                workerError = workerError
+            )
+            if (socialPhotoOutcome != null) {
+                return socialPhotoOutcome
             }
             return Result.failure(workerError)
         }
@@ -416,6 +471,142 @@ class YtDlpExtractor(
             )
         }
         return null
+    }
+
+    /**
+     * Additive, isolated photo fallback for **Pinterest Image Pins** and **X (Twitter) Photo Tweets**
+     * when `yt-dlp` finds no video formats. Video/GIF tweets continue using `yt-dlp` exclusively.
+     */
+    private suspend fun trySocialPhotoFallback(
+        targetUrl: String,
+        workerError: Throwable
+    ): Result<ExtractedPage>? {
+        val execErr = workerError as? YtDlpExecutionException
+        val rawMsg = buildString {
+            append(execErr?.stderr.orEmpty())
+            append('\n')
+            append(workerError.message.orEmpty())
+        }
+        if (!isSocialPhotoFallbackEligible(rawMsg)) {
+            return null
+        }
+
+        return when {
+            SocialPlatformUrlHelper.isPinterestPinUrl(targetUrl) ->
+                extractPinterestPhotoFallback(targetUrl)
+
+            SocialPlatformUrlHelper.isXStatusUrl(targetUrl) ->
+                extractXPhotoFallback(targetUrl)
+
+            else -> null
+        }
+    }
+
+    private suspend fun extractPinterestPhotoFallback(pinUrl: String): Result<ExtractedPage>? {
+        val desktopUa = BrowserUserAgentProvider.getDesktopUserAgent()
+        val reqHeaders = linkedMapOf(
+            "User-Agent" to desktopUa,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "https://www.pinterest.com/"
+        )
+        val fetched = try {
+            socialPhotoPageFetcher.fetchText(pinUrl, reqHeaders, SOCIAL_HTTP_TIMEOUT_MS)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            logPhotoExtractor(
+                "Pinterest photo fallback HTTP failed: url=$pinUrl " +
+                    "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
+            )
+            null
+        } ?: return null
+
+        val (finalUrl, html) = fetched
+        val mediaHeaders = linkedMapOf(
+            "User-Agent" to desktopUa,
+            "Referer" to "https://www.pinterest.com/"
+        )
+        val gallery = PhotoGalleryHtmlParser.parsePinterestPinPhotoFromHtml(
+            html = html,
+            pageUrl = finalUrl.ifBlank { pinUrl },
+            headers = mediaHeaders
+        ) ?: return null
+
+        logPhotoExtractor(
+            "Pinterest photo fallback succeeded: resolvedUrl=${gallery.webpageUrl} " +
+                "slideCount=${gallery.items.size} id=${gallery.id}"
+        )
+        return Result.success(ExtractedPage.PhotoGallery(gallery))
+    }
+
+    private suspend fun extractXPhotoFallback(tweetUrl: String): Result<ExtractedPage>? {
+        val tweetId = SocialPlatformUrlHelper.extractXTweetId(tweetUrl) ?: return null
+        val desktopUa = BrowserUserAgentProvider.getDesktopUserAgent()
+        val mediaHeaders = linkedMapOf(
+            "User-Agent" to desktopUa,
+            "Referer" to "https://x.com/"
+        )
+
+        // 1. Lightweight X syndication JSON (fast, public photo tweets without login)
+        val syndicationUrl = SocialPlatformUrlHelper.buildXSyndicationTweetUrl(tweetId)
+        val jsonHeaders = linkedMapOf(
+            "User-Agent" to desktopUa,
+            "Accept" to "application/json,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "https://platform.twitter.com/"
+        )
+        val syndicationFetched = try {
+            socialPhotoPageFetcher.fetchText(syndicationUrl, jsonHeaders, SOCIAL_HTTP_TIMEOUT_MS)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            logPhotoExtractor(
+                "X syndication fallback HTTP failed: tweetId=$tweetId " +
+                    "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
+            )
+            null
+        }
+        if (syndicationFetched != null) {
+            val gallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromJson(
+                jsonText = syndicationFetched.second,
+                pageUrl = tweetUrl,
+                headers = mediaHeaders
+            )
+            if (gallery != null && gallery.items.isNotEmpty()) {
+                logPhotoExtractor(
+                    "X photo syndication fallback succeeded: tweetId=$tweetId " +
+                        "slideCount=${gallery.items.size}"
+                )
+                return Result.success(ExtractedPage.PhotoGallery(gallery))
+            }
+        }
+
+        // 2. Fallback HTML scrape (meta og:image / pbs.twimg.com/media/...)
+        val htmlHeaders = linkedMapOf(
+            "User-Agent" to desktopUa,
+            "Accept" to "text/html,application/xhtml+xml,*/*;q=0.8",
+            "Accept-Language" to "en-US,en;q=0.9",
+            "Referer" to "https://x.com/"
+        )
+        val htmlFetched = try {
+            socialPhotoPageFetcher.fetchText(tweetUrl, htmlHeaders, SOCIAL_HTTP_TIMEOUT_MS)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+
+        val htmlGallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromHtml(
+            html = htmlFetched.second,
+            pageUrl = htmlFetched.first.ifBlank { tweetUrl },
+            headers = mediaHeaders
+        ) ?: return null
+
+        logPhotoExtractor(
+            "X photo HTML fallback succeeded: tweetId=$tweetId slideCount=${htmlGallery.items.size}"
+        )
+        return Result.success(ExtractedPage.PhotoGallery(htmlGallery))
     }
 
     /**
@@ -714,6 +905,119 @@ class YtDlpExtractor(
                     } finally {
                         runCatching { conn.disconnect() }
                     }
+                }
+            }
+
+        internal const val SOCIAL_REDIRECT_TIMEOUT_MS = 4_000L
+        internal const val SOCIAL_HTTP_TIMEOUT_MS = 6_000L
+        private const val SOCIAL_PAGE_MAX_BYTES = 2 * 1024 * 1024
+
+        /**
+         * Returns `true` when `yt-dlp` failed because the Pinterest Pin or X Tweet contains no
+         * video formats (as opposed to private/login/rate-limit/network failures).
+         */
+        internal fun isSocialPhotoFallbackEligible(rawError: String): Boolean {
+            val lower = rawError.lowercase(Locale.ROOT)
+            if (lower.isBlank()) return false
+            if (lower.contains("login") ||
+                lower.contains("log in") ||
+                lower.contains("sign in") ||
+                lower.contains("private") ||
+                lower.contains("protected") ||
+                lower.contains("nsfw") ||
+                lower.contains("sensitive") ||
+                lower.contains("rate limit") ||
+                lower.contains("rate-limit") ||
+                lower.contains("429") ||
+                lower.contains("guest token") ||
+                lower.contains("timed out") ||
+                lower.contains("timeout")
+            ) {
+                return false
+            }
+            return lower.contains("no video formats found") ||
+                lower.contains("no video could be found") ||
+                lower.contains("there is no video") ||
+                lower.contains("unsupported url") ||
+                lower.contains("no downloadable")
+        }
+
+        internal fun defaultSocialShortLinkResolver(): SocialShortLinkResolver =
+            SocialShortLinkResolver { startUrl, timeoutMs ->
+                withContext(Dispatchers.IO) {
+                    val perHopTimeout = timeoutMs.coerceIn(1_000L, 6_000L).toInt()
+                    val desktopUa = BrowserUserAgentProvider.getDesktopUserAgent()
+                    var currentUrl = startUrl.trim()
+                    if (!SocialPlatformUrlHelper.resolveAndValidatePublicUrl(currentUrl)) {
+                        return@withContext null
+                    }
+                    repeat(MAX_REDIRECT_HOPS) {
+                        val nextUrl = probeSingleRedirectHop(
+                            url = currentUrl,
+                            userAgent = desktopUa,
+                            timeoutMs = perHopTimeout
+                        ) ?: return@withContext currentUrl
+                        if (!SocialPlatformUrlHelper.isAllowedRedirectTarget(startUrl, nextUrl) ||
+                            !SocialPlatformUrlHelper.resolveAndValidatePublicUrl(nextUrl)
+                        ) {
+                            return@withContext currentUrl
+                        }
+                        currentUrl = nextUrl
+                    }
+                    currentUrl
+                }
+            }
+
+        internal fun defaultSocialPhotoPageFetcher(): SocialPhotoPageFetcher =
+            SocialPhotoPageFetcher { targetUrl, headers, timeoutMs ->
+                withContext(Dispatchers.IO) {
+                    val timeout = timeoutMs.coerceIn(1_500L, 10_000L).toInt()
+                    var currentUrl = targetUrl.trim()
+                    repeat(MAX_REDIRECT_HOPS + 1) {
+                        if (!SocialPlatformUrlHelper.resolveAndValidatePublicUrl(currentUrl)) {
+                            return@withContext null
+                        }
+                        val conn = (URL(currentUrl).openConnection() as? HttpURLConnection)
+                            ?: return@withContext null
+                        var nextRedirect: String? = null
+                        try {
+                            conn.instanceFollowRedirects = false
+                            conn.requestMethod = "GET"
+                            conn.connectTimeout = timeout
+                            conn.readTimeout = timeout
+                            for ((k, v) in headers) {
+                                conn.setRequestProperty(k, v)
+                            }
+                            val code = conn.responseCode
+                            if (code in 300..399) {
+                                val location = conn.getHeaderField("Location")?.trim()
+                                if (location.isNullOrBlank()) return@withContext null
+                                nextRedirect = runCatching { URI(currentUrl).resolve(location).toString() }
+                                    .getOrNull() ?: return@withContext null
+                            } else if (code in 200..299) {
+                                val finalUrl = conn.url?.toString()?.takeIf { it.isNotBlank() } ?: currentUrl
+                                val body = conn.inputStream.use { input ->
+                                    val out = ByteArrayOutputStream()
+                                    val buf = ByteArray(16 * 1024)
+                                    var total = 0
+                                    while (total < SOCIAL_PAGE_MAX_BYTES) {
+                                        val read = input.read(buf, 0, minOf(buf.size, SOCIAL_PAGE_MAX_BYTES - total))
+                                        if (read <= 0) break
+                                        out.write(buf, 0, read)
+                                        total += read
+                                    }
+                                    out.toString(StandardCharsets.UTF_8.name())
+                                }
+                                return@withContext finalUrl to body
+                            } else {
+                                return@withContext null
+                            }
+                        } finally {
+                            runCatching { conn.disconnect() }
+                        }
+                        currentUrl = nextRedirect ?: return@withContext null
+                    }
+                    null
                 }
             }
 

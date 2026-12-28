@@ -45,7 +45,8 @@ object ExtractorUrlRouter {
         "bilibili.com",
         "b23.tv",
         "twitch.tv",
-        "soundcloud.com"
+        "soundcloud.com",
+        "pin.it"
     )
 
     private val DIRECT_FILE_EXTENSIONS = setOf(
@@ -131,12 +132,47 @@ object ExtractorUrlRouter {
 
     private fun isSupportedPlatformHost(host: String): Boolean {
         if (host.isEmpty()) return false
+        if (isPinterestHost(host)) return true
         for (domain in SUPPORTED_PLATFORM_DOMAINS) {
             if (host == domain || host.endsWith(".$domain")) {
                 return true
             }
         }
         return false
+    }
+
+    /**
+     * Matches `pinterest.com`, regional ccTLDs (`pinterest.co.uk`, `pinterest.de`, `pinterest.jp`,
+     * `pinterest.com.au`, `id.pinterest.com`, etc.), and `pin.it` shortlinks, while rejecting
+     * lookalike hosts such as `pinterest.evil.com` or `not-pinterest.com`.
+     */
+    internal fun isPinterestHost(host: String): Boolean {
+        val clean = host.trim().trimEnd('.').lowercase(Locale.ROOT)
+        if (clean.isEmpty()) return false
+        if (clean == "pin.it" || clean == "www.pin.it") return true
+        val labels = clean.split('.')
+        if (labels.size < 2 || labels.size > 4) return false
+        val pinterestIdx = labels.indexOfFirst { it == "pinterest" }
+        if (pinterestIdx !in 0..1 || pinterestIdx == labels.lastIndex) return false
+        if (pinterestIdx == 1) {
+            val sub = labels[0]
+            if (sub.isEmpty() || sub.length > 8 || !sub.all { it in 'a'..'z' || it in '0'..'9' }) {
+                return false
+            }
+        }
+        val tldParts = labels.subList(pinterestIdx + 1, labels.size)
+        return when (tldParts.size) {
+            1 -> {
+                val tld = tldParts[0]
+                tld == "com" || (tld.length == 2 && tld.all { it in 'a'..'z' })
+            }
+            2 -> {
+                val sld = tldParts[0]
+                val cc = tldParts[1]
+                (sld == "co" || sld == "com") && cc.length == 2 && cc.all { it in 'a'..'z' }
+            }
+            else -> false
+        }
     }
 
     /**
