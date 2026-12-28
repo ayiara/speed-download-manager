@@ -19,12 +19,11 @@ Pengelola unduhan (*download manager*) dan peramban media bawaan (*built-in brow
 
 ---
 
-## Yang Baru di v1.3.1
+## Yang Baru di v1.3.2
 
-- **Integritas Mesin Unduhan & Keandalan Latar Belakang:** Menambahkan validasi lanjutkan (*resume*) berbasis `ETag`/`Last-Modified` (skema Room v10) dan verifikasi ketat `Content-Range` agar file hasil unduhan tidak pernah rusak; memperkokoh siklus hidup *Foreground Service*, *WakeLock* CPU/Wi-Fi terukur, penjadwalan unduhan WorkManager, serta pembatalan coroutine yang aman.
-- **Penguatan Keamanan & Pembaruan Dalam Aplikasi:** Mengenkripsi kata sandi proxy tersimpan dengan Android Keystore **AES-256-GCM**, memperketat konfigurasi cadangan & keamanan jaringan, menambahkan verifikasi **checksum SHA-256 + sertifikat penanda tangan APK** pada *In-App Update*, serta mengamankan proxy lokal DoH dengan perlindungan SSRF/IP privat dan batas konkurensi.
-- **Optimasi Memori, Performa & Tampilan AMOLED:** Menambahkan *WebView pool* berbasis LRU agar penggunaan RAM tetap hemat saat membuka banyak tab, menghilangkan proses IO yang memblokir di *Service Worker* dan ekstraktor video, memakai koleksi state Compose yang sadar siklus hidup (*lifecycle-aware*), serta menyempurnakan kontras **Dark AMOLED** murni.
-- **Bahasa Lebih Ramah & Alur Pengguna Baru:** Menyelesaikan penyempurnaan copywriting Bahasa Indonesia & Inggris agar mudah dipahami pengguna awam, menambahkan **Panduan Cepat 3 Langkah** minimalis di layar Unduhan kosong, perbaikan *false-positive* AdBlocker pada tombol unduh APK, serta memperluas cakupan tes otomatis hingga **427 unit test**.
+- **Unduhan Video TikTok 1-Klik:** Penyerahan sesi dan header terpadu antara ekstraktor bawaan dan mesin unduhan SDM, dipadukan dengan *fallback* otomatis secara senyap sehingga video TikTok dapat diunduh langsung dalam satu ketukan tanpa memaksa pindah ke Speed Browser.
+- **Pengunduh Foto/Slideshow TikTok & Foto/Karosel Campuran Instagram:** Pemilih galeri multi-slide bawaan untuk postingan **TikTok Photo Mode** dan foto maupun karosel campuran foto + video **Instagram**, lengkap dengan pilih massal, penamaan file bernomor rapi, serta unduhan audio latar TikTok (MP3) opsional.
+- **UI Ekstraktor Adaptif & Pembersih Pesan Galat Global (ID & EN):** Judul, ikon, lencana jumlah item, status memuat/galat, dan notifikasi yang otomatis menyesuaikan konteks **Foto**, **Media**, atau **Video**—didukung pembersih pesan galat `yt-dlp` global yang mengganti galat teknis/CLI mentah dengan panduan Bahasa Indonesia & Inggris yang mudah dipahami serta **474 unit test otomatis**.
 
 ---
 
@@ -34,8 +33,9 @@ Pengelola unduhan (*download manager*) dan peramban media bawaan (*built-in brow
   - Mesin **Zero-Merge Direct Positional Write** dengan pembagian segmen dinamis (*work-stealing*) di banyak koneksi paralel, validasi integritas lanjutkan `ETag`/`Last-Modified`, jeda/lanjutkan otomatis, **Kategorisasi Otomatis**, dan **Unduh Massal**.
   - Dilengkapi **DNS Pribadi (DoH)** dengan perlindungan SSRF, **Proxy & Header Kustom** (kredensial terenkripsi Android Keystore **AES-256-GCM**), pembatas kecepatan global, jadwal unduhan via WorkManager, mode khusus Wi-Fi, dan perlindungan baterai lemah.
   - Dukungan folder unduhan kustom **Storage Access Framework (SAF)** serta verifikasi checksum SHA-256/MD5 bawaan.
-- **Pengunduh Video Bawaan (1.000+ Situs)**
-  - Didukung oleh **`yt-dlp`** dengan runtime Python & QuickJS-NG 16KB-aligned tertanam, *warm worker caching*, perutean tautan pintar, pemilihan massal playlist, sinkronisasi cookie TikTok, dan penggabungan video HD + audio MP4 secara lokal lewat `MediaMuxer`.
+- **Pengunduh Video, Foto & Karosel Bawaan (1.000+ Situs)**
+  - Didukung oleh **`yt-dlp`** dengan runtime Python & QuickJS-NG 16KB-aligned tertanam, *warm worker caching*, perutean tautan pintar, pemilihan massal playlist, unduhan TikTok 1-klik (penyerahan sesi terpadu + *fallback* senyap otomatis), serta penggabungan video HD + audio MP4 secara lokal lewat `MediaMuxer`.
+  - Pemilih galeri multi-slide bawaan untuk slideshow **TikTok Photo Mode** dan foto atau karosel campuran foto + video **Instagram**, lengkap dengan pilih massal, penamaan file bernomor, audio latar TikTok (MP3) opsional, UI ekstraktor adaptif Foto/Media/Video, dan pesan galat ramah pengguna.
 - **Pengunduh HLS, MPEG-DASH & Subtitel**
   - **In-Process Media3 Turbo Remux** untuk video streaming HLS (`.m3u8`) dan MPEG-DASH (`.mpd`) dengan pilihan kualitas, penggabungan trek video + audio ke MP4, dekripsi AES-128, *backoff* adaptif HTTP 429, dan *Smart Trim*.
   - Penangkap **Subtitel** serta konversi otomatis `.vtt -> .srt` bersamaan dengan unduhan media.

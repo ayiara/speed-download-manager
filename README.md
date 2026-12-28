@@ -33,8 +33,9 @@ A fast, modern, open-source Android download manager and built-in media browser 
   - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, `ETag`/`Last-Modified` resume integrity validation, automatic pause/resume, **Auto-Categorize**, and **Batch Download**.
   - Built-in **Private DNS (DoH)** with SSRF protection, **Custom Proxy & Headers** (credentials encrypted with Android Keystore **AES-256-GCM**), global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
   - **Storage Access Framework (SAF)** custom download folder support and built-in SHA-256/MD5 checksum verification.
-- **Built-in Video Downloader (1,000+ Sites)**
-  - Powered by **`yt-dlp`** with an embedded 16KB-aligned Python & QuickJS-NG runtime, warm worker caching, smart link routing, playlist batch selection, TikTok cookie sync, and native `MediaMuxer` paired HD video + audio MP4 merging.
+- **Built-in Video, Photo & Carousel Downloader (1,000+ Sites)**
+  - Powered by **`yt-dlp`** with an embedded 16KB-aligned Python & QuickJS-NG runtime, warm worker caching, smart link routing, playlist batch selection, 1-click TikTok downloads (unified session handoff + automatic silent fallback), and native `MediaMuxer` paired HD video + audio MP4 merging.
+  - Native multi-slide gallery picker for **TikTok Photo Mode** slideshows and **Instagram** photo or mixed photo + video carousels, complete with batch selection, numbered filenames, optional TikTok background audio (MP3), context-aware Photo/Media/Video UI, and plain-language error sanitization.
 - **HLS, MPEG-DASH & Subtitle Downloader**
   - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, adaptive HTTP 429 backoff, and Smart Trim.
   - **Subtitle** grabber and automatic `.vtt -> .srt` converter alongside media downloads.
