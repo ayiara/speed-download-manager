@@ -1,5 +1,9 @@
 # Speed Download Manager
 
+<p>
+  <strong>🇬🇧 English</strong> · <a href="README.id.md">🇮🇩 Bahasa Indonesia</a>
+</p>
+
 A fast, modern, open-source Android download manager and built-in media browser crafted with **Kotlin** and **Jetpack Compose (Material 3)**. Designed for high-throughput multi-threaded downloads, HLS/MPEG-DASH video & audio capture, remote ZIP inspection, and a clean ad-free browsing experience.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -8,6 +12,10 @@ A fast, modern, open-source Android download manager and built-in media browser 
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![GitHub Release](https://img.shields.io/github/v/release/ayiara/speed-download-manager?label=Release)](https://github.com/ayiara/speed-download-manager/releases)
 [![Android CI](https://github.com/ayiara/speed-download-manager/actions/workflows/android.yml/badge.svg)](https://github.com/ayiara/speed-download-manager/actions/workflows/android.yml)
+
+<p align="center">
+  <img src="docs/screenshots/showcase-hero.png" width="100%" alt="Speed Download Manager — Dark AMOLED Showcase" />
+</p>
 
 ---
 
@@ -22,9 +30,11 @@ A fast, modern, open-source Android download manager and built-in media browser 
 ## Key Features
 
 - **High-Speed Multi-Thread Engine**
-  - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, automatic pause/resume, **Auto-Categorize**, and **Batch URL Import**.
-  - Built-in **DNS-over-HTTPS (DoH)**, **Custom Proxy & Headers** configuration, global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
+  - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, `ETag`/`Last-Modified` resume integrity validation, automatic pause/resume, **Auto-Categorize**, and **Batch Download**.
+  - Built-in **Private DNS (DoH)** with SSRF protection, **Custom Proxy & Headers** (credentials encrypted with Android Keystore **AES-256-GCM**), global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
   - **Storage Access Framework (SAF)** custom download folder support and built-in SHA-256/MD5 checksum verification.
+- **Built-in Video Downloader (1,000+ Sites)**
+  - Powered by **`yt-dlp`** with an embedded 16KB-aligned Python & QuickJS-NG runtime, warm worker caching, smart link routing, playlist batch selection, TikTok cookie sync, and native `MediaMuxer` paired HD video + audio MP4 merging.
 - **HLS, MPEG-DASH & Subtitle Downloader**
   - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, adaptive HTTP 429 backoff, and Smart Trim.
   - **Subtitle** grabber and automatic `.vtt -> .srt` converter alongside media downloads.
@@ -32,20 +42,25 @@ A fast, modern, open-source Android download manager and built-in media browser 
   - Inspect directory listings and extract individual files from remote ZIP/ZIP64 archives over HTTP Range requests without downloading the entire archive.
 - **Built-in Speed Browser**
   - 4-layer AdBlocker with **Custom AdBlock** rules, updatable **AdGuard DNS / OISD Small** filter lists, **ServiceWorkerControllerCompat** interception, cross-origin anti-popunder, overlay defuser, and 1st-tap link recovery.
-  - Chrome/Firefox-style **2-column Visual Tab Switcher** with page thumbnails, Normal vs Private tab separation, tab search, swipe-to-close, and drag-and-drop reordering.
-  - Upgraded **iframe Media Grabber** (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, subtitles, HLS & MPEG-DASH streams), Multi-Profile Private Mode, aligned native WebView headers/hints, and one-tap **Smart Re-Auth**.
+  - Chrome/Firefox-style **2-column Visual Tab Switcher** with page thumbnails, Normal vs Private tab separation, LRU-bounded WebView memory pool, tab search, swipe-to-close, and drag-and-drop reordering.
+  - Upgraded **iframe Media Grabber** (`ISO`, `ZIP`, `APK`, `PDF`, audio, video, subtitles, HLS & MPEG-DASH streams), Multi-Profile Private Mode, aligned native WebView headers/hints, and one-tap **Auto-refresh** (Smart Re-Auth).
 - **Modern Android Experience**
-  - Material 3 design with Light, Dark, and **AMOLED Black** themes, floating **`3 + 1` bottom navigation dock**, theme-aware **About** screen, and Predictive Back gestures.
-  - System **Share Sheet** integration for instant link capture, **JSON Backup/Restore** for settings and bookmarks, and full English & Indonesian localization.
-  - Built-in **In-App Update** via GitHub Releases with release notes and direct APK download.
+  - Material 3 design with Light, Dark, and **AMOLED Black** themes, floating **`3 + 1` bottom navigation dock**, 3-step Quick-Start Guide, theme-aware **About** screen, and Predictive Back gestures.
+  - System **Share Sheet** integration for instant link capture, **Backup/Restore** for settings and bookmarks, and plain-language English & Indonesian localization.
+  - Built-in **In-App Update** via GitHub Releases with Markdown release notes, direct APK download, and **SHA-256 + signing certificate verification**.
 
 ---
 
 ## Screenshots
 
-| Downloads | Speed Browser | Media & File Grabber |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/downloads.jpg" width="240" alt="Downloads" /> | <img src="docs/screenshots/browser.jpg" width="240" alt="Speed Browser" /> | <img src="docs/screenshots/media-grabber.jpg" width="240" alt="Media & File Grabber" /> |
+<p align="center">
+  <img src="docs/screenshots/showcase-downloads.png" width="31%" alt="Blazing Downloads — Multi-Thread Engine" />
+  &nbsp;
+  <img src="docs/screenshots/showcase-browser.png" width="31%" alt="Speed Browser — Ad-Free Browsing" />
+  &nbsp;
+  <img src="docs/screenshots/showcase-media-grabber.png" width="31%" alt="Media & Video Grabber — Auto Media Sniffer" />
+</p>
+
 ---
 
 ## Tech Stack & Requirements
