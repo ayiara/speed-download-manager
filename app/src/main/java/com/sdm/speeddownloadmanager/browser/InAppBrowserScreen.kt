@@ -136,7 +136,9 @@ import com.sdm.speeddownloadmanager.browser.grabber.ProbeRequestContext
 import com.sdm.speeddownloadmanager.browser.sw.SpeedBrowserServiceWorkerManager
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
 import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 import com.sdm.speeddownloadmanager.ui.PrefilledDownloadRequest
 import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -216,6 +218,92 @@ fun InAppBrowserScreen(
     val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
     val tabUserAgentByTab = remember { ConcurrentHashMap<String, String>() }
     val temporarilyAllowedUrlByTab = remember { ConcurrentHashMap<String, String>() }
+
+    // Auto-apply freshly sniffed MP4 candidates in Link Refresh (Smart Re-Auth) mode so
+    // the download resumes immediately without requiring a second manual tap in the sheet.
+    var lastAutoCapturedReAuthKey by remember(reAuthTarget?.taskId, reAuthTarget?.startedAtMs) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(
+        reAuthTarget?.taskId,
+        reAuthTarget?.startedAtMs,
+        activeTab.detectedLinks
+    ) {
+        val target = reAuthTarget ?: return@LaunchedEffect
+        val candidate = TikTokMediaCandidate.findAutoCaptureCandidate(
+            sourcePageUrl = target.sourcePageUrl,
+            startedAtMs = target.startedAtMs,
+            detectedLinks = activeTab.detectedLinks
+        ) ?: return@LaunchedEffect
+
+        val captureKey = "${target.taskId}:${target.startedAtMs}:${candidate.url}"
+        if (lastAutoCapturedReAuthKey == captureKey) return@LaunchedEffect
+        lastAutoCapturedReAuthKey = captureKey
+
+        val activeCookieManager = runCatching {
+            if (activeTab.isPrivate &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+            ) {
+                ProfileStore.getInstance()
+                    .getProfile(BrowserViewModel.PRIVATE_PROFILE_NAME)
+                    ?.cookieManager
+            } else {
+                CookieManager.getInstance()
+            }
+        }.getOrNull()
+
+        val effectiveCookie = if (TikTokMediaCandidate.isTikTokHost(target.sourcePageUrl) ||
+            TikTokMediaCandidate.isTikTokHost(candidate.url)
+        ) {
+            val fromTikTokOrigins = activeCookieManager?.let { cm ->
+                YtDlpExtractor.collectTikTokCookies(
+                    reader = { url -> runCatching { cm.getCookie(url) }.getOrNull() },
+                    extraUrl = candidate.url
+                )
+            }.orEmpty()
+            val candidateCookie = candidate.cookie?.trim().orEmpty()
+            when {
+                candidateCookie.isNotEmpty() && fromTikTokOrigins.isNotEmpty() -> {
+                    val merged = LinkedHashMap<String, String>()
+                    for (raw in listOf(candidateCookie, fromTikTokOrigins)) {
+                        for (part in raw.split(';')) {
+                            val trimmed = part.trim()
+                            val eq = trimmed.indexOf('=')
+                            if (eq <= 0) continue
+                            val name = trimmed.substring(0, eq).trim()
+                            val value = trimmed.substring(eq + 1).trim()
+                            if (name.isNotEmpty() && value.isNotEmpty()) {
+                                merged.putIfAbsent(name, value)
+                            }
+                        }
+                    }
+                    merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                }
+                fromTikTokOrigins.isNotEmpty() -> fromTikTokOrigins
+                else -> candidateCookie.takeIf { it.isNotEmpty() }
+            }
+        } else {
+            candidate.cookie?.trim()?.takeIf { it.isNotEmpty() }
+                ?: activeCookieManager?.let { cm ->
+                    runCatching { cm.getCookie(candidate.url) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+                }
+        }
+
+        val effectiveReferer = candidate.referer?.trim()?.takeIf { it.isNotEmpty() }
+            ?: activeTab.url.trim().takeIf { !activeTab.isNewTabPage && it.isNotEmpty() }
+            ?: target.sourcePageUrl
+        val effectiveUserAgent = candidate.userAgent.trim().takeIf { it.isNotEmpty() }
+            ?: tabUserAgentByTab[activeTab.tabId]
+            ?: BrowserUserAgentProvider.getUserAgent(context, activeTab.isDesktopMode)
+
+        viewModel.closeDetectedSheet()
+        currentOnReAuthCaptured(
+            candidate.url,
+            effectiveCookie,
+            effectiveReferer,
+            effectiveUserAgent
+        )
+    }
     val documentStartAntiPopunderController = remember {
         AntiPopunderScript.createWebViewDocumentStartController()
     }

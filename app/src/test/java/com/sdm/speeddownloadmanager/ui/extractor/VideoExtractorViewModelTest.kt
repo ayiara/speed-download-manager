@@ -1,14 +1,18 @@
 package com.sdm.speeddownloadmanager.ui.extractor
 
+import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedFormat
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPage
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedVideo
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorDownloadEnqueuer
 import com.sdm.speeddownloadmanager.engine.extractor.MediaExtractorInstaller
 import com.sdm.speeddownloadmanager.engine.extractor.MediaPageExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
+import com.sdm.speeddownloadmanager.engine.extractor.PhotoGalleryResult
 import com.sdm.speeddownloadmanager.engine.extractor.ResolvedDownloadPlan
+import com.sdm.speeddownloadmanager.engine.extractor.SanitizedExtractorErrorKind
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExecutionException
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import kotlinx.coroutines.CompletableDeferred
@@ -280,7 +284,15 @@ class VideoExtractorViewModelTest {
         val errorPhase = vm.uiState.value.phase as? ExtractorPhase.Error
         assertNotNull(errorPhase)
         assertTrue(errorPhase!!.canOpenInBrowser)
-        assertTrue(errorPhase.message.contains("Unsupported URL"))
+        assertFalse(
+            "Sanitizer must strip raw Unsupported URL from UI state",
+            errorPhase.message.contains("Unsupported URL", ignoreCase = true)
+        )
+        assertEquals(
+            SanitizedExtractorErrorKind.UNSUPPORTED_URL,
+            errorPhase.errorKind
+        )
+        assertFalse("Retry must be hidden for unsupported URLs", errorPhase.showRetry)
 
         // User taps Open in Speed Browser fallback
         vm.requestOpenInSpeedBrowser()
@@ -347,11 +359,32 @@ class VideoExtractorViewModelTest {
     }
 
     @Test
-    fun tiktokPhotoModeUrl_showsFriendlyErrorWithoutSpawningLookup() = runTest(testDispatcher) {
+    fun tiktokPhotoModeUrl_extractsPhotoGalleryReadyWithAllSlidesSelected() = runTest(testDispatcher) {
         val installer = FakeMediaExtractorInstaller(
             YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
         )
-        val extractor = FakeMediaPageExtractor()
+        val gallery = com.sdm.speeddownloadmanager.engine.extractor.PhotoGalleryResult(
+            id = "7345678901234567890",
+            platform = "tiktok",
+            title = "Sunset Trip",
+            author = "creator",
+            webpageUrl = "https://www.tiktok.com/@creator/photo/7345678901234567890",
+            items = listOf(
+                com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem(
+                    id = "s1",
+                    imageUrl = "https://p16-sign.tiktokcdn.com/slide1.jpg",
+                    extension = "jpg"
+                ),
+                com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem(
+                    id = "s2",
+                    imageUrl = "https://p16-sign.tiktokcdn.com/slide2.jpg",
+                    extension = "jpg"
+                )
+            )
+        )
+        val extractor = FakeMediaPageExtractor().apply {
+            nextPageResult = Result.success(ExtractedPage.PhotoGallery(gallery))
+        }
         val vm = VideoExtractorViewModel(
             installer = installer,
             extractor = extractor,
@@ -364,37 +397,16 @@ class VideoExtractorViewModelTest {
 
         assertTrue(vm.uiState.value.isVisible)
         val phase = vm.uiState.value.phase
-        assertTrue("Expected Error phase, got $phase", phase is ExtractorPhase.Error)
-        phase as ExtractorPhase.Error
-        assertTrue("Photo mode must be flagged", phase.isTikTokPhotoMode)
-        assertTrue("Browser fallback must remain available", phase.canOpenInBrowser)
-        assertTrue(
-            "Photo mode must not spam yt-dlp with a doomed lookup",
-            extractor.extractPageCalls.isEmpty()
-        )
+        assertTrue("Expected PhotoGalleryReady phase, got $phase", phase is ExtractorPhase.PhotoGalleryReady)
+        phase as ExtractorPhase.PhotoGalleryReady
+        assertEquals(2, phase.gallery.items.size)
+        assertEquals(2, phase.selectedCount)
+        assertTrue(phase.allSelected)
+        assertEquals(1, extractor.extractPageCalls.size)
     }
 
     @Test
-    fun tiktokSlideUrl_alsoTriggersPhotoModeError() = runTest(testDispatcher) {
-        val vm = VideoExtractorViewModel(
-            installer = FakeMediaExtractorInstaller(
-                YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
-            ),
-            extractor = FakeMediaPageExtractor(),
-            enqueuer = FakeDownloadEnqueuer(),
-            isAbiSupportedProvider = { true }
-        )
-
-        vm.openForUrl("https://www.tiktok.com/@creator/slide/7345678901234567890")
-        advanceUntilIdle()
-
-        val phase = vm.uiState.value.phase as ExtractorPhase.Error
-        assertTrue(phase.isTikTokPhotoMode)
-        assertTrue(phase.canOpenInBrowser)
-    }
-
-    @Test
-    fun tiktokShortLinkRedirectingToPhotoPath_replacesRawUnsupportedUrlMessage() = runTest(testDispatcher) {
+    fun tiktokShortLinkUnsupportedUrlFailure_sanitizesRawMessageAndHidesRetry() = runTest(testDispatcher) {
         val extractor = FakeMediaPageExtractor().apply {
             nextPageResult = Result.failure(
                 YtDlpExecutionException(
@@ -414,12 +426,16 @@ class VideoExtractorViewModelTest {
             isAbiSupportedProvider = { true }
         )
 
-        vm.openForUrl("https://www.tiktok.com/@creator/photo/7345678901234567890")
+        vm.openForUrl("https://vt.tiktok.com/ZSlLg5DFL/")
         advanceUntilIdle()
 
         val phase = vm.uiState.value.phase as ExtractorPhase.Error
-        assertTrue(phase.isTikTokPhotoMode)
-        assertTrue("Raw message should be replaced by friendly copy", phase.message.isBlank())
+        assertEquals(
+            com.sdm.speeddownloadmanager.engine.extractor.SanitizedExtractorErrorKind.UNSUPPORTED_URL,
+            phase.errorKind
+        )
+        assertFalse("Raw Unsupported URL must never reach UI message", phase.message.contains("Unsupported URL", ignoreCase = true))
+        assertFalse("Retry must be hidden for unsupported URLs", phase.showRetry)
         assertTrue(phase.canOpenInBrowser)
     }
 
@@ -475,6 +491,192 @@ class VideoExtractorViewModelTest {
         )
         vmReady.prewarmWorker()
         assertEquals(1, extractor3.prewarmCalls)
+    }
+
+    @Test
+    fun classifyMediaHint_mapsPhotoVideoAndAmbiguousUrlsAccurately() {
+        // Explicit photo URLs -> PHOTO
+        assertEquals(
+            ExtractorMediaHint.PHOTO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.tiktok.com/@creator/photo/741234567890")
+        )
+        assertEquals(
+            ExtractorMediaHint.PHOTO,
+            VideoExtractorViewModel.classifyMediaHint("https://m.tiktok.com/@creator/slide/741234567890?is_from_webapp=1")
+        )
+
+        // Explicit video-only URLs -> VIDEO
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://youtu.be/dQw4w9WgXcQ")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.tiktok.com/@creator/video/741234567890")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.instagram.com/reel/C8xyz999/")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.instagram.com/reels/C8xyz999/")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://vimeo.com/123456789")
+        )
+        assertEquals(
+            ExtractorMediaHint.VIDEO,
+            VideoExtractorViewModel.classifyMediaHint("https://www.twitch.tv/videos/987654321")
+        )
+
+        // Ambiguous / mixed-capable URLs -> MEDIA
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("https://www.instagram.com/p/C8abc123/?igsh=xyz")
+        )
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("https://www.instagram.com/creator/p/C8abc123/")
+        )
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("https://vt.tiktok.com/ZSYabc123/")
+        )
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("https://vm.tiktok.com/ZMYabc123/")
+        )
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("https://x.com/user/status/123456789")
+        )
+        assertEquals(
+            ExtractorMediaHint.MEDIA,
+            VideoExtractorViewModel.classifyMediaHint("")
+        )
+    }
+
+    @Test
+    fun openForUrl_exposesContextAwareMediaHintDuringLookupAndError() = runTest(testDispatcher) {
+        val installer = FakeMediaExtractorInstaller(
+            YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+        )
+        val lookupGate = CompletableDeferred<Unit>()
+        val extractor = FakeMediaPageExtractor().apply {
+            pageHandler = { _, _, _ ->
+                lookupGate.await()
+                Result.failure(RuntimeException("unexpected failure"))
+            }
+        }
+        val vm = VideoExtractorViewModel(
+            installer = installer,
+            extractor = extractor,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+
+        vm.openForUrl("https://www.instagram.com/p/C8carousel/")
+        assertEquals(ExtractorMediaHint.MEDIA, vm.uiState.value.mediaHint)
+        assertEquals(ExtractorMediaHint.MEDIA, resolveEffectiveMediaHint(vm.uiState.value))
+        assertEquals(
+            R.string.extractor_media_sheet_title,
+            resolveExtractorHeaderTitleRes(resolveEffectiveMediaHint(vm.uiState.value))
+        )
+        assertEquals(
+            R.string.extractor_lookup_media_title to R.string.extractor_lookup_media_subtitle,
+            resolveLookingUpCopyRes(resolveEffectiveMediaHint(vm.uiState.value))
+        )
+
+        lookupGate.complete(Unit)
+        advanceUntilIdle()
+
+        val errorPhase = vm.uiState.value.phase as ExtractorPhase.Error
+        assertEquals(SanitizedExtractorErrorKind.GENERIC, errorPhase.errorKind)
+        assertEquals(
+            R.string.extractor_error_generic_title,
+            resolveExtractorErrorTitleRes(errorPhase, resolveEffectiveMediaHint(vm.uiState.value))
+        )
+    }
+
+    @Test
+    fun mixedCarouselGallery_usesMediaHeaderBadgeAndItemToastFlag() = runTest(testDispatcher) {
+        val installer = FakeMediaExtractorInstaller(
+            YtDlpInstallState.Ready(version = "2026.03.17", installedAtEpochMs = 1_000L)
+        )
+        val mixedGallery = PhotoGalleryResult(
+            id = "ig_mixed_1",
+            platform = "instagram",
+            title = "Weekend Trip",
+            author = "traveler",
+            webpageUrl = "https://www.instagram.com/p/C8mixed123/",
+            items = listOf(
+                ExtractedPhotoItem(
+                    id = "slide_1",
+                    imageUrl = "https://cdn.example/photo1.jpg",
+                    extension = "jpg",
+                    isVideo = false
+                ),
+                ExtractedPhotoItem(
+                    id = "slide_2",
+                    imageUrl = "https://cdn.example/clip2.mp4",
+                    thumbnailUrl = "https://cdn.example/clip2_thumb.jpg",
+                    extension = "mp4",
+                    isVideo = true
+                )
+            )
+        )
+        val extractor = FakeMediaPageExtractor().apply {
+            nextPageResult = Result.success(ExtractedPage.PhotoGallery(mixedGallery))
+        }
+        val vm = VideoExtractorViewModel(
+            installer = installer,
+            extractor = extractor,
+            enqueuer = FakeDownloadEnqueuer(),
+            isAbiSupportedProvider = { true }
+        )
+
+        vm.openForUrl(mixedGallery.webpageUrl)
+        advanceUntilIdle()
+
+        val galleryPhase = vm.uiState.value.phase as ExtractorPhase.PhotoGalleryReady
+        assertTrue(galleryPhase.includesVideoSlides)
+        assertEquals(ExtractorMediaHint.MEDIA, resolveEffectiveMediaHint(vm.uiState.value))
+        assertEquals(
+            R.string.extractor_media_sheet_title,
+            resolveExtractorHeaderTitleRes(resolveEffectiveMediaHint(vm.uiState.value))
+        )
+        assertEquals(
+            R.string.extractor_media_count_plural,
+            resolveGalleryCountBadgeRes(galleryPhase)
+        )
+
+        // Enqueue both slides (photo + video) -> includesVideoSlides = true
+        vm.downloadSelectedPhotos(startImmediately = true)
+        advanceUntilIdle()
+
+        val mixedEvent = vm.uiState.value.pendingEvent as VideoExtractorEvent.DownloadEnqueued
+        assertEquals(2, mixedEvent.count)
+        assertTrue(mixedEvent.isPhotoGallery)
+        assertTrue(mixedEvent.includesVideoSlides)
+
+        // Re-open, deselect the video slide -> photo-only selection emits includesVideoSlides = false
+        vm.consumeEvent()
+        vm.openForUrl(mixedGallery.webpageUrl)
+        advanceUntilIdle()
+        vm.togglePhotoItem("slide_2")
+        vm.downloadSelectedPhotos(startImmediately = true)
+        advanceUntilIdle()
+
+        val photoOnlySelectionEvent = vm.uiState.value.pendingEvent as VideoExtractorEvent.DownloadEnqueued
+        assertEquals(1, photoOnlySelectionEvent.count)
+        assertTrue(photoOnlySelectionEvent.isPhotoGallery)
+        assertFalse(photoOnlySelectionEvent.includesVideoSlides)
     }
 
     private fun buildSampleVideo(): ExtractedVideo {

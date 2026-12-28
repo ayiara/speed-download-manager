@@ -14,7 +14,9 @@ sealed interface PairedStreamTaskDescriptor {
         val audioMimeType: String? = null,
         val videoExpectedBytes: Long = -1L,
         val audioExpectedBytes: Long = -1L,
-        val audioHeaders: Map<String, String> = emptyMap()
+        val audioHeaders: Map<String, String> = emptyMap(),
+        val videoFormatId: String? = null,
+        val audioFormatId: String? = null
     ) : PairedStreamTaskDescriptor
 
     data class LazyPlaylistExtract(
@@ -36,6 +38,8 @@ sealed interface PairedStreamTaskDescriptor {
                     audioHeaders.forEach { (k, v) -> hdrs.put(k, v) }
                     put(KEY_AUDIO_HEADERS, hdrs)
                 }
+                videoFormatId?.takeIf { it.isNotBlank() }?.let { put(KEY_VIDEO_FORMAT_ID, it) }
+                audioFormatId?.takeIf { it.isNotBlank() }?.let { put(KEY_AUDIO_FORMAT_ID, it) }
             }
             "$PREFIX_PAIRED$json"
         }
@@ -64,6 +68,8 @@ sealed interface PairedStreamTaskDescriptor {
         private const val KEY_VIDEO_BYTES = "vBytes"
         private const val KEY_AUDIO_BYTES = "aBytes"
         private const val KEY_AUDIO_HEADERS = "aHdr"
+        private const val KEY_VIDEO_FORMAT_ID = "vFmtId"
+        private const val KEY_AUDIO_FORMAT_ID = "aFmtId"
         private const val KEY_PAGE_URL = "pageUrl"
         private const val KEY_PRESET = "preset"
         private const val KEY_HEADERS = "hdr"
@@ -87,7 +93,9 @@ sealed interface PairedStreamTaskDescriptor {
                 audioMimeType = obj.optString(KEY_AUDIO_MIME, "").takeIf { it.isNotBlank() },
                 videoExpectedBytes = obj.optLong(KEY_VIDEO_BYTES, -1L),
                 audioExpectedBytes = obj.optLong(KEY_AUDIO_BYTES, -1L),
-                audioHeaders = parseStringMap(obj.optJSONObject(KEY_AUDIO_HEADERS))
+                audioHeaders = parseStringMap(obj.optJSONObject(KEY_AUDIO_HEADERS)),
+                videoFormatId = obj.optString(KEY_VIDEO_FORMAT_ID, "").takeIf { it.isNotBlank() },
+                audioFormatId = obj.optString(KEY_AUDIO_FORMAT_ID, "").takeIf { it.isNotBlank() }
             )
         }.getOrNull()
 

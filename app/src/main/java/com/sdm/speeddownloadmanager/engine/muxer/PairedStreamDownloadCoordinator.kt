@@ -15,6 +15,8 @@ import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.MultiThreadDownloadEngine
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
 import com.sdm.speeddownloadmanager.engine.StorageSpaceGuard
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -52,7 +54,8 @@ data class StreamSourceSpec(
     val cookie: String? = null,
     val referer: String? = null,
     val userAgent: String? = null,
-    val customHeaders: Map<String, String> = emptyMap()
+    val customHeaders: Map<String, String> = emptyMap(),
+    val sourcePageUrl: String? = null
 )
 
 /**
@@ -65,7 +68,8 @@ data class PairedStreamRequest(
     val audioSpec: StreamSourceSpec,
     val outputBaseFileName: String,
     val targetSubdir: String? = null,
-    val threadCount: Int = 4
+    val threadCount: Int = 4,
+    val sourcePageUrl: String? = null
 )
 
 enum class PairedStreamStage {
@@ -514,25 +518,35 @@ class PairedStreamDownloadCoordinator(
     ): StreamProbe {
         currentCoroutineContext().ensureActive()
 
-        val headReq = Request.Builder()
-            .url(spec.url)
-            .applyStreamHeaders(spec)
-            .head()
-            .build()
+        val isTikTok = (!spec.sourcePageUrl.isNullOrBlank() && YtDlpExtractor.isTikTokHost(spec.sourcePageUrl)) ||
+            TikTokMediaCandidate.isTikTokHost(spec.url)
 
-        runCatching {
-            executeCancellable(sessionClient, headReq) { response ->
-                if (response.isSuccessful) {
-                    val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
-                    val acceptRanges = response.header("Accept-Ranges")
-                    val supportsRange = acceptRanges.equals("bytes", ignoreCase = true)
-                    if (contentLength > 0L) {
-                        return@executeCancellable StreamProbe(contentLength, supportsRange)
+        if (!isTikTok) {
+            val headReq = Request.Builder()
+                .url(spec.url)
+                .applyStreamHeaders(spec)
+                .head()
+                .build()
+
+            runCatching {
+                executeCancellable(sessionClient, headReq) { response ->
+                    if (response.isSuccessful) {
+                        val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                        val acceptRanges = response.header("Accept-Ranges")
+                        val supportsRange = acceptRanges.equals("bytes", ignoreCase = true)
+                        if (contentLength > 0L) {
+                            return@executeCancellable StreamProbe(contentLength, supportsRange)
+                        }
                     }
+                    null
                 }
-                null
-            }
-        }.getOrNull()?.let { return it }
+            }.getOrNull()?.let { return it }
+        } else {
+            YtDlpExtractor.logTikTokDebug(
+                "PairedStreamDownloadCoordinator.probeStream: skipping HEAD for urlHost=${YtDlpExtractor.hostOf(spec.url)} " +
+                    "sourceHost=${YtDlpExtractor.hostOf(spec.sourcePageUrl.orEmpty())}"
+            )
+        }
 
         val rangeReq = Request.Builder()
             .url(spec.url)
@@ -552,7 +566,15 @@ class PairedStreamDownloadCoordinator(
                         val contentLength = response.header("Content-Length")?.toLongOrNull() ?: -1L
                         StreamProbe(totalBytes = contentLength, supportsRange = false)
                     }
-                    else -> StreamProbe(totalBytes = -1L, supportsRange = false)
+                    else -> {
+                        if (isTikTok) {
+                            YtDlpExtractor.logTikTokDebug(
+                                "PairedStreamDownloadCoordinator.probeStream: Range GET HTTP ${response.code} " +
+                                    "urlHost=${YtDlpExtractor.hostOf(spec.url)}"
+                            )
+                        }
+                        StreamProbe(totalBytes = -1L, supportsRange = false)
+                    }
                 }
             }
         }.getOrDefault(StreamProbe(totalBytes = -1L, supportsRange = false))
@@ -594,6 +616,8 @@ class PairedStreamDownloadCoordinator(
             try {
                 executeCancellable(sessionClient, reqBuilder.build()) { response ->
                     val code = response.code
+                    val isTikTok = (!spec.sourcePageUrl.isNullOrBlank() && YtDlpExtractor.isTikTokHost(spec.sourcePageUrl)) ||
+                        TikTokMediaCandidate.isTikTokHost(spec.url)
                     when {
                         code == 206 -> Unit
                         code == 200 -> {
@@ -604,10 +628,23 @@ class PairedStreamDownloadCoordinator(
                             }
                         }
                         code == 403 && sendRange -> {
+                            if (isTikTok) {
+                                YtDlpExtractor.logTikTokDebug(
+                                    "PairedStreamDownloadCoordinator: Range GET HTTP 403 urlHost=${YtDlpExtractor.hostOf(spec.url)}"
+                                )
+                            }
                             throw RangeRequestForbiddenException("HTTP 403 for ranged stream ${spec.url}")
                         }
                         code == 401 || code == 403 || code == 404 || code == 410 -> {
-                            throw NonRetryableDownloadException("HTTP $code for stream ${spec.url}")
+                            if (isTikTok) {
+                                YtDlpExtractor.logTikTokDebug(
+                                    "PairedStreamDownloadCoordinator: stream GET HTTP $code urlHost=${YtDlpExtractor.hostOf(spec.url)}"
+                                )
+                            }
+                            throw NonRetryableDownloadException(
+                                message = "HTTP $code for stream ${spec.url}",
+                                httpStatusCode = code
+                            )
                         }
                         else -> throw IOException("Unexpected HTTP $code for stream ${spec.url}")
                     }

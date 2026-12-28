@@ -1,7 +1,9 @@
 package com.sdm.speeddownloadmanager.ui.extractor
 
+import android.content.res.Resources
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -32,6 +34,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -48,7 +53,9 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -87,6 +94,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -94,8 +102,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
+import com.sdm.speeddownloadmanager.engine.extractor.SanitizedExtractorErrorKind
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpErrorSanitizer
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -120,6 +131,9 @@ object VideoExtractorTestTags {
     const val PLAYLIST_SELECT_ALL = "extractor_playlist_select_all"
     const val PLAYLIST_LOAD_MORE = "extractor_playlist_load_more"
     const val PLAYLIST_DOWNLOAD_SELECTED = "extractor_playlist_download_selected"
+    const val PHOTO_GALLERY_GRID = "extractor_photo_gallery_grid"
+    const val PHOTO_DOWNLOAD_SELECTED = "extractor_photo_download_selected"
+    const val PHOTO_DOWNLOAD_AUDIO = "extractor_photo_download_audio"
     const val ERROR_OPEN_BROWSER_BUTTON = "extractor_error_open_browser"
     const val ERROR_RETRY_BUTTON = "extractor_error_retry"
 }
@@ -143,7 +157,12 @@ fun VideoExtractorSheet(
     onDeselectAllPlaylist: () -> Unit,
     onLoadMorePlaylist: () -> Unit,
     onDownloadSelectedPlaylist: () -> Unit,
-    onSaveSelectedPlaylistForLater: () -> Unit
+    onSaveSelectedPlaylistForLater: () -> Unit,
+    onTogglePhotoItem: (String) -> Unit = {},
+    onSelectAllPhotos: () -> Unit = {},
+    onClearPhotoSelection: () -> Unit = {},
+    onDownloadSelectedPhotos: () -> Unit = {},
+    onDownloadGalleryAudio: () -> Unit = {}
 ) {
     if (!uiState.isVisible) return
 
@@ -172,7 +191,12 @@ fun VideoExtractorSheet(
             onDeselectAllPlaylist = onDeselectAllPlaylist,
             onLoadMorePlaylist = onLoadMorePlaylist,
             onDownloadSelectedPlaylist = onDownloadSelectedPlaylist,
-            onSaveSelectedPlaylistForLater = onSaveSelectedPlaylistForLater
+            onSaveSelectedPlaylistForLater = onSaveSelectedPlaylistForLater,
+            onTogglePhotoItem = onTogglePhotoItem,
+            onSelectAllPhotos = onSelectAllPhotos,
+            onClearPhotoSelection = onClearPhotoSelection,
+            onDownloadSelectedPhotos = onDownloadSelectedPhotos,
+            onDownloadGalleryAudio = onDownloadGalleryAudio
         )
     }
 }
@@ -200,9 +224,16 @@ fun VideoExtractorSheetContent(
     onLoadMorePlaylist: () -> Unit,
     onDownloadSelectedPlaylist: () -> Unit,
     onSaveSelectedPlaylistForLater: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTogglePhotoItem: (String) -> Unit = {},
+    onSelectAllPhotos: () -> Unit = {},
+    onClearPhotoSelection: () -> Unit = {},
+    onDownloadSelectedPhotos: () -> Unit = {},
+    onDownloadGalleryAudio: () -> Unit = {}
 ) {
     var showQualityDialog by remember { mutableStateOf(false) }
+    val photoPhase = uiState.phase as? ExtractorPhase.PhotoGalleryReady
+    val effectiveMediaHint = resolveEffectiveMediaHint(uiState)
 
     Column(
         modifier = modifier
@@ -226,7 +257,7 @@ fun VideoExtractorSheetContent(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.SmartDisplay,
+                        imageVector = resolveExtractorHeaderIcon(effectiveMediaHint),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(20.dp)
@@ -235,13 +266,38 @@ fun VideoExtractorSheetContent(
             }
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.extractor_sheet_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(resolveExtractorHeaderTitleRes(effectiveMediaHint)),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (photoPhase != null) {
+                        val totalItems = photoPhase.gallery.items.size
+                        val badgeRes = resolveGalleryCountBadgeRes(photoPhase)
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = if (totalItems == 1) {
+                                    stringResource(badgeRes)
+                                } else {
+                                    stringResource(badgeRes, totalItems)
+                                },
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 if (uiState.sourceUrl.isNotBlank()) {
                     Text(
                         text = uiState.sourceUrl,
@@ -293,6 +349,7 @@ fun VideoExtractorSheetContent(
                 is ExtractorPhase.LookingUp -> {
                     LookingUpSection(
                         url = phase.url,
+                        mediaHint = effectiveMediaHint,
                         onCancel = onCancelLookup
                     )
                 }
@@ -322,9 +379,22 @@ fun VideoExtractorSheetContent(
                     )
                 }
 
+                is ExtractorPhase.PhotoGalleryReady -> {
+                    PhotoGalleryReadySection(
+                        phase = phase,
+                        thumbnailClient = thumbnailClient,
+                        onToggleItem = onTogglePhotoItem,
+                        onSelectAll = onSelectAllPhotos,
+                        onClearSelection = onClearPhotoSelection,
+                        onDownloadSelected = onDownloadSelectedPhotos,
+                        onDownloadAudio = onDownloadGalleryAudio
+                    )
+                }
+
                 is ExtractorPhase.Error -> {
                     ExtractorErrorSection(
                         phase = phase,
+                        mediaHint = effectiveMediaHint,
                         onOpenInSpeedBrowser = onOpenInSpeedBrowser,
                         onRetry = onRetryLookup
                     )
@@ -615,8 +685,10 @@ private fun InstallYtDlpSection(
 @Composable
 private fun LookingUpSection(
     url: String,
+    mediaHint: ExtractorMediaHint,
     onCancel: () -> Unit
 ) {
+    val (titleRes, subtitleRes) = resolveLookingUpCopyRes(mediaHint)
     val shimmerTransition = rememberInfiniteTransition(label = "extractor_shimmer")
     val shimmerAlpha by shimmerTransition.animateFloat(
         initialValue = 0.35f,
@@ -658,12 +730,12 @@ private fun LookingUpSection(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = stringResource(R.string.extractor_lookup_title),
+                            text = stringResource(titleRes),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = stringResource(R.string.extractor_lookup_subtitle),
+                            text = stringResource(subtitleRes),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1386,8 +1458,273 @@ private fun PlaylistItemRow(
 }
 
 @Composable
+private fun PhotoGalleryReadySection(
+    phase: ExtractorPhase.PhotoGalleryReady,
+    thumbnailClient: OkHttpClient?,
+    onToggleItem: (String) -> Unit,
+    onSelectAll: () -> Unit,
+    onClearSelection: () -> Unit,
+    onDownloadSelected: () -> Unit,
+    onDownloadAudio: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Post title / author + Select all / Clear controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                val trimmedTitle = phase.gallery.title.trim()
+                Text(
+                    text = trimmedTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val formattedAuthor = phase.gallery.author
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { if (it.startsWith("@")) it else "@$it" }
+                val showAuthorSubtitle = formattedAuthor != null &&
+                    !formattedAuthor.equals(trimmedTitle, ignoreCase = true) &&
+                    !formattedAuthor.removePrefix("@").equals(trimmedTitle.removePrefix("@"), ignoreCase = true)
+                if (showAuthorSubtitle) {
+                    Text(
+                        text = formattedAuthor,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = if (phase.allSelected) onClearSelection else onSelectAll,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (phase.allSelected) {
+                                R.string.extractor_photo_clear_selection
+                            } else {
+                                R.string.extractor_playlist_select_all
+                            }
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Scrollable 2-column thumbnail grid with selection checkboxes
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .testTag(VideoExtractorTestTags.PHOTO_GALLERY_GRID),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            itemsIndexed(
+                items = phase.gallery.items,
+                key = { _, item -> item.id }
+            ) { index, item ->
+                PhotoGalleryGridCard(
+                    index = index + 1,
+                    item = item,
+                    isSelected = item.id in phase.selectedIds,
+                    headers = phase.gallery.httpHeaders,
+                    thumbnailClient = thumbnailClient,
+                    onClick = { onToggleItem(item.id) }
+                )
+            }
+        }
+
+        phase.enqueueError?.let { err ->
+            Text(
+                text = err,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        // Optional background audio CTA for TikTok Photo Mode slideshows
+        if (phase.gallery.backgroundAudio != null) {
+            OutlinedButton(
+                onClick = onDownloadAudio,
+                enabled = !phase.isEnqueuingAudio && !phase.isEnqueuing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag(VideoExtractorTestTags.PHOTO_DOWNLOAD_AUDIO),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (phase.isEnqueuingAudio) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AudioFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.extractor_photo_download_audio),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Primary CTA: Download selected (N)
+        Button(
+            onClick = onDownloadSelected,
+            enabled = phase.selectedCount > 0 && !phase.isEnqueuing,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag(VideoExtractorTestTags.PHOTO_DOWNLOAD_SELECTED),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            if (phase.isEnqueuing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.extractor_photo_download_selected, phase.selectedCount),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PhotoGalleryGridCard(
+    index: Int,
+    item: ExtractedPhotoItem,
+    isSelected: Boolean,
+    headers: Map<String, String>,
+    thumbnailClient: OkHttpClient?,
+    onClick: () -> Unit
+) {
+    val borderStroke = if (isSelected) {
+        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        SdmTheme.cardBorder
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(0.85f)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = borderStroke
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            AsyncThumbnailImage(
+                url = item.thumbnailUrl ?: item.imageUrl,
+                client = thumbnailClient,
+                headers = headers,
+                isPhotoPlaceholder = !item.isVideo,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            // Slide number badge (top-start)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp),
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.6f)
+            ) {
+                Text(
+                    text = index.toString(),
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+
+            if (item.isVideo) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp),
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.65f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.extractor_photo_slide_video_badge),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // Selection checkbox badge (top-end)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(26.dp),
+                shape = CircleShape,
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color.Black.copy(alpha = 0.45f)
+                },
+                border = if (!isSelected) BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)) else null
+            ) {
+                if (isSelected) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExtractorErrorSection(
     phase: ExtractorPhase.Error,
+    mediaHint: ExtractorMediaHint,
     onOpenInSpeedBrowser: () -> Unit,
     onRetry: () -> Unit
 ) {
@@ -1422,15 +1759,11 @@ private fun ExtractorErrorSection(
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
-                    val titleRes = if (phase.isTikTokPhotoMode) {
-                        R.string.extractor_tiktok_photo_title
-                    } else {
-                        R.string.extractor_error_title
-                    }
+                    val titleRes = resolveExtractorErrorTitleRes(phase, mediaHint)
                     val messageText = if (phase.isTikTokPhotoMode) {
                         stringResource(R.string.extractor_tiktok_photo_desc)
                     } else {
-                        phase.message
+                        stringResource(YtDlpErrorSanitizer.descriptionResFor(phase.errorKind))
                     }
                     Text(
                         text = stringResource(titleRes),
@@ -1461,13 +1794,7 @@ private fun ExtractorErrorSection(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(
-                            if (phase.isTikTokPhotoMode) {
-                                R.string.extractor_tiktok_photo_open_browser
-                            } else {
-                                R.string.extractor_error_open_browser
-                            }
-                        ),
+                        text = stringResource(R.string.extractor_error_open_browser),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1475,7 +1802,7 @@ private fun ExtractorErrorSection(
                 }
             }
 
-            if (!phase.isTikTokPhotoMode) {
+            if (phase.showRetry && !phase.isTikTokPhotoMode) {
                 OutlinedButton(
                     onClick = onRetry,
                     modifier = Modifier
@@ -1711,6 +2038,105 @@ fun presetDisplayName(preset: MediaQualityPreset): String = when (preset) {
     MediaQualityPreset.AUDIO_ONLY -> stringResource(R.string.extractor_quality_audio_only)
 }
 
+internal fun resolveEffectiveMediaHint(uiState: VideoExtractorUiState): ExtractorMediaHint {
+    val fallbackHint = when {
+        uiState.sourceUrl.isNotBlank() -> uiState.mediaHint
+        uiState.phase is ExtractorPhase.LookingUp -> ExtractorMediaHint.fromUrl(uiState.phase.url)
+        uiState.phase is ExtractorPhase.Error -> ExtractorMediaHint.fromUrl(uiState.phase.url)
+        else -> uiState.mediaHint
+    }
+    return when (val phase = uiState.phase) {
+        is ExtractorPhase.PhotoGalleryReady ->
+            if (phase.includesVideoSlides) ExtractorMediaHint.MEDIA else ExtractorMediaHint.PHOTO
+        is ExtractorPhase.SingleVideoReady,
+        is ExtractorPhase.PlaylistReady -> ExtractorMediaHint.VIDEO
+        is ExtractorPhase.Error ->
+            if (phase.isTikTokPhotoMode) ExtractorMediaHint.PHOTO else fallbackHint
+        ExtractorPhase.Idle,
+        ExtractorPhase.UnsupportedAbi,
+        ExtractorPhase.InstallRequired,
+        is ExtractorPhase.LookingUp -> fallbackHint
+    }
+}
+
+@StringRes
+internal fun resolveExtractorHeaderTitleRes(mediaHint: ExtractorMediaHint): Int = when (mediaHint) {
+    ExtractorMediaHint.PHOTO -> R.string.extractor_photo_sheet_title
+    ExtractorMediaHint.MEDIA -> R.string.extractor_media_sheet_title
+    ExtractorMediaHint.VIDEO -> R.string.extractor_sheet_title
+}
+
+internal fun resolveExtractorHeaderIcon(mediaHint: ExtractorMediaHint): ImageVector = when (mediaHint) {
+    ExtractorMediaHint.PHOTO -> Icons.Rounded.PhotoLibrary
+    ExtractorMediaHint.MEDIA -> Icons.Rounded.Download
+    ExtractorMediaHint.VIDEO -> Icons.Rounded.SmartDisplay
+}
+
+internal fun resolveLookingUpCopyRes(mediaHint: ExtractorMediaHint): Pair<Int, Int> = when (mediaHint) {
+    ExtractorMediaHint.PHOTO ->
+        R.string.extractor_lookup_photos_title to R.string.extractor_lookup_photos_subtitle
+    ExtractorMediaHint.MEDIA ->
+        R.string.extractor_lookup_media_title to R.string.extractor_lookup_media_subtitle
+    ExtractorMediaHint.VIDEO ->
+        R.string.extractor_lookup_title to R.string.extractor_lookup_subtitle
+}
+
+@StringRes
+internal fun resolveGalleryCountBadgeRes(phase: ExtractorPhase.PhotoGalleryReady): Int {
+    val count = phase.gallery.items.size
+    return if (phase.includesVideoSlides) {
+        if (count == 1) R.string.extractor_media_count_single else R.string.extractor_media_count_plural
+    } else {
+        if (count == 1) R.string.extractor_photo_count_single else R.string.extractor_photo_count_plural
+    }
+}
+
+@StringRes
+internal fun resolveExtractorErrorTitleRes(
+    phase: ExtractorPhase.Error,
+    mediaHint: ExtractorMediaHint
+): Int {
+    if (phase.isTikTokPhotoMode) {
+        return R.string.extractor_tiktok_photo_title
+    }
+    if (phase.errorKind == SanitizedExtractorErrorKind.GENERIC) {
+        return when (mediaHint) {
+            ExtractorMediaHint.PHOTO -> R.string.extractor_error_photos_title
+            ExtractorMediaHint.MEDIA -> R.string.extractor_error_generic_title
+            ExtractorMediaHint.VIDEO -> R.string.extractor_error_video_title
+        }
+    }
+    return YtDlpErrorSanitizer.titleResFor(phase.errorKind)
+}
+
+fun formatExtractorEnqueuedMessage(
+    resources: Resources,
+    event: VideoExtractorEvent.DownloadEnqueued
+): String = when {
+    event.isPhotoGallery && event.includesVideoSlides && event.startImmediately ->
+        resources.getString(R.string.extractor_snackbar_media_started, event.count)
+    event.isPhotoGallery && event.includesVideoSlides ->
+        resources.getString(R.string.extractor_snackbar_media_saved, event.count)
+    event.isPhotoGallery && event.startImmediately ->
+        resources.getString(R.string.extractor_snackbar_photos_started, event.count)
+    event.isPhotoGallery ->
+        resources.getString(R.string.extractor_snackbar_photos_saved, event.count)
+    event.count > 1 && event.startImmediately ->
+        resources.getString(R.string.extractor_snackbar_batch_started, event.count)
+    event.count > 1 ->
+        resources.getString(R.string.extractor_snackbar_batch_saved, event.count)
+    event.startImmediately ->
+        resources.getString(
+            R.string.extractor_snackbar_started,
+            event.firstFileName.orEmpty()
+        )
+    else ->
+        resources.getString(
+            R.string.extractor_snackbar_saved,
+            event.firstFileName.orEmpty()
+        )
+}
+
 internal fun formatDurationSec(totalSeconds: Long): String {
     val safe = totalSeconds.coerceAtLeast(0L)
     val hours = safe / 3600L
@@ -1771,13 +2197,15 @@ private fun decodeSampledThumbnail(
 private fun AsyncThumbnailImage(
     url: String?,
     client: OkHttpClient?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    headers: Map<String, String> = emptyMap(),
+    isPhotoPlaceholder: Boolean = false
 ) {
     var bitmap by remember(url) {
         mutableStateOf(url?.let { ExtractorThumbnailCache.get(it) })
     }
 
-    LaunchedEffect(url, client) {
+    LaunchedEffect(url, client, headers) {
         val cleanUrl = url?.trim()?.takeIf {
             it.startsWith("http://", ignoreCase = true) ||
                 it.startsWith("https://", ignoreCase = true)
@@ -1786,11 +2214,18 @@ private fun AsyncThumbnailImage(
 
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
-                val request = Request.Builder().url(cleanUrl).get().build()
-                client.newCall(request).execute().use { response ->
+                val reqBuilder = Request.Builder().url(cleanUrl).get()
+                for ((k, v) in headers) {
+                    val key = k.trim()
+                    val value = v.trim()
+                    if (key.isNotEmpty() && value.isNotEmpty()) {
+                        runCatching { reqBuilder.header(key, value) }
+                    }
+                }
+                client.newCall(reqBuilder.build()).execute().use { response ->
                     if (!response.isSuccessful) return@use null
                     val bytes = response.body?.bytes() ?: return@use null
-                    if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) return@use null
+                    if (bytes.isEmpty() || bytes.size > 6 * 1024 * 1024) return@use null
                     decodeSampledThumbnail(bytes)
                 }
             }.getOrNull()
@@ -1822,7 +2257,7 @@ private fun AsyncThumbnailImage(
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.PlayCircleOutline,
+                imageVector = if (isPhotoPlaceholder) Icons.Rounded.Image else Icons.Rounded.PlayCircleOutline,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 modifier = Modifier.size(28.dp)

@@ -288,7 +288,13 @@ object MediaQualityPresetSelector {
 
         val progHeight = bestProgressive?.height ?: -1
         val pairedHeight = bestPaired?.first?.height ?: -1
+        val isTikTok = isTikTokVideo(video, pool)
 
+        // TikTok serves combined/muxed MP4 files alongside a standalone background music track.
+        // Never misroute a TikTok video into PairedStreams when a combined progressive MP4 exists.
+        if (isTikTok && bestProgressive != null) {
+            return buildSingleVideoPlan(video, bestProgressive)
+        }
         if (bestPaired != null && pairedHeight > progHeight) {
             return buildPairedPlan(
                 video = video,
@@ -371,6 +377,14 @@ object MediaQualityPresetSelector {
         val totalBitrateKbps: Double
     )
 
+    internal fun isTikTokVideo(
+        video: ExtractedVideo,
+        pool: List<ExtractedFormat> = video.formats
+    ): Boolean {
+        if (YtDlpExtractor.isTikTokHost(video.webpageUrl)) return true
+        return pool.any { TikTokMediaCandidate.isTikTokHost(it.url) }
+    }
+
     private fun buildVideoCandidates(
         video: ExtractedVideo,
         pool: List<ExtractedFormat>,
@@ -401,6 +415,13 @@ object MediaQualityPresetSelector {
                     totalBitrateKbps = fmt.tbrKbps ?: 0.0
                 )
             )
+        }
+
+        // For TikTok, if yt-dlp returned any combined/progressive MP4 format, do NOT synthesize
+        // a paired video+audio plan by combining a video-only variant with TikTok's standalone
+        // music MP3 track (which misroutes the task into PairedStreamTaskEngine).
+        if (results.isNotEmpty() && isTikTokVideo(video, pool)) {
+            return results
         }
 
         // 2. Adaptive paired streams (video-only + audio-only, strictly NativeMp4Muxer-compatible)

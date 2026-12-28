@@ -40,8 +40,8 @@ class CopyPolishParityTest {
 
     @Test
     fun photoModeErrorKeepsBrowserFallbackCta() {
-        assertEquals("Open in Speed Browser to capture video", enStrings["extractor_error_open_browser"])
-        assertEquals("Buka di Speed Browser untuk menangkap video", idStrings["extractor_error_open_browser"])
+        assertEquals("Open in Speed Browser", enStrings["extractor_error_open_browser"])
+        assertEquals("Buka di Speed Browser", idStrings["extractor_error_open_browser"])
     }
 
     @Test

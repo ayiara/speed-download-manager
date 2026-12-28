@@ -37,7 +37,7 @@ class SdmExtractorDownloadEnqueuer(
                 } else {
                     FileCategory.VIDEO.folderName
                 }
-                repository.createTask(
+                val id = repository.createTask(
                     url = plan.url,
                     customFileName = plan.filename,
                     threadCount = defaultThreads,
@@ -46,9 +46,19 @@ class SdmExtractorDownloadEnqueuer(
                     userAgent = headers.userAgent,
                     customHeadersJson = headers.customHeadersJson,
                     downloadType = DownloadType.DIRECT,
+                    audioPlaylistUrl = YtDlpDirectFormatDescriptor.encode(plan.format.formatId),
                     sourcePageUrl = sourcePageUrl.takeIf { it.isNotBlank() },
                     category = category
                 )
+                if (YtDlpExtractor.isTikTokHost(sourcePageUrl) || TikTokMediaCandidate.isTikTokHost(plan.url)) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "Enqueuer: created DIRECT task#$id formatId=${plan.format.formatId} " +
+                            "ext=${plan.ext} sourceHost=${YtDlpExtractor.hostOf(sourcePageUrl)} " +
+                            "urlHost=${YtDlpExtractor.hostOf(plan.url)} hasCookie=${!headers.cookie.isNullOrBlank()} " +
+                            "hasReferer=${!headers.referer.isNullOrBlank()} startImmediately=$startImmediately"
+                    )
+                }
+                id
             }
 
             is ResolvedDownloadPlan.PairedStreams -> {
@@ -65,9 +75,11 @@ class SdmExtractorDownloadEnqueuer(
                     audioMimeType = plan.audioMimeType,
                     videoExpectedBytes = plan.videoFormat.filesizeBytes ?: -1L,
                     audioExpectedBytes = plan.audioFormat.filesizeBytes ?: -1L,
-                    audioHeaders = audioHeaders
+                    audioHeaders = audioHeaders,
+                    videoFormatId = plan.videoFormat.formatId,
+                    audioFormatId = plan.audioFormat.formatId
                 )
-                repository.createTask(
+                val id = repository.createTask(
                     url = plan.videoUrl,
                     customFileName = plan.filename,
                     threadCount = defaultThreads,
@@ -80,6 +92,15 @@ class SdmExtractorDownloadEnqueuer(
                     sourcePageUrl = sourcePageUrl.takeIf { it.isNotBlank() },
                     category = FileCategory.VIDEO.folderName
                 )
+                if (YtDlpExtractor.isTikTokHost(sourcePageUrl) || TikTokMediaCandidate.isTikTokHost(plan.videoUrl)) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "Enqueuer: created PAIRED_STREAM task#$id videoFmt=${plan.videoFormat.formatId} " +
+                            "audioFmt=${plan.audioFormat.formatId} sourceHost=${YtDlpExtractor.hostOf(sourcePageUrl)} " +
+                            "videoHost=${YtDlpExtractor.hostOf(plan.videoUrl)} audioHost=${YtDlpExtractor.hostOf(plan.audioUrl)} " +
+                            "hasCookie=${!videoHeaders.cookie.isNullOrBlank()} startImmediately=$startImmediately"
+                    )
+                }
+                id
             }
         }
 
@@ -142,5 +163,90 @@ class SdmExtractorDownloadEnqueuer(
             DownloadForegroundService.dispatchQueue(appContext)
         }
         created
+    }
+
+    override suspend fun enqueuePhotoGalleryItems(
+        gallery: PhotoGalleryResult,
+        selectedItems: List<ExtractedPhotoItem>,
+        startImmediately: Boolean
+    ): Result<Int> = runCatching {
+        if (selectedItems.isEmpty()) return@runCatching 0
+
+        val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
+            .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+        val split = PairedStreamTaskEngine.splitHeaders(gallery.httpHeaders)
+        val sourcePage = gallery.webpageUrl.takeIf { it.isNotBlank() }
+
+        var created = 0
+        selectedItems.forEachIndexed { idx, item ->
+            val cleanUrl = item.imageUrl.trim()
+            if (cleanUrl.isEmpty()) return@forEachIndexed
+            val fileName = PhotoGalleryHtmlParser.buildGalleryItemFileName(
+                gallery = gallery,
+                item = item,
+                oneBasedIndex = idx + 1
+            )
+            val category = if (item.isVideo) {
+                FileCategory.VIDEO.folderName
+            } else {
+                FileCategory.IMAGES.folderName
+            }
+            val taskId = repository.createTask(
+                url = cleanUrl,
+                customFileName = fileName,
+                threadCount = defaultThreads,
+                cookie = split.cookie,
+                referer = split.referer,
+                userAgent = split.userAgent,
+                customHeadersJson = split.customHeadersJson,
+                downloadType = DownloadType.DIRECT,
+                sourcePageUrl = sourcePage,
+                category = category
+            )
+            if (!startImmediately) {
+                repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+            }
+            created++
+        }
+
+        if (startImmediately && created > 0) {
+            DownloadForegroundService.dispatchQueue(appContext)
+        }
+        created
+    }
+
+    override suspend fun enqueueGalleryBackgroundAudio(
+        gallery: PhotoGalleryResult,
+        audio: ExtractedAudioItem,
+        startImmediately: Boolean
+    ): Result<Long> = runCatching {
+        val cleanUrl = audio.url.trim()
+        require(cleanUrl.isNotEmpty()) { "Background audio URL must not be blank" }
+
+        val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
+            .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+        val mergedHeaders = YtDlpJsonParser.mergeHttpHeaders(gallery.httpHeaders, audio.httpHeaders)
+        val split = PairedStreamTaskEngine.splitHeaders(mergedHeaders)
+        val fileName = PhotoGalleryHtmlParser.buildGalleryAudioFileName(gallery, audio)
+
+        val taskId = repository.createTask(
+            url = cleanUrl,
+            customFileName = fileName,
+            threadCount = defaultThreads,
+            cookie = split.cookie,
+            referer = split.referer,
+            userAgent = split.userAgent,
+            customHeadersJson = split.customHeadersJson,
+            downloadType = DownloadType.DIRECT,
+            sourcePageUrl = gallery.webpageUrl.takeIf { it.isNotBlank() },
+            category = FileCategory.AUDIO.folderName
+        )
+
+        if (startImmediately) {
+            DownloadForegroundService.startOrResume(appContext, taskId)
+        } else {
+            repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+        }
+        taskId
     }
 }

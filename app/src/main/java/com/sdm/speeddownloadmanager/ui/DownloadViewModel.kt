@@ -128,7 +128,8 @@ internal const val MERGING_PROGRESS_DEFAULT_PERCENT = 100
 data class SmartReAuthTarget(
     val taskId: Long,
     val fileName: String,
-    val sourcePageUrl: String
+    val sourcePageUrl: String,
+    val startedAtMs: Long = System.currentTimeMillis()
 )
 
 @Immutable
@@ -954,7 +955,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 newUrl = cleanUrl,
                 cookie = cookie,
                 referer = referer,
-                userAgent = userAgent
+                userAgent = userAgent,
+                customHeadersJson = ""
             )
             _activeMainTab.value = MainNavigationTab.DOWNLOADS
             localFlags.update {

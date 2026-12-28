@@ -95,6 +95,7 @@ import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorEvent
 import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorSheet
 import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorViewModel
+import com.sdm.speeddownloadmanager.ui.extractor.formatExtractorEnqueuedMessage
 import com.sdm.speeddownloadmanager.ui.settings.SettingsDestination
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -300,9 +301,10 @@ fun MainScreen(
 
     // Automatically open the source page in Speed Browser when Smart Re-Auth is triggered
     val reAuthTarget = chromeState.reAuthTarget
-    LaunchedEffect(reAuthTarget?.taskId, reAuthTarget?.sourcePageUrl) {
+    LaunchedEffect(reAuthTarget?.taskId, reAuthTarget?.sourcePageUrl, reAuthTarget?.startedAtMs) {
         if (reAuthTarget != null) {
             hasVisitedBrowser = true
+            browserViewModel.clearDetectedLinks()
             browserViewModel.navigateActiveTab(reAuthTarget.sourcePageUrl)
         }
     }
@@ -516,22 +518,7 @@ fun MainScreen(
         LaunchedEffect(extractorUiState.pendingEvent) {
             when (val event = extractorUiState.pendingEvent) {
                 is VideoExtractorEvent.DownloadEnqueued -> {
-                    val message = when {
-                        event.count > 1 && event.startImmediately ->
-                            resources.getString(R.string.extractor_snackbar_batch_started, event.count)
-                        event.count > 1 ->
-                            resources.getString(R.string.extractor_snackbar_batch_saved, event.count)
-                        event.startImmediately ->
-                            resources.getString(
-                                R.string.extractor_snackbar_started,
-                                event.firstFileName.orEmpty()
-                            )
-                        else ->
-                            resources.getString(
-                                R.string.extractor_snackbar_saved,
-                                event.firstFileName.orEmpty()
-                            )
-                    }
+                    val message = formatExtractorEnqueuedMessage(resources, event)
                     downloadViewModel.showMessage(message)
                     videoExtractorViewModel.consumeEvent()
                 }
@@ -568,6 +555,15 @@ fun MainScreen(
             },
             onSaveSelectedPlaylistForLater = {
                 videoExtractorViewModel.downloadSelectedPlaylistItems(startImmediately = false)
+            },
+            onTogglePhotoItem = videoExtractorViewModel::togglePhotoItem,
+            onSelectAllPhotos = videoExtractorViewModel::selectAllPhotoItems,
+            onClearPhotoSelection = videoExtractorViewModel::clearPhotoSelection,
+            onDownloadSelectedPhotos = {
+                videoExtractorViewModel.downloadSelectedPhotos(startImmediately = true)
+            },
+            onDownloadGalleryAudio = {
+                videoExtractorViewModel.downloadGalleryBackgroundAudio(startImmediately = true)
             }
         )
     }

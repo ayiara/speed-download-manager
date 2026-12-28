@@ -1101,7 +1101,8 @@
     <string name="download_error_generic">Download interrupted. Tap Retry download or Refresh link.</string>
 
     <!-- v1.3.0 Phase 3: Video Extractor (yt-dlp), Smart Routing & Paired Streams -->
-    <string name="extractor_sheet_title">Download Video from a Page</string>
+    <string name="extractor_sheet_title">Download Video</string>
+    <string name="extractor_media_sheet_title">Download Media</string>
     <string name="extractor_install_title">Install Video Downloader</string>
     <string name="extractor_install_badge">Official &amp; verified • ~3 MB</string>
     <string name="extractor_install_desc">Download the official plugin (~3 MB) to save HD videos &amp; playlists from YouTube, TikTok, Instagram, X, and 1,000+ sites.</string>
@@ -1113,6 +1114,10 @@
     <string name="extractor_install_error_title">Couldn\'t install plugin</string>
     <string name="extractor_lookup_title">Finding video on page…</string>
     <string name="extractor_lookup_subtitle">Checking available video qualities and audio options</string>
+    <string name="extractor_lookup_photos_title">Finding photos on page…</string>
+    <string name="extractor_lookup_photos_subtitle">Checking available photos</string>
+    <string name="extractor_lookup_media_title">Finding media on page…</string>
+    <string name="extractor_lookup_media_subtitle">Checking available photos, videos, and audio</string>
     <string name="extractor_unsupported_abi_title">Device not supported</string>
     <string name="extractor_unsupported_abi_desc">Video Downloader requires a 64-bit device. You can still open sites in Speed Browser to capture videos automatically.</string>
 
@@ -1136,11 +1141,43 @@
     <string name="extractor_playlist_loading_more">Loading more…</string>
     <string name="extractor_playlist_download_selected">Download selected (%1$d)</string>
 
-    <string name="extractor_error_title">Couldn\'t load video</string>
+    <string name="extractor_error_title">Couldn\'t load media</string>
+    <string name="extractor_error_generic_title">Couldn\'t load media</string>
+    <string name="extractor_error_photos_title">Couldn\'t load photos</string>
+    <string name="extractor_error_video_title">Couldn\'t load video</string>
+    <string name="extractor_error_generic_desc">This page couldn\'t be loaded automatically. Try again or open it in Speed Browser.</string>
+    <string name="extractor_error_login_title">Sign-in required</string>
+    <string name="extractor_error_login_desc">This post requires signing in before it can be viewed. Open it in Speed Browser to sign in.</string>
+    <string name="extractor_error_private_title">Private post</string>
+    <string name="extractor_error_private_desc">This post is from a private account. Open it in Speed Browser to sign in if you have access.</string>
+    <string name="extractor_error_unsupported_title">Page not supported directly</string>
+    <string name="extractor_error_unsupported_desc">Media couldn\'t be extracted automatically from this link. Open it in Speed Browser instead.</string>
+    <string name="extractor_error_no_media_title">No media found</string>
+    <string name="extractor_error_no_media_desc">No downloadable photos or videos were found automatically. Open the page in Speed Browser instead.</string>
+    <string name="extractor_error_rate_limited_title">Temporarily limited</string>
+    <string name="extractor_error_rate_limited_desc">The site temporarily limited requests. Try again in a moment or open it in Speed Browser.</string>
+    <string name="extractor_error_network_title">Connection interrupted</string>
+    <string name="extractor_error_network_desc">Could not reach the page in time. Check your internet connection and try again.</string>
     <string name="extractor_tiktok_photo_title">This is a TikTok photo post</string>
-    <string name="extractor_tiktok_photo_desc">TikTok photo and slideshow posts only contain images, so there is no video to download. Open the post in Speed Browser to capture a playable video instead.</string>
-    <string name="extractor_error_open_browser">Open in Speed Browser to capture video</string>
+    <string name="extractor_tiktok_photo_desc">Open the post in Speed Browser to view or save images.</string>
+    <string name="extractor_error_open_browser">Open in Speed Browser</string>
     <string name="extractor_tiktok_photo_open_browser">Open in Speed Browser</string>
+
+    <!-- Photo & Carousel Gallery Extractor -->
+    <string name="extractor_photo_sheet_title">Download Photos</string>
+    <string name="extractor_photo_count_single">1 photo</string>
+    <string name="extractor_photo_count_plural">%1$d photos</string>
+    <string name="extractor_media_count_single">1 item</string>
+    <string name="extractor_media_count_plural">%1$d items</string>
+    <string name="extractor_photo_clear_selection">Clear</string>
+    <string name="extractor_photo_download_selected">Download selected (%1$d)</string>
+    <string name="extractor_photo_download_audio">Download background audio (MP3)</string>
+    <string name="extractor_photo_slide_video_badge">VIDEO</string>
+    <string name="extractor_snackbar_photos_started">Queued %1$d photo(s) for download</string>
+    <string name="extractor_snackbar_photos_saved">Saved %1$d photo(s) for later</string>
+    <string name="extractor_snackbar_media_started">Queued %1$d item(s) for download</string>
+    <string name="extractor_snackbar_media_saved">Saved %1$d item(s) for later</string>
+
     <string name="extractor_snackbar_started">Started downloading %1$s</string>
     <string name="extractor_snackbar_saved">Saved %1$s for later</string>
     <string name="extractor_snackbar_batch_started">Queued %1$d video(s) for download</string>

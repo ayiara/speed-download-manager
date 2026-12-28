@@ -11,9 +11,21 @@ import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.extractor.SilentWebViewFailureReason
+import com.sdm.speeddownloadmanager.engine.extractor.SilentWebViewMediaResolver
+import com.sdm.speeddownloadmanager.engine.extractor.SilentWebViewResolveException
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpDirectFormatDescriptor
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExecutionException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpNotInstalledException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallback
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallbackExhaustedException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpWorkerProtocol
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
+import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -58,7 +70,11 @@ data class DownloadProgressSnapshot(
     val mergeProgressPercent: Int? = null
 )
 
-class NonRetryableDownloadException(message: String) : IOException(message)
+open class NonRetryableDownloadException(
+    message: String,
+    val httpStatusCode: Int? = null,
+    cause: Throwable? = null
+) : IOException(message, cause)
 
 class ConnectionLimitException(
     message: String,
@@ -112,7 +128,9 @@ class MultiThreadDownloadEngine(
     private val fileExporter: FileExporter,
     private val settingsRepository: SettingsRepository,
     private val bandwidthLimiter: BandwidthLimiter,
-    private val clientProvider: (() -> OkHttpClient)? = null
+    private val clientProvider: (() -> OkHttpClient)? = null,
+    private val ytDlpStreamFallbackProvider: (() -> YtDlpStreamFallback?)? = null,
+    private val silentWebViewResolverProvider: (() -> SilentWebViewMediaResolver?)? = null
 ) {
 
     private val fallbackClientProvider: DynamicOkHttpClientProvider by lazy {
@@ -129,6 +147,9 @@ class MultiThreadDownloadEngine(
     internal var rampUpIntervalMs: Long = RAMP_UP_INTERVAL_MS
 
     @VisibleForTesting
+    internal var silentWebViewTimeoutMs: Long = SilentWebViewMediaResolver.DEFAULT_TIMEOUT_MS
+
+    @VisibleForTesting
     internal var lastCompletionTelemetry: HttpDownloadCompletionTelemetry? = null
 
     private fun resolveSessionClient(): OkHttpClient {
@@ -137,6 +158,25 @@ class MultiThreadDownloadEngine(
 
     suspend fun downloadTask(
         taskId: Long,
+        onProgress: (DownloadProgressSnapshot) -> Unit = {}
+    ) = downloadTaskInternal(
+        taskId = taskId,
+        skipWorkerFirst = false,
+        onProgress = onProgress
+    )
+
+    internal suspend fun downloadTaskSkippingWorkerFirst(
+        taskId: Long,
+        onProgress: (DownloadProgressSnapshot) -> Unit = {}
+    ) = downloadTaskInternal(
+        taskId = taskId,
+        skipWorkerFirst = true,
+        onProgress = onProgress
+    )
+
+    private suspend fun downloadTaskInternal(
+        taskId: Long,
+        skipWorkerFirst: Boolean,
         onProgress: (DownloadProgressSnapshot) -> Unit = {}
     ) = withContext(Dispatchers.IO) {
         val sessionClient = resolveSessionClient()
@@ -161,8 +201,170 @@ class MultiThreadDownloadEngine(
         val totalDownloadedAtomic = AtomicLong(existingChunks.sumOf { it.downloadedBytes })
         val activeThreadsAtomic = AtomicInteger(0)
 
+        val isTikTokTask = isTikTokSourceOrUrl(initialTask.url, initialTask.sourcePageUrl)
+        if (isTikTokTask) {
+            YtDlpExtractor.logTikTokDebug(
+                "MultiThreadDownloadEngine.downloadTask: task#$taskId type=${initialTask.downloadType} " +
+                    "downloaded=${totalDownloadedAtomic.get()} sourceHost=${YtDlpExtractor.hostOf(initialTask.sourcePageUrl.orEmpty())} " +
+                    "urlHost=${YtDlpExtractor.hostOf(initialTask.url)} hasCookie=${!initialTask.cookie.isNullOrBlank()} " +
+                    "workerEligible=${isEligibleForYtDlpStreamFallback(initialTask)}"
+            )
+        }
+
+        var activeTask = initialTask
+        var activeChunks = existingChunks
+        var activeTempFile = existingTempFile
+
+        // Worker-first (Layer A) for TikTok: single-session ytdlp_worker.py download sharing
+        // live ydl.cookiejar. If Layer A still gets HTTP 401/403 (e.g. Python TLS blocked),
+        // Layer B silently resolves a fresh WebView MP4 + cookies and hands off to OkHttp below.
+        var workerFirstAttempted = skipWorkerFirst
+        var resolvedViaSilentWebView = skipWorkerFirst
+        if (!skipWorkerFirst &&
+            totalDownloadedAtomic.get() == 0L &&
+            isEligibleForYtDlpStreamFallback(activeTask)
+        ) {
+            val workerStream = ytDlpStreamFallbackProvider?.invoke()
+            if (workerStream != null) {
+                workerFirstAttempted = true
+                YtDlpExtractor.logTikTokDebug(
+                    "MultiThreadDownloadEngine: entering Layer A worker-first ytdlp_worker.py path for task#$taskId " +
+                        "sourceHost=${YtDlpExtractor.hostOf(activeTask.sourcePageUrl.orEmpty())} " +
+                        "formatId=${YtDlpDirectFormatDescriptor.decode(activeTask.audioPlaylistUrl).orEmpty()} " +
+                        "audioOnly=${isAudioOnlyTask(activeTask)}"
+                )
+                try {
+                    runYtDlpStreamFallback(
+                        task = activeTask,
+                        fallback = workerStream,
+                        originalError = null,
+                        totalDownloadedAtomic = totalDownloadedAtomic,
+                        onProgress = onProgress
+                    )
+                    return@withContext
+                } catch (ce: CancellationException) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "MultiThreadDownloadEngine: worker-first cancelled for task#$taskId"
+                    )
+                    withContext(NonCancellable) {
+                        repository.updateTaskProgress(taskId, 0L)
+                        repository.clearRuntimeMetrics(taskId)
+                    }
+                    throw ce
+                } catch (_: YtDlpNotInstalledException) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "MultiThreadDownloadEngine: yt-dlp not installed for task#$taskId; falling back to OkHttp"
+                    )
+                } catch (workerErr: Throwable) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "MultiThreadDownloadEngine: Layer A worker-first failed for task#$taskId " +
+                            "err=${workerErr.javaClass.simpleName}: ${workerErr.message}"
+                    )
+
+                    val silentResolver = if (isHttp401Or403Error(workerErr) &&
+                        !activeTask.sourcePageUrl.isNullOrBlank()
+                    ) {
+                        silentWebViewResolverProvider?.invoke()
+                    } else {
+                        null
+                    }
+
+                    if (silentResolver != null) {
+                        val sourcePageUrl = activeTask.sourcePageUrl!!.trim()
+                        YtDlpExtractor.logTikTokDebug(
+                            "MultiThreadDownloadEngine: Layer A hit 401/403 on task#$taskId; " +
+                                "triggering Layer B silent WebView resolver for host=${YtDlpExtractor.hostOf(sourcePageUrl)}"
+                        )
+                        val resolveResult = try {
+                            silentResolver.resolve(sourcePageUrl, silentWebViewTimeoutMs)
+                        } catch (ce: CancellationException) {
+                            YtDlpExtractor.logTikTokDebug(
+                                "MultiThreadDownloadEngine: Layer B silent WebView cancelled for task#$taskId"
+                            )
+                            withContext(NonCancellable) {
+                                repository.updateTaskProgress(taskId, 0L)
+                                repository.clearRuntimeMetrics(taskId)
+                            }
+                            throw ce
+                        }
+
+                        val resolved = resolveResult.getOrNull()
+                        if (resolved != null) {
+                            YtDlpExtractor.logTikTokDebug(
+                                "MultiThreadDownloadEngine: Layer B resolved fresh MP4 for task#$taskId " +
+                                    "mediaHost=${YtDlpExtractor.hostOf(resolved.mediaUrl)}; handing off to OkHttp"
+                            )
+                            val extraHeadersJson = resolved.toExtraCustomHeadersJson()
+                            repository.refreshTaskUrlAndSession(
+                                taskId = taskId,
+                                newUrl = resolved.mediaUrl,
+                                cookie = resolved.cookie,
+                                referer = resolved.referer,
+                                userAgent = resolved.userAgent,
+                                customHeadersJson = extraHeadersJson
+                            )
+                            repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
+                            activeTask = repository.getTask(taskId) ?: activeTask.copy(
+                                url = resolved.mediaUrl,
+                                cookie = resolved.cookie,
+                                referer = resolved.referer,
+                                userAgent = resolved.userAgent,
+                                customHeadersJson = extraHeadersJson,
+                                status = DownloadStatus.DOWNLOADING
+                            )
+                            activeChunks = emptyList()
+                            activeTempFile = null
+                            resolvedViaSilentWebView = true
+                        } else {
+                            val resolveErr = resolveResult.exceptionOrNull()
+                            val reason = (resolveErr as? SilentWebViewResolveException)?.reason
+                                ?: SilentWebViewFailureReason.WEBVIEW_ERROR
+                            val fallbackMsg = SilentWebViewMediaResolver.buildSmartReAuthFallbackMessage(
+                                reason = reason,
+                                originalErrorMessage = workerErr.message
+                            )
+                            val exhausted = YtDlpStreamFallbackExhaustedException(
+                                message = fallbackMsg,
+                                httpStatusCode = 403,
+                                cause = resolveErr ?: workerErr
+                            )
+                            AppLog.w(
+                                DEBUG_TAG,
+                                "downloadTask Layer B silent WebView resolver failed: taskId=$taskId, reason=$reason, error=$fallbackMsg",
+                                resolveErr ?: workerErr
+                            )
+                            withContext(NonCancellable) {
+                                repository.updateTaskProgress(taskId, 0L)
+                                repository.updateTaskStatus(
+                                    taskId = taskId,
+                                    status = DownloadStatus.FAILED,
+                                    errorMessage = fallbackMsg
+                                )
+                            }
+                            throw exhausted
+                        }
+                    } else {
+                        AppLog.w(
+                            DEBUG_TAG,
+                            "downloadTask worker-first yt-dlp stream failed: taskId=$taskId, error=${workerErr.message}",
+                            workerErr
+                        )
+                        withContext(NonCancellable) {
+                            repository.updateTaskProgress(taskId, 0L)
+                            repository.updateTaskStatus(
+                                taskId = taskId,
+                                status = DownloadStatus.FAILED,
+                                errorMessage = workerErr.message ?: localizedString(R.string.error_download_generic)
+                            )
+                        }
+                        throw workerErr
+                    }
+                }
+            }
+        }
+
         try {
-            var prepared = prepareDownload(sessionClient, initialTask, existingChunks, existingTempFile)
+            var prepared = prepareDownload(sessionClient, activeTask, activeChunks, activeTempFile)
             var restartCount = 0
             while (true) {
                 val tempFile = prepared.tempFile
@@ -273,15 +475,15 @@ class MultiThreadDownloadEngine(
                             }
 
                             try {
-                                val customHeaders = CustomHeadersParser.parseJson(initialTask.customHeadersJson)
+                                val customHeaders = CustomHeadersParser.parseJson(activeTask.customHeadersJson)
                                 try {
                                     runAdaptiveWorkerPool(
                                         sessionClient = sessionClient,
                                         taskId = taskId,
-                                        url = initialTask.url,
-                                        cookie = initialTask.cookie,
-                                        referer = initialTask.referer,
-                                        userAgent = initialTask.userAgent,
+                                        url = activeTask.url,
+                                        cookie = activeTask.cookie,
+                                        referer = activeTask.referer,
+                                        userAgent = activeTask.userAgent,
                                         customHeaders = customHeaders,
                                         writer = positionalWriter,
                                         totalBytes = totalBytes,
@@ -354,10 +556,10 @@ class MultiThreadDownloadEngine(
                                     runAdaptiveWorkerPool(
                                         sessionClient = sessionClient,
                                         taskId = taskId,
-                                        url = initialTask.url,
-                                        cookie = initialTask.cookie,
-                                        referer = initialTask.referer,
-                                        userAgent = initialTask.userAgent,
+                                        url = activeTask.url,
+                                        cookie = activeTask.cookie,
+                                        referer = activeTask.referer,
+                                        userAgent = activeTask.userAgent,
                                         customHeaders = customHeaders,
                                         writer = positionalWriter,
                                         totalBytes = totalBytes,
@@ -390,7 +592,8 @@ class MultiThreadDownloadEngine(
                     if (tempFile.exists()) {
                         runCatching { tempFile.delete() }
                     }
-                    val freshTask = repository.getTask(taskId) ?: initialTask
+                    val freshTask = repository.getTask(taskId) ?: activeTask
+                    activeTask = freshTask
                     prepared = prepareDownload(sessionClient, freshTask, emptyList(), null)
                     continue
                 }
@@ -477,6 +680,72 @@ class MultiThreadDownloadEngine(
             }
             throw e
         } catch (e: Throwable) {
+            val fallback = if (!workerFirstAttempted &&
+                totalDownloadedAtomic.get() == 0L &&
+                isHttp401Or403Error(e) &&
+                isEligibleForYtDlpStreamFallback(initialTask)
+            ) {
+                ytDlpStreamFallbackProvider?.invoke()
+            } else {
+                null
+            }
+
+            if (fallback != null) {
+                YtDlpExtractor.logTikTokDebug(
+                    "MultiThreadDownloadEngine: reactive 401/403 fallback entry for task#$taskId " +
+                        "httpCode=${(e as? NonRetryableDownloadException)?.httpStatusCode}"
+                )
+                AppLog.w(
+                    DEBUG_TAG,
+                    "Task #$taskId hit initial HTTP 401/403 at 0 B on TikTok CDN; " +
+                        "falling back once to warm yt-dlp worker stream"
+                )
+                try {
+                    runYtDlpStreamFallback(
+                        task = initialTask,
+                        fallback = fallback,
+                        originalError = e,
+                        totalDownloadedAtomic = totalDownloadedAtomic,
+                        onProgress = onProgress
+                    )
+                    return@withContext
+                } catch (ce: CancellationException) {
+                    AppLog.d(DEBUG_TAG, "downloadTask warm yt-dlp fallback cancelled: taskId=$taskId")
+                    withContext(NonCancellable) {
+                        repository.updateTaskProgress(taskId, 0L)
+                        repository.clearRuntimeMetrics(taskId)
+                    }
+                    throw ce
+                } catch (fallbackErr: Throwable) {
+                    YtDlpExtractor.logTikTokDebug(
+                        "MultiThreadDownloadEngine: reactive fallback failed for task#$taskId " +
+                            "err=${fallbackErr.javaClass.simpleName}: ${fallbackErr.message}"
+                    )
+                    AppLog.w(
+                        DEBUG_TAG,
+                        "downloadTask warm yt-dlp fallback failed: taskId=$taskId, error=${fallbackErr.message}",
+                        fallbackErr
+                    )
+                    withContext(NonCancellable) {
+                        repository.updateTaskProgress(taskId, 0L)
+                        repository.updateTaskStatus(
+                            taskId = taskId,
+                            status = DownloadStatus.FAILED,
+                            errorMessage = e.message ?: fallbackErr.message ?: localizedString(R.string.error_download_generic)
+                        )
+                    }
+                    throw fallbackErr
+                }
+            }
+
+            if (isTikTokTask) {
+                YtDlpExtractor.logTikTokDebug(
+                    "MultiThreadDownloadEngine: OkHttp path failed for task#$taskId " +
+                        "httpCode=${(e as? NonRetryableDownloadException)?.httpStatusCode} " +
+                        "downloaded=${totalDownloadedAtomic.get()} resolvedViaSilentWebView=$resolvedViaSilentWebView " +
+                        "err=${e.javaClass.simpleName}: ${e.message}"
+                )
+            }
             AppLog.d(DEBUG_TAG, "downloadTask failed: taskId=$taskId, error=${e.javaClass.simpleName}: ${e.message}")
             withContext(NonCancellable) {
                 repository.updateTaskProgress(taskId, totalDownloadedAtomic.get())
@@ -486,8 +755,276 @@ class MultiThreadDownloadEngine(
                     errorMessage = e.message ?: localizedString(R.string.error_download_generic)
                 )
             }
+            if (resolvedViaSilentWebView && isHttp401Or403Error(e) && e !is YtDlpStreamFallbackExhaustedException) {
+                throw YtDlpStreamFallbackExhaustedException(
+                    message = e.message ?: localizedString(R.string.error_download_generic),
+                    httpStatusCode = (e as? NonRetryableDownloadException)?.httpStatusCode ?: 403,
+                    cause = e
+                )
+            }
             throw e
         }
+    }
+
+    private suspend fun runYtDlpStreamFallback(
+        task: DownloadTaskEntity,
+        fallback: YtDlpStreamFallback,
+        originalError: Throwable?,
+        totalDownloadedAtomic: AtomicLong,
+        onProgress: (DownloadProgressSnapshot) -> Unit
+    ) {
+        val taskId = task.id
+        val sourcePageUrl = task.sourcePageUrl?.trim().orEmpty()
+        val tempFile = fileExporter.createDirectStagingFile(context, taskId)
+        if (tempFile.exists()) {
+            runCatching { tempFile.delete() }
+        }
+
+        val fallbackFileName = resolveFinalFileName(task, suggestedFileName = null)
+        val initialMime = task.mimeType.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: "video/mp4"
+
+        repository.replaceChunks(taskId, emptyList())
+        repository.updateTaskMetadata(
+            taskId = taskId,
+            fileName = fallbackFileName,
+            mimeType = initialMime,
+            tempFilePath = tempFile.absolutePath,
+            totalBytes = -1L,
+            supportsRange = false,
+            threadCount = 1
+        )
+        repository.updateTaskProgress(taskId, 0L)
+        totalDownloadedAtomic.set(0L)
+
+        val latestTotalBytes = AtomicLong(-1L)
+        val lastPersistedTotal = AtomicLong(-1L)
+        val peakSpeedBps = AtomicLong(0L)
+
+        val streamResult = try {
+            coroutineScope {
+                val dbSyncJob = launch {
+                    while (isActive) {
+                        delay(PROGRESS_FLUSH_INTERVAL_MS)
+                        val bytes = totalDownloadedAtomic.get()
+                        val total = latestTotalBytes.get()
+                        if (total > 0L && lastPersistedTotal.compareAndSet(-1L, total)) {
+                            repository.updateTaskMetadata(
+                                taskId = taskId,
+                                fileName = fallbackFileName,
+                                mimeType = initialMime,
+                                tempFilePath = tempFile.absolutePath,
+                                totalBytes = total,
+                                supportsRange = false,
+                                threadCount = 1
+                            )
+                        }
+                        if (bytes > 0L) {
+                            repository.updateTaskProgress(taskId, bytes)
+                        }
+                    }
+                }
+                try {
+                    val preferredFormatId = YtDlpDirectFormatDescriptor.decode(task.audioPlaylistUrl)
+                    fallback.downloadStream(
+                        sourcePageUrl = sourcePageUrl,
+                        outputFile = tempFile,
+                        referer = task.referer?.takeIf { it.isNotBlank() } ?: "https://www.tiktok.com/",
+                        formatId = preferredFormatId,
+                        audioOnly = isAudioOnlyTask(task)
+                    ) { progress ->
+                        val downloaded = progress.downloadedBytes.coerceAtLeast(0L)
+                        val total = progress.totalBytes
+                        val speed = progress.speedBytesPerSec.coerceAtLeast(0L)
+                        totalDownloadedAtomic.set(downloaded)
+                        if (total > 0L) {
+                            latestTotalBytes.set(total)
+                        }
+                        val nextPeak = maxOf(peakSpeedBps.get(), speed)
+                        peakSpeedBps.set(nextPeak)
+                        val etaSeconds = if (total > 0L && speed > 0L) {
+                            ((total - downloaded).coerceAtLeast(0L) / speed)
+                        } else {
+                            null
+                        }
+                        val progressFraction = if (total > 0L) {
+                            (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        repository.updateRuntimeMetrics(
+                            taskId = taskId,
+                            metrics = DownloadRuntimeMetrics(
+                                speedBytesPerSec = speed,
+                                peakSpeedBytesPerSec = nextPeak,
+                                etaSeconds = etaSeconds,
+                                activeThreads = 1,
+                                chunkProgresses = listOf(progressFraction),
+                                threadBlocks = listOf(
+                                    ThreadBlockProgress(
+                                        index = 0,
+                                        progress = progressFraction,
+                                        isActive = true,
+                                        isCompleted = total > 0L && downloaded >= total
+                                    )
+                                )
+                            )
+                        )
+                        onProgress(
+                            DownloadProgressSnapshot(
+                                taskId = taskId,
+                                fileName = fallbackFileName,
+                                downloadedBytes = downloaded,
+                                totalBytes = total,
+                                speedBytesPerSec = speed,
+                                etaSeconds = etaSeconds,
+                                activeThreads = 1,
+                                isMerging = false
+                            )
+                        )
+                    }
+                } finally {
+                    dbSyncJob.cancel()
+                }
+            }
+        } catch (ce: CancellationException) {
+            withContext(NonCancellable) {
+                if (tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
+            }
+            throw ce
+        }
+
+        val outcome = streamResult.getOrElse { fallbackErr ->
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
+            if (fallbackErr is YtDlpNotInstalledException && originalError == null) {
+                throw fallbackErr
+            }
+            val statusCode = (originalError as? NonRetryableDownloadException)?.httpStatusCode
+                ?: (fallbackErr as? NonRetryableDownloadException)?.httpStatusCode
+                ?: (fallbackErr as? YtDlpExecutionException)?.httpStatusCode
+            throw YtDlpStreamFallbackExhaustedException(
+                message = originalError?.message
+                    ?: fallbackErr.message
+                    ?: localizedString(R.string.error_download_generic),
+                httpStatusCode = statusCode,
+                cause = fallbackErr
+            )
+        }
+
+        val actualSize = tempFile.takeIf { it.exists() }?.length() ?: 0L
+        if (actualSize <= 0L) {
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
+            val statusCode = (originalError as? NonRetryableDownloadException)?.httpStatusCode
+            throw YtDlpStreamFallbackExhaustedException(
+                message = originalError?.message ?: localizedString(R.string.error_download_generic),
+                httpStatusCode = statusCode,
+                cause = IOException("Warm yt-dlp worker produced an empty file")
+            )
+        }
+
+        val resolvedMime = outcome.mimeType?.takeIf { it.isNotBlank() } ?: initialMime
+        val resolvedSize = actualSize
+        totalDownloadedAtomic.set(resolvedSize)
+        repository.updateTaskProgress(taskId, resolvedSize)
+
+        var exportSucceeded = false
+        val exportInfo = try {
+            val info = fileExporter.exportToPublicDownloads(
+                context = context,
+                tempFile = tempFile,
+                fileName = fallbackFileName,
+                mimeType = resolvedMime,
+                targetSubdir = task.targetSubdir
+            )
+            exportSucceeded = true
+            info
+        } finally {
+            if (exportSucceeded && tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
+        }
+
+        YtDlpExtractor.logTikTokDebug(
+            "MultiThreadDownloadEngine: worker download COMPLETED task#$taskId size=$resolvedSize " +
+                "formatId=${outcome.formatId.orEmpty()} file=${exportInfo.actualFileName}"
+        )
+        AppLog.d(
+            DEBUG_TAG,
+            "downloadTask completed via warm yt-dlp worker stream: taskId=$taskId, size=$resolvedSize, " +
+                "actualName=${exportInfo.actualFileName}, exportedUri=${exportInfo.uriString}"
+        )
+
+        repository.markTaskCompleted(
+            taskId = taskId,
+            downloadedBytes = resolvedSize,
+            totalBytes = resolvedSize,
+            exportedUri = exportInfo.uriString,
+            fileName = exportInfo.actualFileName,
+            exportedRelativePath = exportInfo.actualRelativePath,
+            category = exportInfo.category,
+            targetSubdir = exportInfo.targetSubdir
+        )
+    }
+
+    private fun isAudioOnlyTask(task: DownloadTaskEntity): Boolean {
+        if (task.category.equals(FileCategory.AUDIO.folderName, ignoreCase = true)) {
+            val lowerName = task.fileName.lowercase()
+            return lowerName.endsWith(".m4a") ||
+                lowerName.endsWith(".mp3") ||
+                lowerName.endsWith(".opus") ||
+                lowerName.endsWith(".aac") ||
+                lowerName.endsWith(".ogg")
+        }
+        return false
+    }
+
+    private fun isHttp401Or403Error(error: Throwable): Boolean {
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 6) {
+            if (current is NonRetryableDownloadException) {
+                val code = current.httpStatusCode
+                if (code == 401 || code == 403) return true
+                if (code != null) return false
+            }
+            if (current is YtDlpExecutionException) {
+                val code = current.httpStatusCode
+                if (code == 401 || code == 403) return true
+                if (code != null) return false
+            }
+            val msg = current.message.orEmpty()
+            if (msg.contains("401") || msg.contains("403")) return true
+            current = current.cause
+            depth++
+        }
+        return false
+    }
+
+    private fun isEligibleForYtDlpStreamFallback(task: DownloadTaskEntity): Boolean {
+        if (task.downloadType != DownloadType.DIRECT &&
+            task.downloadType != DownloadType.PAIRED_STREAM
+        ) {
+            return false
+        }
+        // Photo gallery images and TikTok photo/slideshow assets are direct CDN files, not yt-dlp video streams.
+        if (task.category.equals(FileCategory.IMAGES.folderName, ignoreCase = true)) {
+            return false
+        }
+        val pageUrl = task.sourcePageUrl?.trim().orEmpty()
+        if (pageUrl.isEmpty()) return false
+        if (com.sdm.speeddownloadmanager.engine.extractor.TikTokPhotoModeDetector.isTikTokPhotoModeUrl(pageUrl)) {
+            return false
+        }
+        val lower = pageUrl.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+        if (YtDlpWorkerProtocol.isYouTubeUrl(pageUrl)) return false
+        return YtDlpExtractor.isTikTokHost(pageUrl) || TikTokMediaCandidate.isTikTokHost(task.url)
     }
 
     private suspend fun runAdaptiveWorkerPool(
@@ -917,7 +1454,8 @@ class MultiThreadDownloadEngine(
             referer = task.referer,
             userAgent = task.userAgent,
             customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson),
-            client = sessionClient
+            client = sessionClient,
+            sourcePageUrl = task.sourcePageUrl
         )
         val totalBytes = probe.totalBytes
         val supportsRange = probe.supportsRange
@@ -1057,7 +1595,8 @@ class MultiThreadDownloadEngine(
         referer: String? = null,
         userAgent: String? = null,
         customHeaders: Map<String, String> = emptyMap(),
-        client: OkHttpClient = resolveSessionClient()
+        client: OkHttpClient = resolveSessionClient(),
+        sourcePageUrl: String? = null
     ): ProbeResult {
         var totalBytes = -1L
         var supportsRange = false
@@ -1067,42 +1606,54 @@ class MultiThreadDownloadEngine(
         var lastModified: String? = null
         var headSucceeded = false
 
-        val headRequest = Request.Builder()
-            .url(url)
-            .head()
-            .header("Accept-Encoding", "identity")
-            .header("Cache-Control", "no-cache")
-            .applySessionHeaders(
-                cookie = cookie,
-                referer = referer,
-                userAgent = userAgent,
-                customHeaders = customHeaders
-            )
-            .build()
+        val isTikTok = isTikTokSourceOrUrl(url, sourcePageUrl)
+        // TikTok signed CDN URLs frequently reject HEAD with HTTP 403 or poison edge cache.
+        // Skip HEAD entirely on TikTok sources/CDN hosts and probe directly via GET (Range: bytes=0-0
+        // with automatic fallback to plain single-stream GET).
+        if (!isTikTok) {
+            val headRequest = Request.Builder()
+                .url(url)
+                .head()
+                .header("Accept-Encoding", "identity")
+                .header("Cache-Control", "no-cache")
+                .applySessionHeaders(
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    customHeaders = customHeaders
+                )
+                .build()
 
-        val headCall = client.newCall(headRequest)
-        val headHandle = currentCoroutineContext().job.invokeOnCompletion { headCall.cancel() }
-        try {
-            headCall.execute().use { response ->
-                if (response.isSuccessful) {
-                    headSucceeded = true
-                    totalBytes = response.header("Content-Length")?.toLongOrNull() ?: -1L
-                    supportsRange = response.header("Accept-Ranges")
-                        ?.contains("bytes", ignoreCase = true) == true
-                    suggestedFileName = parseFileNameFromContentDisposition(
-                        response.header("Content-Disposition")
-                    )
-                    mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
-                    etag = sanitizeHeaderValue(response.header("ETag"))
-                    lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
+            val headCall = client.newCall(headRequest)
+            val headHandle = currentCoroutineContext().job.invokeOnCompletion { headCall.cancel() }
+            try {
+                headCall.execute().use { response ->
+                    if (response.isSuccessful) {
+                        headSucceeded = true
+                        totalBytes = response.header("Content-Length")?.toLongOrNull() ?: -1L
+                        supportsRange = response.header("Accept-Ranges")
+                            ?.contains("bytes", ignoreCase = true) == true
+                        suggestedFileName = parseFileNameFromContentDisposition(
+                            response.header("Content-Disposition")
+                        )
+                        mimeType = response.header("Content-Type")?.substringBefore(';')?.trim()
+                        etag = sanitizeHeaderValue(response.header("ETag"))
+                        lastModified = sanitizeHeaderValue(response.header("Last-Modified"))
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                AppLog.d(DEBUG_TAG, "HEAD probe IOException (${e.message}), falling back to GET Range: bytes=0-0")
+            } finally {
+                headHandle.dispose()
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            AppLog.d(DEBUG_TAG, "HEAD probe IOException (${e.message}), falling back to GET Range: bytes=0-0")
-        } finally {
-            headHandle.dispose()
+        } else {
+            YtDlpExtractor.logTikTokDebug(
+                "MultiThreadDownloadEngine.probeMetadata: skipping HEAD for urlHost=${YtDlpExtractor.hostOf(url)} " +
+                    "sourceHost=${YtDlpExtractor.hostOf(sourcePageUrl.orEmpty())}"
+            )
+            AppLog.d(DEBUG_TAG, "Skipping HEAD probe for TikTok host: ${url.take(120)}")
         }
 
         if (totalBytes <= 0L || !supportsRange) {
@@ -1187,10 +1738,11 @@ class MultiThreadDownloadEngine(
                         }
                         401, 404, 410 -> {
                             throw NonRetryableDownloadException(
-                                buildHttpRejectionMessage(
+                                message = buildHttpRejectionMessage(
                                     response.code,
                                     edgeDiagnosticSignature(response)
-                                )
+                                ),
+                                httpStatusCode = response.code
                             )
                         }
                         else -> {
@@ -1254,13 +1806,20 @@ class MultiThreadDownloadEngine(
                                 // (it can echo the signed URL), but the edge signature identifies the
                                 // denial rule (e.g. Akamai `TCP_DENIED` + `cdn-cache=hit;type=static`).
                                 val edgeSignature = edgeDiagnosticSignature(response)
+                                if (isTikTok) {
+                                    YtDlpExtractor.logTikTokDebug(
+                                        "MultiThreadDownloadEngine.probeMetadata: plain GET HTTP ${response.code} " +
+                                            "urlHost=${YtDlpExtractor.hostOf(url)} edge=[$edgeSignature]"
+                                    )
+                                }
                                 AppLog.w(
                                     DEBUG_TAG,
                                     "Probe GET rejected HTTP ${response.code} for ${url.take(120)} | " +
                                         edgeSignature
                                 )
                                 throw NonRetryableDownloadException(
-                                    buildHttpRejectionMessage(response.code, edgeSignature)
+                                    message = buildHttpRejectionMessage(response.code, edgeSignature),
+                                    httpStatusCode = response.code
                                 )
                             }
                             else -> {
@@ -1555,7 +2114,8 @@ class MultiThreadDownloadEngine(
                     chunkIndex = chunkState.chunkIndex,
                     expectedStartByte = startPosition,
                     expectedTotalBytes = expectedTotalBytes,
-                    sentIfRange = sentIfRange
+                    sentIfRange = sentIfRange,
+                    fallbackNon206ToSingleStream = isTikTokCdnHost(url)
                 )
 
                 // If single-thread chunk received 200 OK (including non-Range retries), restart cleanly from offset 0
@@ -1754,7 +2314,8 @@ class MultiThreadDownloadEngine(
         chunkIndex: Int,
         expectedStartByte: Long = 0L,
         expectedTotalBytes: Long = -1L,
-        sentIfRange: Boolean = false
+        sentIfRange: Boolean = false,
+        fallbackNon206ToSingleStream: Boolean = false
     ) {
         val code = response.code
         when {
@@ -1783,6 +2344,11 @@ class MultiThreadDownloadEngine(
                         "Remote file modified while resuming (If-Range returned HTTP 200)"
                     )
                 }
+                if (requestingRange && fallbackNon206ToSingleStream) {
+                    throw RangeAccessDeniedException(
+                        "Server returned non-206 HTTP 200 for range request; falling back to single-stream GET"
+                    )
+                }
                 if (requestingRange && chunkIndex > 0) {
                     throw NonRetryableDownloadException(
                         localizedString(R.string.error_chunk_unexpected_http_200)
@@ -1797,7 +2363,8 @@ class MultiThreadDownloadEngine(
             }
             code == 401 || code == 403 || code == 404 || code == 410 -> {
                 throw NonRetryableDownloadException(
-                    localizedString(R.string.error_link_expired_reauth, code)
+                    message = localizedString(R.string.error_link_expired_reauth, code),
+                    httpStatusCode = code
                 )
             }
             code == 416 -> {
@@ -2046,6 +2613,13 @@ class MultiThreadDownloadEngine(
             "srt", "vtt", "ass",
             "jpg", "jpeg", "png", "webp", "gif", "bmp"
         )
+        internal fun isTikTokCdnHost(url: String): Boolean =
+            TikTokMediaCandidate.isTikTokHost(url)
+
+        internal fun isTikTokSourceOrUrl(url: String, sourcePageUrl: String?): Boolean =
+            (!sourcePageUrl.isNullOrBlank() && YtDlpExtractor.isTikTokHost(sourcePageUrl)) ||
+                TikTokMediaCandidate.isTikTokHost(url)
+
         private const val DEBUG_TAG = "SDM_DEBUG"
         private const val PROGRESS_FLUSH_INTERVAL_MS = 500L
         private const val PROGRESS_FLUSH_BYTE_THRESHOLD = 256L * 1024L // 256 KB

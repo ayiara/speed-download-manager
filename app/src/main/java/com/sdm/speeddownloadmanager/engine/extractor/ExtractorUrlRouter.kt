@@ -72,13 +72,8 @@ object ExtractorUrlRouter {
             return UrlRoute.DIRECT_MEDIA_OR_FILE
         }
 
-        // TikTok photo/slideshow posts (`/photo/`, `/slide/`) carry an image carousel, not a
-        // video stream: yt-dlp only ever answers `Unsupported URL` for them. Keep them out of
-        // the extractor pipeline entirely and hand them to Speed Browser's Media Grabber.
-        if (isTikTokPhotoModePath(host, path)) {
-            return UrlRoute.BROWSER_GRABBER_PAGE
-        }
-
+        // TikTok photo/slideshow posts (`/photo/`, `/slide/`) are now extracted directly into
+        // the Photo Gallery picker by the extractor pipeline.
         if (isSupportedPlatformHost(host)) {
             return UrlRoute.EXTRACTOR_PLATFORM
         }

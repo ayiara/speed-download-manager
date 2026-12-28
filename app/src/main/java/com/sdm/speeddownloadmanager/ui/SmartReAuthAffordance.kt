@@ -1,6 +1,7 @@
 package com.sdm.speeddownloadmanager.ui
 
 import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 
 /**
  * Decides whether a failed task's card should offer the `Smart Re-Auth` action.
@@ -16,8 +17,9 @@ import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
  * So the button is shown only when **all** of these hold:
  * 1. the task was resolved from a supported platform page (`sourcePageUrl` present) - otherwise
  *    there is no page to reopen in Speed Browser,
- * 2. the failure is an access refusal: HTTP 403, a CDN edge denial, or an expired/auth error,
- * 3. the task's media host belongs to TikTok's CDN family.
+ * 2. the failure is an access refusal: HTTP 403, a CDN edge denial, an expired/auth error, or
+ *    a login/anti-bot challenge,
+ * 3. either `sourcePageUrl` or the task's media host belongs to TikTok.
  */
 object SmartReAuthAffordance {
 
@@ -34,13 +36,17 @@ object SmartReAuthAffordance {
         rawError: String?
     ): Boolean {
         if (sourcePageUrl.isNullOrBlank()) return false
-        if (!TikTokMediaCandidate.isTikTokHost(mediaUrl.orEmpty())) return false
+        if (!YtDlpExtractor.isTikTokHost(sourcePageUrl) &&
+            !TikTokMediaCandidate.isTikTokHost(mediaUrl.orEmpty())
+        ) {
+            return false
+        }
         return isAccessRefusal(rawError)
     }
 
     /**
-     * `true` for the failures `Smart Re-Auth` can actually fix: a 403, a CDN edge denial, or an
-     * expired/unauthorized link.
+     * `true` for the failures `Smart Re-Auth` can actually fix: a 403, a CDN edge denial, an
+     * expired/unauthorized link, or a login/private/anti-bot challenge from yt-dlp.
      *
      * Deliberately narrow: a timeout, a 404 or a disk-full error is *not* repaired by capturing a
      * fresh link, so those cards must not offer the action.
@@ -48,6 +54,17 @@ object SmartReAuthAffordance {
     fun isAccessRefusal(rawError: String?): Boolean {
         val text = rawError?.trim().orEmpty()
         if (text.isEmpty()) return false
+
+        val lower = text.lowercase()
+        if (lower.contains("login") ||
+            lower.contains("sign in") ||
+            lower.contains("private") ||
+            lower.contains("captcha") ||
+            lower.contains("anti-bot") ||
+            lower.contains("verify to continue")
+        ) {
+            return true
+        }
 
         return when (DownloadErrorFormatter.classify(text)) {
             DownloadErrorCategory.CDN_BLOCKED,

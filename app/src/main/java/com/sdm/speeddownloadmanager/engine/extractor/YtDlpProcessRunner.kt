@@ -48,9 +48,22 @@ class YtDlpExecutionException(
     val exitCode: Int,
     val stdout: String,
     val stderr: String,
-    message: String = buildMessage(exitCode, stderr)
+    message: String = buildMessage(exitCode, stderr),
+    val httpStatusCode: Int? = extractHttpStatus(stderr),
+    val failedHost: String? = null,
+    val hasTtChainToken: Boolean? = null,
+    val targetMode: String? = null,
+    val workerErrorType: String? = null,
+    val fallbackPlatform: String? = null,
+    val resolvedUrl: String? = null,
+    val loginWallHint: Boolean = false
 ) : IOException(message) {
     companion object {
+        private val HTTP_STATUS_REGEX = Regex("""\bHTTP\s+Error\s+(\d{3})\b""", RegexOption.IGNORE_CASE)
+
+        internal fun extractHttpStatus(text: String): Int? =
+            HTTP_STATUS_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
         private fun buildMessage(exitCode: Int, stderr: String): String {
             val snippet = stderr
                 .lineSequence()
@@ -280,7 +293,11 @@ class YtDlpProcessRunner(
                 YtDlpExecutionException(
                     exitCode = 1,
                     stdout = "",
-                    stderr = errDetail
+                    stderr = errDetail,
+                    workerErrorType = resp.errorType,
+                    fallbackPlatform = resp.fallbackPlatform,
+                    resolvedUrl = resp.resolvedUrl,
+                    loginWallHint = resp.loginWallHint
                 )
             )
         }
@@ -293,6 +310,116 @@ class YtDlpProcessRunner(
                 infoJson = infoJson,
                 pid = resp.pid,
                 timing = outcome.timing
+            )
+        )
+    }
+
+    /**
+     * Streams the selected progressive MP4 format directly inside the warm `ytdlp_worker.py`
+     * process (reusing Python's TLS stack and live `ydl.cookiejar`), writing directly to
+     * [YtDlpDownloadOptions.outputFile] and forwarding structured JSON progress events to
+     * [onProgress]. Coroutine cancellation immediately terminates the active worker stream.
+     */
+    suspend fun downloadToFile(
+        options: YtDlpDownloadOptions,
+        timeoutMs: Long = DEFAULT_STREAM_TIMEOUT_MS,
+        onProgress: (YtDlpStreamProgress) -> Unit = {}
+    ): Result<YtDlpWorkerDownloadResult> {
+        val targetMode = classifyDownloadTargetMode(options.url)
+        if (targetMode == TARGET_MODE_DIRECT_URL && TikTokMediaCandidate.isTikTokHost(options.url)) {
+            val host = YtDlpExtractor.hostOf(options.url)
+            YtDlpExtractor.logTikTokDebug(
+                "YtDlpProcessRunner.downloadToFile: rejected targetMode=$targetMode " +
+                    "formatId=${options.formatId.orEmpty()} hasTtChainToken=false httpStatus=403 host=$host"
+            )
+            return Result.failure(
+                YtDlpExecutionException(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = "Refusing direct TikTok CDN URL download without sourcePageUrl session",
+                    httpStatusCode = 403,
+                    failedHost = host,
+                    hasTtChainToken = false,
+                    targetMode = targetMode
+                )
+            )
+        }
+
+        val outcome = executeWorkerRequest(
+            action = YtDlpWorkerProtocol.ACTION_DOWNLOAD,
+            requireYtDlp = true,
+            timeoutMs = timeoutMs,
+            retryOnceOnBrokenWarmPipe = false,
+            onProgress = onProgress
+        ) { reqId, paths ->
+            YtDlpWorkerProtocol.buildDownloadRequest(
+                id = reqId,
+                options = options,
+                cacheDir = paths.cacheDir,
+                quickJsExecutable = paths.quickJsExecutable
+            )
+        }.getOrElse { return Result.failure(it) }
+
+        val resp = outcome.response
+        val resolvedTargetMode = resp.targetMode ?: targetMode
+        val resolvedFormatId = resp.formatId ?: options.formatId.orEmpty()
+        val resolvedHost = resp.failedHost ?: YtDlpExtractor.hostOf(options.url)
+
+        if (!resp.ok) {
+            val errDetail = buildString {
+                val mainError = resp.error?.trim().orEmpty()
+                val errTail = resp.stderr?.trim().orEmpty()
+                if (errTail.isNotEmpty() && errTail != mainError) {
+                    append(errTail)
+                    if (mainError.isNotEmpty()) {
+                        append('\n')
+                    }
+                }
+                if (mainError.isNotEmpty()) {
+                    append(mainError)
+                }
+            }.ifBlank { "yt-dlp stream download failed" }
+
+            val httpStatus = resp.httpStatus ?: YtDlpExecutionException.extractHttpStatus(errDetail)
+            YtDlpExtractor.logTikTokDebug(
+                "YtDlpProcessRunner.downloadToFile: FAILED targetMode=$resolvedTargetMode " +
+                    "formatId=$resolvedFormatId hasTtChainToken=${resp.hasTtChainToken} " +
+                    "httpStatus=${httpStatus ?: -1} host=$resolvedHost"
+            )
+
+            return Result.failure(
+                YtDlpExecutionException(
+                    exitCode = 1,
+                    stdout = "",
+                    stderr = errDetail,
+                    httpStatusCode = httpStatus,
+                    failedHost = resolvedHost?.takeIf { it.isNotEmpty() },
+                    hasTtChainToken = resp.hasTtChainToken,
+                    targetMode = resolvedTargetMode
+                )
+            )
+        }
+
+        YtDlpExtractor.logTikTokDebug(
+            "YtDlpProcessRunner.downloadToFile: OK targetMode=$resolvedTargetMode " +
+                "formatId=$resolvedFormatId hasTtChainToken=${resp.hasTtChainToken} " +
+                "httpStatus=${resp.httpStatus ?: 200} host=$resolvedHost bytes=${resp.downloadedBytes}"
+        )
+
+        val resolvedPath = resp.filePath?.takeIf { it.isNotBlank() } ?: options.outputFile.absolutePath
+        return Result.success(
+            YtDlpWorkerDownloadResult(
+                filePath = resolvedPath,
+                downloadedBytes = resp.downloadedBytes,
+                totalBytes = resp.totalBytes,
+                mimeType = resp.mimeType,
+                formatId = resp.formatId,
+                pid = resp.pid,
+                timing = outcome.timing,
+                audioFilePath = resp.audioFilePath,
+                audioBytes = resp.audioBytes,
+                hasTtChainToken = resp.hasTtChainToken,
+                targetMode = resolvedTargetMode
             )
         )
     }
@@ -418,6 +545,8 @@ class YtDlpProcessRunner(
         action: String,
         requireYtDlp: Boolean,
         timeoutMs: Long,
+        retryOnceOnBrokenWarmPipe: Boolean = true,
+        onProgress: ((YtDlpStreamProgress) -> Unit)? = null,
         requestBuilder: (requestId: String, paths: RuntimePaths) -> String
     ): Result<WorkerCallOutcome> = withContext(Dispatchers.IO) {
         if (requireYtDlp && installer.getInstalledScriptFile() == null) {
@@ -479,7 +608,8 @@ class YtDlpProcessRunner(
                             val response = sendAndReceiveWithCancellationGuard(
                                 session = session,
                                 requestId = requestId,
-                                requestJson = requestJson
+                                requestJson = requestJson,
+                                onProgress = onProgress
                             )
                             val totalMs = elapsedMsSince(totalStartNanos)
                             val timing = YtDlpWorkerTiming(
@@ -496,7 +626,7 @@ class YtDlpProcessRunner(
                             // Worker died or pipe broke; kill it and transparently respawn once
                             // if we were attempting to reuse a previously warm worker.
                             invalidateAndKillWorker(session)
-                            if (workerWarm && attempt == 1) {
+                            if (retryOnceOnBrokenWarmPipe && workerWarm && attempt == 1) {
                                 AppLog.w(TAG, "Warm yt-dlp worker died mid-request; respawning fresh worker", ioe)
                                 continue
                             }
@@ -611,7 +741,8 @@ class YtDlpProcessRunner(
     private suspend fun sendAndReceiveWithCancellationGuard(
         session: WorkerSession,
         requestId: String,
-        requestJson: String
+        requestJson: String,
+        onProgress: ((YtDlpStreamProgress) -> Unit)? = null
     ): YtDlpWorkerResponse = coroutineScope {
         val completedNormally = AtomicBoolean(false)
         val cancelWatcher = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
@@ -638,9 +769,18 @@ class YtDlpProcessRunner(
                             }"
                         )
                     if (line.isBlank()) continue
-                    val parsed = YtDlpWorkerProtocol.parseResponseLine(line)
-                    if (parsed.id.isEmpty() || parsed.id == requestId) {
-                        return@runInterruptible parsed
+                    when (val frame = YtDlpWorkerProtocol.parseFrameLine(line)) {
+                        is YtDlpWorkerFrame.Progress -> {
+                            if (frame.id.isEmpty() || frame.id == requestId) {
+                                onProgress?.invoke(frame.progress)
+                            }
+                        }
+
+                        is YtDlpWorkerFrame.Response -> {
+                            if (frame.id.isEmpty() || frame.id == requestId) {
+                                return@runInterruptible frame.response
+                            }
+                        }
                     }
                 }
                 @Suppress("UNREACHABLE_CODE")
@@ -884,6 +1024,7 @@ class YtDlpProcessRunner(
         private const val TAG = "SDM_YTDLP_RUNNER"
         const val PERF_TAG = "YtDlpPerf"
         const val DEFAULT_TIMEOUT_MS = 45_000L
+        const val DEFAULT_STREAM_TIMEOUT_MS = 10 * 60 * 1000L
         const val VERSION_TIMEOUT_MS = 15_000L
         const val DEFAULT_IDLE_TIMEOUT_MS = 90_000L
         const val DEFAULT_SOCKET_TIMEOUT_SEC = YtDlpExtractOptions.DEFAULT_SOCKET_TIMEOUT_SEC
@@ -977,6 +1118,23 @@ class YtDlpProcessRunner(
                 }
             }
             return args
+        }
+
+        private const val TARGET_MODE_SOURCE_PAGE = "sourcePageUrl"
+        private const val TARGET_MODE_DIRECT_URL = "directUrl"
+        private val DIRECT_MEDIA_PATH_REGEX = Regex(
+            pattern = """\.(?:mp4|m4v|webm|mov|m4a|mp3|opus|aac|ogg)(?:$|[?#])""",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        internal fun classifyDownloadTargetMode(url: String): String {
+            val trimmed = url.trim()
+            val lower = trimmed.lowercase(Locale.ROOT)
+            return if (lower.contains("/video/tos/") || DIRECT_MEDIA_PATH_REGEX.containsMatchIn(trimmed)) {
+                TARGET_MODE_DIRECT_URL
+            } else {
+                TARGET_MODE_SOURCE_PAGE
+            }
         }
 
         private fun sanitizeSingleLine(value: String): String =

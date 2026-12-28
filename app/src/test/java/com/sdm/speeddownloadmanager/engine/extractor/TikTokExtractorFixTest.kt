@@ -143,6 +143,75 @@ class TikTokExtractorFixTest {
         assertFalse(File(cookieCacheDir, "ytdlp_cache/cookies.txt").exists())
     }
 
+    @Test
+    fun canonicalTikTokCookieOrigin_mapsShortLinksAndSubdomainsToApexOrigin() {
+        assertEquals(
+            "https://tiktok.com/",
+            YtDlpExtractor.canonicalTikTokCookieOrigin("https://vt.tiktok.com/ZSGHNKEUk/")
+        )
+        assertEquals(
+            "https://tiktok.com/",
+            YtDlpExtractor.canonicalTikTokCookieOrigin("https://vm.tiktok.com/ZSGQa5mpS/")
+        )
+        assertEquals(
+            "https://tiktok.com/",
+            YtDlpExtractor.canonicalTikTokCookieOrigin("https://www.tiktok.com/@creator/video/123")
+        )
+        assertEquals(
+            "https://tiktokv.com/",
+            YtDlpExtractor.canonicalTikTokCookieOrigin("https://api.tiktokv.com/aweme/v1/")
+        )
+    }
+
+    @Test
+    fun withTikTokCookies_shortLinkSeedsFromWwwTikTokAndScopesNetscapeFileToApexDomain() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val runtimeManager = PythonRuntimeManager(context)
+        val installer = YtDlpInstaller(context, clientProvider = { okhttp3.OkHttpClient() })
+        val runner = YtDlpProcessRunner(runtimeManager, installer)
+
+        val queriedUrls = mutableListOf<String>()
+        val extractor = YtDlpExtractor(
+            processRunner = runner,
+            cookieReader = { url ->
+                queriedUrls += url
+                if (url == "https://www.tiktok.com/") {
+                    "tt_chain_token=chain_abc; ttwid=ttwid_xyz"
+                } else {
+                    null
+                }
+            },
+            cookieCacheDir = cookieCacheDir
+        )
+
+        val baseOptions = YtDlpExtractor.buildSingleOrPlaylistOptions("https://vt.tiktok.com/ZSGHNKEUk/")
+        val seeded = with(extractor) {
+            baseOptions.withTikTokCookies("https://vt.tiktok.com/ZSGHNKEUk/")
+        }
+
+        val cookieFile = seeded.cookieFile
+        try {
+            assertTrue("Must consult https://www.tiktok.com/ for short links", "https://www.tiktok.com/" in queriedUrls)
+            assertTrue("Expected seeded Netscape cookie file", cookieFile != null && cookieFile.isFile)
+            val content = cookieFile!!.readText()
+            assertTrue("Must contain tt_chain_token", content.contains("tt_chain_token\tchain_abc"))
+            assertTrue("Must contain ttwid", content.contains("ttwid\tttwid_xyz"))
+            assertTrue(
+                "Cookie file must scope cookies to .tiktok.com so redirects to www.tiktok.com and CDN receive them",
+                content.lines().any { line ->
+                    val cols = line.split('\t')
+                    cols.size == 7 && cols[0] == ".tiktok.com" && cols[1] == "TRUE"
+                }
+            )
+            assertFalse(
+                "Must NOT scope short-link cookies exclusively to .vt.tiktok.com",
+                content.contains(".vt.tiktok.com")
+            )
+        } finally {
+            cookieFile?.delete()
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // 2. Header/cookie propagation — merge must never clear an existing session
     // ---------------------------------------------------------------------------------------
@@ -316,7 +385,7 @@ class TikTokExtractorFixTest {
     // ---------------------------------------------------------------------------------------
 
     @Test
-    fun classifyUrl_tiktokPhotoAndSlideRouteToBrowserGrabberNotExtractor() {
+    fun classifyUrl_tiktokPhotoAndSlideRouteToExtractorPlatformForPhotoGallery() {
         val photoUrls = listOf(
             "https://www.tiktok.com/@creator/photo/7400112233445566778",
             "https://www.tiktok.com/@creator/slide/7400112233445566778",
@@ -326,8 +395,8 @@ class TikTokExtractorFixTest {
 
         for (url in photoUrls) {
             assertEquals(
-                "TikTok photo post must bypass yt-dlp: $url",
-                UrlRoute.BROWSER_GRABBER_PAGE,
+                "TikTok photo post must route to extractor for Photo Gallery extraction: $url",
+                UrlRoute.EXTRACTOR_PLATFORM,
                 ExtractorUrlRouter.classifyUrl(url)
             )
             assertTrue(ExtractorUrlRouter.isTikTokPhotoModeUrl(url))

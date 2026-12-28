@@ -26,6 +26,12 @@ import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstaller
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpProcessRunner
+import com.sdm.speeddownloadmanager.engine.extractor.AndroidSilentWebViewMediaResolver
+import com.sdm.speeddownloadmanager.engine.extractor.AndroidSilentWebViewPhotoGalleryResolver
+import com.sdm.speeddownloadmanager.engine.extractor.SilentWebViewMediaResolver
+import com.sdm.speeddownloadmanager.engine.extractor.SilentWebViewPhotoGalleryResolver
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallback
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpWorkerStreamFallback
 import com.sdm.speeddownloadmanager.engine.hls.HlsDownloadEngine
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.engine.hls.HlsSegmentMuxer
@@ -176,8 +182,17 @@ class SpeedDownloadApp : Application() {
     val ytDlpExtractor: YtDlpExtractor by lazy {
         YtDlpExtractor(
             processRunner = ytDlpProcessRunner,
-            cookieCacheDir = cacheDir
+            cookieCacheDir = cacheDir,
+            silentPhotoGalleryResolverProvider = { silentPhotoGalleryResolver }
         )
+    }
+
+    /**
+     * Strictly lazy offscreen WebView fallback for TikTok Photo Mode & Instagram Photo/Carousel
+     * posts when Python HTML extraction hits a JS challenge or login gate. Zero init in `onCreate()`.
+     */
+    val silentPhotoGalleryResolver: SilentWebViewPhotoGalleryResolver by lazy {
+        AndroidSilentWebViewPhotoGalleryResolver(appContext = applicationContext)
     }
 
     val pairedStreamDownloadCoordinator: PairedStreamDownloadCoordinator by lazy {
@@ -198,7 +213,10 @@ class SpeedDownloadApp : Application() {
             settingsRepository = settingsRepository,
             coordinator = pairedStreamDownloadCoordinator,
             directDownloadEngine = downloadEngine,
-            extractorProvider = { ytDlpExtractor }
+            extractorProvider = { ytDlpExtractor },
+            fileExporter = fileExporter,
+            ytDlpStreamFallbackProvider = { ytDlpStreamFallback },
+            silentWebViewResolverProvider = { silentWebViewMediaResolver }
         )
     }
 
@@ -220,6 +238,25 @@ class SpeedDownloadApp : Application() {
             extractorProvider = { ytDlpExtractor },
             isExtractorInstalled = { ytDlpInstaller.getStatus() is YtDlpInstallState.Ready }
         )
+    }
+
+    /**
+     * Strictly lazy warm yt-dlp stream fallback used only when an initial TikTok CDN handoff
+     * fails with HTTP 401/403 at 0 bytes in OkHttp (e.g. TLS/JA3 mismatch). Zero startup cost.
+     */
+    val ytDlpStreamFallback: YtDlpStreamFallback by lazy {
+        YtDlpWorkerStreamFallback(
+            extractorProvider = { ytDlpExtractor },
+            isExtractorInstalled = { ytDlpInstaller.getStatus() is YtDlpInstallState.Ready }
+        )
+    }
+
+    /**
+     * Layer B strictly lazy offscreen WebView resolver triggered only when Layer A (`ytdlp_worker.py`)
+     * still receives HTTP 401/403 on a TikTok download. Zero WebView initialization in `onCreate()`.
+     */
+    val silentWebViewMediaResolver: SilentWebViewMediaResolver by lazy {
+        AndroidSilentWebViewMediaResolver(appContext = applicationContext)
     }
 
     override fun onCreate() {
@@ -279,7 +316,9 @@ class SpeedDownloadApp : Application() {
             fileExporter = fileExporter,
             settingsRepository = settingsRepository,
             bandwidthLimiter = bandwidthLimiter,
-            clientProvider = okHttpClientProvider::resolveClient
+            clientProvider = okHttpClientProvider::resolveClient,
+            ytDlpStreamFallbackProvider = { ytDlpStreamFallback },
+            silentWebViewResolverProvider = { silentWebViewMediaResolver }
         )
 
         adBlockFilterManager = AdBlockFilterManager(

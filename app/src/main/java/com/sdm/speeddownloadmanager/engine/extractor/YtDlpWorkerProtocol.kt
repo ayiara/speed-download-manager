@@ -62,6 +62,53 @@ data class YtDlpWorkerExtractResult(
     val timing: YtDlpWorkerTiming
 )
 
+/**
+ * Structured options passed to the persistent `ytdlp_worker.py` process for a warm
+ * stream-download fallback (e.g. TikTok CDN 401/403 bypass using Python's TLS + live cookiejar).
+ */
+data class YtDlpDownloadOptions(
+    val url: String,
+    val outputFile: File,
+    val formatId: String? = null,
+    val audioOutputFile: File? = null,
+    val audioFormatId: String? = null,
+    val audioOnly: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
+    val forceIpv4: Boolean = true,
+    val socketTimeoutSec: Int = DEFAULT_STREAM_SOCKET_TIMEOUT_SEC,
+    val cookieFile: File? = null
+) {
+    companion object {
+        const val DEFAULT_STREAM_SOCKET_TIMEOUT_SEC = 20
+    }
+}
+
+/**
+ * Live progress event emitted by `ytdlp_worker.py` while streaming a media file to disk.
+ */
+data class YtDlpStreamProgress(
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val speedBytesPerSec: Long
+)
+
+/**
+ * Result returned from a worker `download` request.
+ */
+data class YtDlpWorkerDownloadResult(
+    val filePath: String,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val mimeType: String?,
+    val formatId: String?,
+    val pid: Int,
+    val timing: YtDlpWorkerTiming,
+    val audioFilePath: String? = null,
+    val audioBytes: Long = 0L,
+    val hasTtChainToken: Boolean? = null,
+    val targetMode: String? = null
+)
+
 internal data class YtDlpWorkerReadyMessage(
     val pid: Int,
     val ytdlpLoaded: Boolean,
@@ -81,8 +128,37 @@ internal data class YtDlpWorkerResponse(
     val ytdlpVersion: String?,
     val error: String?,
     val errorType: String?,
-    val stderr: String?
+    val stderr: String?,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val filePath: String? = null,
+    val mimeType: String? = null,
+    val formatId: String? = null,
+    val audioFilePath: String? = null,
+    val audioBytes: Long = 0L,
+    val httpStatus: Int? = null,
+    val failedHost: String? = null,
+    val hasTtChainToken: Boolean? = null,
+    val targetMode: String? = null,
+    val fallbackPlatform: String? = null,
+    val resolvedUrl: String? = null,
+    val loginWallHint: Boolean = false
 )
+
+internal sealed interface YtDlpWorkerFrame {
+    val id: String
+
+    data class Progress(
+        override val id: String,
+        val progress: YtDlpStreamProgress
+    ) : YtDlpWorkerFrame
+
+    data class Response(
+        val response: YtDlpWorkerResponse
+    ) : YtDlpWorkerFrame {
+        override val id: String get() = response.id
+    }
+}
 
 /**
  * Pure JSON-lines request/response framing and YouTube lookup heuristics for `ytdlp_worker.py`.
@@ -92,6 +168,7 @@ object YtDlpWorkerProtocol {
     const val ACTION_PING = "ping"
     const val ACTION_VERSION = "version"
     const val ACTION_EXTRACT = "extract"
+    const val ACTION_DOWNLOAD = "download"
     const val ACTION_SHUTDOWN = "shutdown"
 
     fun buildPingRequest(id: String): String =
@@ -168,6 +245,51 @@ object YtDlpWorkerProtocol {
         return payload.toString()
     }
 
+    fun buildDownloadRequest(
+        id: String,
+        options: YtDlpDownloadOptions,
+        cacheDir: File,
+        quickJsExecutable: File
+    ): String {
+        val payload = JSONObject().apply {
+            put("id", id)
+            put("action", ACTION_DOWNLOAD)
+            put("url", options.url.trim())
+            put("output_path", options.outputFile.absolutePath)
+            options.formatId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("format_id", it) }
+            options.audioOutputFile?.let { put("audio_output_path", it.absolutePath) }
+            options.audioFormatId?.trim()?.takeIf { it.isNotEmpty() }?.let { put("audio_format_id", it) }
+            if (options.audioOnly) {
+                put("audio_only", true)
+            }
+            put("force_ipv4", options.forceIpv4)
+            put("socket_timeout", options.socketTimeoutSec.coerceAtLeast(1))
+            put("cache_dir", cacheDir.absolutePath)
+            put("quickjs_path", quickJsExecutable.absolutePath)
+
+            options.cookieFile?.let { cookieFile ->
+                if (cookieFile.isFile && cookieFile.length() > 0L) {
+                    put("cookie_file", cookieFile.absolutePath)
+                }
+            }
+
+            if (options.headers.isNotEmpty()) {
+                val headersObj = JSONObject()
+                for ((rawKey, rawValue) in options.headers) {
+                    val key = sanitizeSingleLine(rawKey)
+                    val value = sanitizeSingleLine(rawValue)
+                    if (key.isNotEmpty() && value.isNotEmpty()) {
+                        headersObj.put(key, value)
+                    }
+                }
+                if (headersObj.length() > 0) {
+                    put("headers", headersObj)
+                }
+            }
+        }
+        return payload.toString()
+    }
+
     internal fun parseReadyLine(line: String): YtDlpWorkerReadyMessage {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) {
@@ -189,6 +311,27 @@ object YtDlpWorkerProtocol {
         )
     }
 
+    internal fun parseFrameLine(line: String): YtDlpWorkerFrame {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) {
+            throw IOException("Empty response line from yt-dlp worker")
+        }
+        val obj = runCatching { JSONObject(trimmed) }.getOrElse { err ->
+            throw IOException("Malformed JSON response from yt-dlp worker: ${trimmed.take(200)}", err)
+        }
+        if (obj.optString("type", "").equals("progress", ignoreCase = true)) {
+            return YtDlpWorkerFrame.Progress(
+                id = obj.optString("id", ""),
+                progress = YtDlpStreamProgress(
+                    downloadedBytes = obj.optLong("downloaded_bytes", 0L).coerceAtLeast(0L),
+                    totalBytes = obj.optLong("total_bytes", -1L),
+                    speedBytesPerSec = obj.optLong("speed_bps", 0L).coerceAtLeast(0L)
+                )
+            )
+        }
+        return YtDlpWorkerFrame.Response(parseResponseObject(obj))
+    }
+
     internal fun parseResponseLine(line: String): YtDlpWorkerResponse {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) {
@@ -197,7 +340,11 @@ object YtDlpWorkerProtocol {
         val obj = runCatching { JSONObject(trimmed) }.getOrElse { err ->
             throw IOException("Malformed JSON response from yt-dlp worker: ${trimmed.take(200)}", err)
         }
-        return YtDlpWorkerResponse(
+        return parseResponseObject(obj)
+    }
+
+    private fun parseResponseObject(obj: JSONObject): YtDlpWorkerResponse =
+        YtDlpWorkerResponse(
             id = obj.optString("id", ""),
             ok = obj.optBoolean("ok", false),
             pid = obj.optInt("pid", -1),
@@ -208,9 +355,30 @@ object YtDlpWorkerProtocol {
             ytdlpVersion = obj.optNullableString("ytdlp_version"),
             error = obj.optNullableString("error"),
             errorType = obj.optNullableString("error_type"),
-            stderr = obj.optNullableString("stderr")
+            stderr = obj.optNullableString("stderr"),
+            downloadedBytes = obj.optLong("downloaded_bytes", 0L).coerceAtLeast(0L),
+            totalBytes = obj.optLong("total_bytes", -1L),
+            filePath = obj.optNullableString("file_path"),
+            mimeType = obj.optNullableString("mime_type"),
+            formatId = obj.optNullableString("format_id"),
+            audioFilePath = obj.optNullableString("audio_file_path"),
+            audioBytes = obj.optLong("audio_bytes", 0L).coerceAtLeast(0L),
+            httpStatus = if (obj.has("http_status") && !obj.isNull("http_status")) {
+                obj.optInt("http_status", -1).takeIf { it in 100..599 }
+            } else {
+                null
+            },
+            failedHost = obj.optNullableString("failed_host"),
+            hasTtChainToken = if (obj.has("has_tt_chain_token") && !obj.isNull("has_tt_chain_token")) {
+                obj.optBoolean("has_tt_chain_token")
+            } else {
+                null
+            },
+            targetMode = obj.optNullableString("target_mode"),
+            fallbackPlatform = obj.optNullableString("fallback_platform"),
+            resolvedUrl = obj.optNullableString("resolved_url"),
+            loginWallHint = obj.optBoolean("login_wall_hint", false)
         )
-    }
 
     /**
      * Returns `true` for YouTube domains (`youtube.com`, `m.youtube.com`, `music.youtube.com`,
@@ -327,4 +495,25 @@ object YtDlpWorkerProtocol {
 
     private fun sanitizeSingleLine(value: String): String =
         value.replace("\r", "").replace("\n", "").trim()
+}
+
+/**
+ * Compact Room-v10-compatible descriptor stored in `DownloadTaskEntity.audioPlaylistUrl` on
+ * `DownloadType.DIRECT` extractor tasks to preserve the chosen `yt-dlp` `format_id` without
+ * changing the Room database schema or polluting `customHeadersJson`.
+ */
+object YtDlpDirectFormatDescriptor {
+    private const val PREFIX = "ytdlp-fmt:"
+
+    fun encode(formatId: String?): String? {
+        val clean = formatId?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        return "$PREFIX$clean"
+    }
+
+    fun decode(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (!trimmed.startsWith(PREFIX)) return null
+        return trimmed.removePrefix(PREFIX).trim().takeIf { it.isNotEmpty() }
+    }
 }

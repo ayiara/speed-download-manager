@@ -59,4 +59,16 @@ interface ExtractorDownloadEnqueuer {
         headers: Map<String, String>,
         startImmediately: Boolean = true
     ): Result<Int>
+
+    suspend fun enqueuePhotoGalleryItems(
+        gallery: PhotoGalleryResult,
+        selectedItems: List<ExtractedPhotoItem>,
+        startImmediately: Boolean = true
+    ): Result<Int> = Result.success(selectedItems.size)
+
+    suspend fun enqueueGalleryBackgroundAudio(
+        gallery: PhotoGalleryResult,
+        audio: ExtractedAudioItem,
+        startImmediately: Boolean = true
+    ): Result<Long> = Result.success(1L)
 }

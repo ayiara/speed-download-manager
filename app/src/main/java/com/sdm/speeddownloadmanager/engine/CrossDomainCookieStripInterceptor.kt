@@ -64,6 +64,7 @@ class CrossDomainCookieStripInterceptor : Interceptor {
 
         private val TIKTOK_CDN_FAMILY = setOf(
             "tiktok.com",
+            "tiktok.us",
             "tiktokv.com",
             "tiktokcdn.com",
             "tiktokcdn-us.com",

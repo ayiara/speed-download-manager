@@ -104,6 +104,8 @@ sealed interface ExtractedPage {
         val nextStartIndex: Int,
         val hasMore: Boolean
     ) : ExtractedPage
+
+    data class PhotoGallery(val gallery: PhotoGalleryResult) : ExtractedPage
 }
 
 /**
@@ -128,6 +130,9 @@ object YtDlpJsonParser {
         requestedEnd: Int = 20
     ): ExtractedPage {
         val type = root.optCleanString("_type")?.lowercase(Locale.ROOT)
+        if (type == "photo_gallery") {
+            return ExtractedPage.PhotoGallery(parsePhotoGalleryObject(root))
+        }
         val entries = root.optJSONArray("entries")
 
         val isPlaylist = type == "playlist" ||
@@ -138,6 +143,79 @@ object YtDlpJsonParser {
             return parsePlaylistObject(root, entries, requestedStart, requestedEnd)
         }
         return ExtractedPage.Single(parseVideoObject(root))
+    }
+
+    fun parsePhotoGalleryObject(root: JSONObject): PhotoGalleryResult {
+        val platform = root.optCleanString("platform")?.lowercase(Locale.ROOT) ?: "photo"
+        val id = root.optCleanString("id") ?: "post"
+        val title = root.optCleanString("title") ?: "Photos"
+        val author = root.optCleanString("author") ?: root.optCleanString("uploader")
+        val webpageUrl = root.optCleanString("webpage_url") ?: ""
+        val httpHeaders = parseHeaders(root.optJSONObject("http_headers"))
+
+        val items = mutableListOf<ExtractedPhotoItem>()
+        val rawItems = root.optJSONArray("items")
+        if (rawItems != null) {
+            for (i in 0 until rawItems.length()) {
+                val obj = rawItems.optJSONObject(i) ?: continue
+                val imageUrl = obj.optCleanString("image_url") ?: obj.optCleanString("url") ?: continue
+                if (!isHttpUrl(imageUrl)) continue
+                val itemId = obj.optCleanString("id") ?: "${id}_slide_${items.size + 1}"
+                val thumbUrl = obj.optCleanString("thumbnail_url") ?: imageUrl
+                val width = obj.optCleanInt("width")
+                val height = obj.optCleanInt("height")
+                val isVideo = obj.optBoolean("is_video", false)
+                val ext = obj.optCleanString("extension")
+                    ?: if (isVideo) "mp4" else PhotoGalleryHtmlParser.inferImageExtension(imageUrl)
+                items.add(
+                    ExtractedPhotoItem(
+                        id = itemId,
+                        imageUrl = imageUrl,
+                        thumbnailUrl = thumbUrl,
+                        width = width,
+                        height = height,
+                        extension = ext,
+                        isVideo = isVideo
+                    )
+                )
+            }
+        }
+        if (items.isEmpty()) {
+            throw IllegalArgumentException("Photo gallery payload contains no downloadable items")
+        }
+
+        val audioObj = root.optJSONObject("background_audio")
+        val backgroundAudio = audioObj?.optCleanString("url")?.takeIf { isHttpUrl(it) }?.let { audioUrl ->
+            val audioHeaders = mergeHttpHeaders(
+                httpHeaders,
+                parseHeaders(audioObj.optJSONObject("http_headers"))
+            )
+            ExtractedAudioItem(
+                url = audioUrl,
+                title = audioObj.optCleanString("title"),
+                extension = audioObj.optCleanString("extension")
+                    ?: PhotoGalleryHtmlParser.inferAudioExtension(audioUrl),
+                httpHeaders = audioHeaders
+            )
+        }
+
+        val extractionSource = root.optCleanString("extraction_source")
+        val hasCarouselHint = root.optBoolean("carousel_hint", false)
+        val parsedScopeKey = root.optCleanString("scope_key")
+
+        return PhotoGalleryResult(
+            id = id,
+            platform = platform,
+            title = title,
+            author = author,
+            webpageUrl = webpageUrl,
+            items = items,
+            backgroundAudio = backgroundAudio,
+            httpHeaders = httpHeaders,
+            extractionSource = extractionSource,
+            hasCarouselHint = hasCarouselHint,
+            parsedScopeKey = parsedScopeKey
+        )
     }
 
     fun parseVideo(jsonText: String): ExtractedVideo =

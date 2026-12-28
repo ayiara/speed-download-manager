@@ -13,11 +13,20 @@ import androidx.test.core.app.ApplicationProvider
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallback
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallbackExhaustedException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallbackProgress
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallbackResult
 import com.sdm.speeddownloadmanager.engine.muxer.MuxContainer
 import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamDownloadCoordinator
 import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamRequest
 import com.sdm.speeddownloadmanager.engine.muxer.StreamSourceSpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
@@ -35,6 +44,7 @@ import okio.BufferedSource
 import okio.Source
 import okio.Timeout
 import okio.buffer
+import java.net.InetAddress
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -532,6 +542,435 @@ class MultiThreadDownloadEngineTest {
             override fun contentType(): MediaType = "application/octet-stream".toMediaType()
             override fun contentLength(): Long = declaredLength
             override fun source(): BufferedSource = source.buffer()
+        }
+    }
+
+    @Test
+    fun tiktokCdnDownload_skipsHeadProbe_preservesSessionHeadersAcrossRedirects_andFallsBackToSingleStreamGetOnRange403() = runBlocking {
+        val payload = ByteArray(96_000) { idx -> ((idx * 19 + 5) and 0xFF).toByte() }
+        val recordedMethods = CopyOnWriteArrayList<String>()
+        val redirectedHeaders = CopyOnWriteArrayList<Map<String, String>>()
+
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                recordedMethods.add(request.method ?: "")
+                val path = request.path.orEmpty()
+                val hostHeader = request.getHeader("Host").orEmpty()
+                if (path == "/video/tos/entry.mp4") {
+                    // Simulate TikTok CDN redirecting from v16-webapp-prime.tiktok.com -> v16m-default.tiktokcdn-us.com
+                    return MockResponse()
+                        .setResponseCode(302)
+                        .addHeader("Location", "http://v16m-default.tiktokcdn-us.com:${server.port}/video/tos/final.mp4")
+                }
+                if (path == "/video/tos/final.mp4") {
+                    val hdrMap = LinkedHashMap<String, String>()
+                    request.getHeader("Cookie")?.let { hdrMap["cookie"] = it }
+                    request.getHeader("Referer")?.let { hdrMap["referer"] = it }
+                    request.getHeader("User-Agent")?.let { hdrMap["user-agent"] = it }
+                    hdrMap["host"] = hostHeader
+                    redirectedHeaders.add(hdrMap)
+
+                    // Simulate TikTok edge denying Range requests with 403 while allowing plain single-stream GET
+                    if (request.getHeader("Range") != null) {
+                        return MockResponse().setResponseCode(403)
+                    }
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Content-Type", "video/mp4")
+                        .addHeader("Content-Length", payload.size.toString())
+                        .setBody(Buffer().write(payload))
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        server.start(InetAddress.getLoopbackAddress(), 0)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val loopbackDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getLoopbackAddress())
+            }
+            val client = OkHttpClient.Builder()
+                .dns(loopbackDns)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .addNetworkInterceptor(CrossDomainCookieStripInterceptor())
+                .build()
+
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+
+            val repository = DownloadRepository(
+                downloadDao = db.downloadDao(),
+                appContext = context,
+                fileExporter = fileExporter
+            )
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository)
+            )
+
+            val taskId = repository.createTask(
+                url = "http://v16-webapp-prime.tiktok.com:${server.port}/video/tos/entry.mp4",
+                customFileName = "tiktok_redirect_clip.mp4",
+                threadCount = 4,
+                cookie = "tt_chain_token=chain_1; ttwid=ttwid_2",
+                referer = "https://www.tiktok.com/",
+                userAgent = "Mozilla/5.0 TikTokUnit/1.0",
+                sourcePageUrl = "https://vt.tiktok.com/ZSGHNKEUk/"
+            )
+
+            engine.downloadTask(taskId)
+
+            assertFalse(
+                "TikTok CDN probe MUST skip HEAD requests (saw: $recordedMethods)",
+                recordedMethods.any { it.equals("HEAD", ignoreCase = true) }
+            )
+            assertTrue("Expected redirected requests on tiktokcdn-us.com", redirectedHeaders.isNotEmpty())
+            for (hdrs in redirectedHeaders) {
+                assertEquals(
+                    "Cookie must be preserved across TikTok CDN redirect",
+                    "tt_chain_token=chain_1; ttwid=ttwid_2",
+                    hdrs["cookie"]
+                )
+                assertEquals("https://www.tiktok.com/", hdrs["referer"])
+                assertEquals("Mozilla/5.0 TikTokUnit/1.0", hdrs["user-agent"])
+            }
+
+            val completed = repository.getTask(taskId)!!
+            assertEquals(DownloadStatus.COMPLETED, completed.status)
+            assertFalse("Single-stream fallback must mark supportsRange=false", completed.supportsRange)
+            assertEquals(payload.size.toLong(), completed.downloadedBytes)
+
+            val exportedFile = File(exportedFilesDir, completed.fileName)
+            assertTrue("Exported file must exist", exportedFile.exists())
+            assertArrayEquals(payload, exportedFile.readBytes())
+        } finally {
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun tiktokInitial403AtZeroBytes_fallsBackOnceToWarmYtDlpWorkerStream_withProgressUpdates() = runBlocking {
+        val payload = ByteArray(80_000) { idx -> ((idx * 13 + 11) and 0xFF).toByte() }
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(403)
+        }
+        server.start(InetAddress.getLoopbackAddress(), 0)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val loopbackDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getLoopbackAddress())
+            }
+            val client = OkHttpClient.Builder()
+                .dns(loopbackDns)
+                .build()
+
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+
+            val repository = DownloadRepository(
+                downloadDao = db.downloadDao(),
+                appContext = context,
+                fileExporter = fileExporter
+            )
+
+            val fallbackCalls = AtomicInteger(0)
+            val capturedSourceUrls = CopyOnWriteArrayList<String>()
+            val fallback = YtDlpStreamFallback { sourcePageUrl, outputFile, _, onProgress ->
+                fallbackCalls.incrementAndGet()
+                capturedSourceUrls.add(sourcePageUrl)
+                val half = payload.size / 2
+                outputFile.outputStream().use { out ->
+                    out.write(payload, 0, half)
+                    onProgress(
+                        YtDlpStreamFallbackProgress(
+                            downloadedBytes = half.toLong(),
+                            totalBytes = payload.size.toLong(),
+                            speedBytesPerSec = 500_000L
+                        )
+                    )
+                    out.write(payload, half, payload.size - half)
+                    onProgress(
+                        YtDlpStreamFallbackProgress(
+                            downloadedBytes = payload.size.toLong(),
+                            totalBytes = payload.size.toLong(),
+                            speedBytesPerSec = 800_000L
+                        )
+                    )
+                }
+                Result.success(
+                    YtDlpStreamFallbackResult(
+                        downloadedBytes = payload.size.toLong(),
+                        totalBytes = payload.size.toLong(),
+                        mimeType = "video/mp4"
+                    )
+                )
+            }
+
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository),
+                ytDlpStreamFallbackProvider = { fallback }
+            )
+
+            val taskId = repository.createTask(
+                url = "http://v16-webapp-prime.tiktok.com:${server.port}/video/tos/blocked.mp4",
+                customFileName = "tiktok_fallback_clip.mp4",
+                threadCount = 4,
+                referer = "https://www.tiktok.com/",
+                sourcePageUrl = "https://vt.tiktok.com/ZSGHNKEUk/"
+            )
+
+            val snapshots = CopyOnWriteArrayList<DownloadProgressSnapshot>()
+            engine.downloadTask(taskId) { snapshots.add(it) }
+
+            assertEquals("Warm yt-dlp fallback must run exactly once", 1, fallbackCalls.get())
+            assertEquals(listOf("https://vt.tiktok.com/ZSGHNKEUk/"), capturedSourceUrls)
+            assertTrue("Expected progress snapshots from warm worker", snapshots.size >= 2)
+            assertEquals(payload.size.toLong(), snapshots.last().downloadedBytes)
+            assertEquals(payload.size.toLong(), snapshots.last().totalBytes)
+
+            val completed = repository.getTask(taskId)!!
+            assertEquals(DownloadStatus.COMPLETED, completed.status)
+            assertEquals(payload.size.toLong(), completed.downloadedBytes)
+            val exported = File(exportedFilesDir, completed.fileName)
+            assertTrue("Exported file must exist", exported.exists())
+            assertArrayEquals(payload, exported.readBytes())
+        } finally {
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun tiktokInitial403AtZeroBytes_fallbackFailure_isSingleAttemptAndThrowsExhausted() = runBlocking {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(403)
+        }
+        server.start(InetAddress.getLoopbackAddress(), 0)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val loopbackDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getLoopbackAddress())
+            }
+            val client = OkHttpClient.Builder().dns(loopbackDns).build()
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+            val repository = DownloadRepository(db.downloadDao(), context, fileExporter)
+
+            val fallbackCalls = AtomicInteger(0)
+            var capturedTempFile: File? = null
+            val fallback = YtDlpStreamFallback { _, outputFile, _, _ ->
+                fallbackCalls.incrementAndGet()
+                capturedTempFile = outputFile
+                outputFile.writeBytes(ByteArray(128))
+                Result.failure(IOException("Private TikTok video"))
+            }
+
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository),
+                ytDlpStreamFallbackProvider = { fallback }
+            )
+
+            val taskId = repository.createTask(
+                url = "http://v16-webapp-prime.tiktok.com:${server.port}/video/tos/private.mp4",
+                customFileName = "private_clip.mp4",
+                threadCount = 4,
+                sourcePageUrl = "https://www.tiktok.com/@creator/video/999"
+            )
+
+            var thrown: Throwable? = null
+            try {
+                engine.downloadTask(taskId)
+            } catch (t: Throwable) {
+                thrown = t
+            }
+
+            assertTrue(
+                "Expected YtDlpStreamFallbackExhaustedException but got ${thrown?.javaClass?.simpleName}",
+                thrown is YtDlpStreamFallbackExhaustedException
+            )
+            assertEquals("Fallback must only be attempted once", 1, fallbackCalls.get())
+            assertFalse("Partial temp file must be cleaned up on failure", capturedTempFile!!.exists())
+            assertEquals(DownloadStatus.FAILED, repository.getTask(taskId)!!.status)
+        } finally {
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun tiktokWarmYtDlpFallback_cancellation_abortsAndCleansUpTempFile() = runBlocking {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(403)
+        }
+        server.start(InetAddress.getLoopbackAddress(), 0)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val loopbackDns = object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> =
+                    listOf(InetAddress.getLoopbackAddress())
+            }
+            val client = OkHttpClient.Builder().dns(loopbackDns).build()
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+            val repository = DownloadRepository(db.downloadDao(), context, fileExporter)
+
+            val startedSignal = CompletableDeferred<File>()
+            val cancelledSignal = CompletableDeferred<Boolean>()
+            val fallback = YtDlpStreamFallback { _, outputFile, _, onProgress ->
+                outputFile.writeBytes(ByteArray(4096))
+                onProgress(YtDlpStreamFallbackProgress(4096L, 100_000L, 10_000L))
+                startedSignal.complete(outputFile)
+                try {
+                    delay(30_000L)
+                    Result.success(YtDlpStreamFallbackResult(100_000L, 100_000L, "video/mp4"))
+                } catch (ce: CancellationException) {
+                    cancelledSignal.complete(true)
+                    throw ce
+                }
+            }
+
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository),
+                ytDlpStreamFallbackProvider = { fallback }
+            )
+
+            val taskId = repository.createTask(
+                url = "http://v16-webapp-prime.tiktok.com:${server.port}/video/tos/cancel.mp4",
+                customFileName = "cancel_clip.mp4",
+                threadCount = 4,
+                sourcePageUrl = "https://vt.tiktok.com/ZSGcancel/"
+            )
+
+            val job = launch {
+                engine.downloadTask(taskId)
+            }
+
+            val tempFile = startedSignal.await()
+            assertTrue("Temp file should exist while streaming", tempFile.exists())
+            job.cancel()
+            job.join()
+
+            assertTrue("Fallback must observe coroutine cancellation", cancelledSignal.await())
+            assertFalse("Temp file MUST be deleted on cancellation without leaking", tempFile.exists())
+            assertNull("Runtime metrics must be cleared on cancellation", repository.runtimeMetrics.value[taskId])
+        } finally {
+            server.shutdown()
+            db.close()
+        }
+    }
+
+    @Test
+    fun nonTikTokUrlInitial403_doesNotInvokeYtDlpStreamFallback() = runBlocking {
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(403)
+        }
+        server.start(InetAddress.getLoopbackAddress(), 0)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val client = OkHttpClient.Builder().build()
+            val settingsRepository = SettingsRepository(context)
+            val fileExporter = FileExporter(settingsRepository)
+            registerAmpleDiskSpace(context, fileExporter)
+            val repository = DownloadRepository(db.downloadDao(), context, fileExporter)
+
+            val fallbackCalls = AtomicInteger(0)
+            val fallback = YtDlpStreamFallback { _, _, _, _ ->
+                fallbackCalls.incrementAndGet()
+                Result.failure(IOException("Should never be called"))
+            }
+
+            val engine = MultiThreadDownloadEngine(
+                context = context,
+                okHttpClient = client,
+                repository = repository,
+                fileExporter = fileExporter,
+                settingsRepository = settingsRepository,
+                bandwidthLimiter = BandwidthLimiter(settingsRepository),
+                ytDlpStreamFallbackProvider = { fallback }
+            )
+
+            val ytTaskId = repository.createTask(
+                url = server.url("/videoplayback").toString(),
+                customFileName = "yt_clip.mp4",
+                threadCount = 4,
+                sourcePageUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            )
+            val directTaskId = repository.createTask(
+                url = server.url("/secret.zip").toString(),
+                customFileName = "secret.zip",
+                threadCount = 4,
+                sourcePageUrl = "https://example.com/downloads"
+            )
+
+            runCatching { engine.downloadTask(ytTaskId) }
+            runCatching { engine.downloadTask(directTaskId) }
+
+            assertEquals("YouTube and generic direct HTTP 403 must NOT trigger warm yt-dlp fallback", 0, fallbackCalls.get())
+        } finally {
+            server.shutdown()
+            db.close()
         }
     }
 

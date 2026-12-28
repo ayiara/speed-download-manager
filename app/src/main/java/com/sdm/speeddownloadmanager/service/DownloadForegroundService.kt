@@ -28,6 +28,9 @@ import com.sdm.speeddownloadmanager.engine.DownloadQueueCoordinator
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
+import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpStreamFallbackExhaustedException
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -624,6 +627,21 @@ class DownloadForegroundService : Service() {
                 )
                 updateForegroundNotification(force = true)
 
+                if ((!freshTask.sourcePageUrl.isNullOrBlank() && YtDlpExtractor.isTikTokHost(freshTask.sourcePageUrl)) ||
+                    TikTokMediaCandidate.isTikTokHost(freshTask.url)
+                ) {
+                    val engineName = when (freshTask.downloadType) {
+                        DownloadType.PAIRED_STREAM -> "PairedStreamTaskEngine"
+                        DownloadType.DIRECT -> "MultiThreadDownloadEngine"
+                        else -> freshTask.downloadType.name
+                    }
+                    YtDlpExtractor.logTikTokDebug(
+                        "DownloadForegroundService.launchTaskLocked: task#$taskId type=${freshTask.downloadType} " +
+                            "engine=$engineName sourceHost=${YtDlpExtractor.hostOf(freshTask.sourcePageUrl.orEmpty())} " +
+                            "urlHost=${YtDlpExtractor.hostOf(freshTask.url)} hasCookie=${!freshTask.cookie.isNullOrBlank()}"
+                    )
+                }
+
                 when (freshTask.downloadType) {
                     DownloadType.HLS -> {
                         app.hlsDownloadEngine.downloadTask(taskId) { snapshot ->
@@ -1160,6 +1178,17 @@ class DownloadForegroundService : Service() {
      * genuine permission failure can never turn into an infinite retry loop.
      */
     private suspend fun tryAutoRefreshExpiredExtractorLink(taskId: Long, error: Throwable): Boolean {
+        if (error is YtDlpStreamFallbackExhaustedException) {
+            YtDlpExtractor.logTikTokDebug(
+                "DownloadForegroundService: skipping auto-refresh for task#$taskId " +
+                    "(ytdlp_worker.py already failed; deferring to Smart Re-Auth)"
+            )
+            AppLog.d(
+                DEBUG_TAG,
+                "Auto-refresh skipped for task #$taskId: warm yt-dlp stream fallback already exhausted"
+            )
+            return false
+        }
         if (taskId in refreshAttemptedTaskIds) {
             AppLog.d(DEBUG_TAG, "Auto-refresh skipped for task #$taskId: already attempted")
             return false

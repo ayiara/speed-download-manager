@@ -1101,7 +1101,8 @@
     <string name="download_error_generic">Unduhan terganggu. Ketuk Coba unduh lagi atau Perbarui tautan.</string>
 
     <!-- v1.3.0 Phase 3: Video Extractor (yt-dlp), Smart Routing & Paired Streams -->
-    <string name="extractor_sheet_title">Unduh Video dari Halaman</string>
+    <string name="extractor_sheet_title">Unduh Video</string>
+    <string name="extractor_media_sheet_title">Unduh Media</string>
     <string name="extractor_install_title">Pasang Pengunduh Video</string>
     <string name="extractor_install_badge">Resmi &amp; terverifikasi • ~3 MB</string>
     <string name="extractor_install_desc">Unduh plugin resmi (~3 MB) agar bisa menyimpan video &amp; playlist HD dari YouTube, TikTok, Instagram, X, dan 1.000+ situs.</string>
@@ -1112,7 +1113,11 @@
     <string name="extractor_install_verifying">Memverifikasi keamanan file…</string>
     <string name="extractor_install_error_title">Gagal memasang plugin</string>
     <string name="extractor_lookup_title">Mencari video di halaman…</string>
-    <string name="extractor_lookup_subtitle">Memeriksa pilihan kualitas video dan audio yang tersedia</string>
+    <string name="extractor_lookup_subtitle">Memeriksa kualitas video dan opsi audio</string>
+    <string name="extractor_lookup_photos_title">Mencari foto di halaman…</string>
+    <string name="extractor_lookup_photos_subtitle">Memeriksa foto yang tersedia</string>
+    <string name="extractor_lookup_media_title">Mencari media di halaman…</string>
+    <string name="extractor_lookup_media_subtitle">Memeriksa foto, video, dan audio yang tersedia</string>
     <string name="extractor_unsupported_abi_title">Perangkat belum didukung</string>
     <string name="extractor_unsupported_abi_desc">Pengunduh Video memerlukan perangkat 64-bit. Anda tetap bisa membuka situs di Speed Browser untuk menangkap video secara otomatis.</string>
 
@@ -1136,11 +1141,43 @@
     <string name="extractor_playlist_loading_more">Memuat lainnya…</string>
     <string name="extractor_playlist_download_selected">Unduh terpilih (%1$d)</string>
 
-    <string name="extractor_error_title">Video tidak dapat dimuat</string>
+    <string name="extractor_error_title">Gagal memuat media</string>
+    <string name="extractor_error_generic_title">Gagal memuat media</string>
+    <string name="extractor_error_photos_title">Gagal memuat foto</string>
+    <string name="extractor_error_video_title">Gagal memuat video</string>
+    <string name="extractor_error_generic_desc">Halaman ini tidak dapat dimuat otomatis. Coba lagi atau buka di Speed Browser.</string>
+    <string name="extractor_error_login_title">Perlu masuk akun</string>
+    <string name="extractor_error_login_desc">Postingan ini memerlukan login untuk dilihat. Buka di Speed Browser untuk masuk.</string>
+    <string name="extractor_error_private_title">Postingan pribadi</string>
+    <string name="extractor_error_private_desc">Postingan ini berasal dari akun pribadi. Buka di Speed Browser untuk masuk jika Anda memiliki akses.</string>
+    <string name="extractor_error_unsupported_title">Halaman tidak didukung langsung</string>
+    <string name="extractor_error_unsupported_desc">Media tidak dapat diekstrak otomatis dari tautan ini. Buka di Speed Browser sebagai gantinya.</string>
+    <string name="extractor_error_no_media_title">Media tidak ditemukan</string>
+    <string name="extractor_error_no_media_desc">Tidak ada foto atau video yang dapat diunduh secara otomatis. Buka halaman ini di Speed Browser.</string>
+    <string name="extractor_error_rate_limited_title">Permintaan dibatasi sementara</string>
+    <string name="extractor_error_rate_limited_desc">Situs membatasi permintaan sementara. Coba lagi sebentar lagi atau buka di Speed Browser.</string>
+    <string name="extractor_error_network_title">Koneksi terganggu</string>
+    <string name="extractor_error_network_desc">Tidak dapat menjangkau halaman tepat waktu. Periksa koneksi internet Anda lalu coba lagi.</string>
     <string name="extractor_tiktok_photo_title">Ini adalah postingan foto TikTok</string>
-    <string name="extractor_tiktok_photo_desc">Postingan foto dan slide TikTok hanya berisi gambar, jadi tidak ada video yang bisa diunduh. Buka di Speed Browser untuk menangkap video yang bisa diputar.</string>
-    <string name="extractor_error_open_browser">Buka di Speed Browser untuk menangkap video</string>
+    <string name="extractor_tiktok_photo_desc">Buka postingan ini di Speed Browser untuk melihat atau menyimpan gambar.</string>
+    <string name="extractor_error_open_browser">Buka di Speed Browser</string>
     <string name="extractor_tiktok_photo_open_browser">Buka di Speed Browser</string>
+
+    <!-- Photo & Carousel Gallery Extractor -->
+    <string name="extractor_photo_sheet_title">Unduh Foto</string>
+    <string name="extractor_photo_count_single">1 foto</string>
+    <string name="extractor_photo_count_plural">%1$d foto</string>
+    <string name="extractor_media_count_single">1 item</string>
+    <string name="extractor_media_count_plural">%1$d item</string>
+    <string name="extractor_photo_clear_selection">Hapus pilihan</string>
+    <string name="extractor_photo_download_selected">Unduh terpilih (%1$d)</string>
+    <string name="extractor_photo_download_audio">Unduh audio latar (MP3)</string>
+    <string name="extractor_photo_slide_video_badge">VIDEO</string>
+    <string name="extractor_snackbar_photos_started">%1$d foto dimasukkan ke antrean unduhan</string>
+    <string name="extractor_snackbar_photos_saved">%1$d foto disimpan untuk nanti</string>
+    <string name="extractor_snackbar_media_started">%1$d item dimasukkan ke antrean unduhan</string>
+    <string name="extractor_snackbar_media_saved">%1$d item disimpan untuk nanti</string>
+
     <string name="extractor_snackbar_started">Mulai mengunduh %1$s</string>
     <string name="extractor_snackbar_saved">%1$s disimpan untuk nanti</string>
     <string name="extractor_snackbar_batch_started">%1$d video dimasukkan ke antrean unduhan</string>

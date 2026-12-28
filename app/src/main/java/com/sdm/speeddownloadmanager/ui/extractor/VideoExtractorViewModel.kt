@@ -12,10 +12,12 @@ import com.sdm.speeddownloadmanager.engine.extractor.MediaExtractorInstaller
 import com.sdm.speeddownloadmanager.engine.extractor.MediaPageExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPresetSelector
+import com.sdm.speeddownloadmanager.engine.extractor.PhotoGalleryResult
 import com.sdm.speeddownloadmanager.engine.extractor.ResolvedDownloadPlan
-import com.sdm.speeddownloadmanager.engine.extractor.TikTokPhotoModeDetector
+import com.sdm.speeddownloadmanager.engine.extractor.SanitizedExtractorErrorKind
 import com.sdm.speeddownloadmanager.engine.extractor.UnsupportedDeviceAbiException
-import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExecutionException
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpErrorSanitizer
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -24,8 +26,119 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.net.URI
 import java.util.Locale
 import kotlin.math.roundToInt
+
+/**
+ * Lightweight URL-based media hint used to tailor [VideoExtractorSheet] header, icon,
+ * loading copy, and error copy before extraction completes (or if extraction fails).
+ */
+enum class ExtractorMediaHint {
+    PHOTO,
+    VIDEO,
+    MEDIA;
+
+    companion object {
+        private val VIDEO_ONLY_DOMAINS = setOf(
+            "youtube.com",
+            "youtu.be",
+            "youtube-nocookie.com",
+            "vimeo.com",
+            "twitch.tv"
+        )
+
+        private val TIKTOK_DOMAINS = setOf(
+            "tiktok.com",
+            "tiktokv.com",
+            "tiktok.us"
+        )
+
+        private val INSTAGRAM_DOMAINS = setOf(
+            "instagram.com",
+            "instagr.am"
+        )
+
+        fun fromUrl(url: String): ExtractorMediaHint {
+            val trimmed = url.trim()
+            if (trimmed.isEmpty()) return MEDIA
+
+            val parsed = parseHostAndPath(trimmed) ?: return MEDIA
+            val host = parsed.first
+            val segments = parsed.second
+                .split('/')
+                .asSequence()
+                .map { it.trim().lowercase(Locale.ROOT) }
+                .filter { it.isNotEmpty() }
+                .toList()
+
+            if (hostMatchesAny(host, TIKTOK_DOMAINS)) {
+                if (host == "vt.tiktok.com" || host == "vm.tiktok.com") {
+                    return MEDIA
+                }
+                if (segments.any { it == "photo" || it == "slide" || it == "slides" }) {
+                    return PHOTO
+                }
+                if (segments.any { it == "video" }) {
+                    return VIDEO
+                }
+                return MEDIA
+            }
+
+            if (hostMatchesAny(host, INSTAGRAM_DOMAINS)) {
+                if (segments.any { it == "p" }) {
+                    return MEDIA
+                }
+                if (segments.any { it == "reel" || it == "reels" || it == "tv" }) {
+                    return VIDEO
+                }
+                return MEDIA
+            }
+
+            if (hostMatchesAny(host, VIDEO_ONLY_DOMAINS)) {
+                return VIDEO
+            }
+
+            return MEDIA
+        }
+
+        private fun hostMatchesAny(host: String, domains: Set<String>): Boolean {
+            if (host.isEmpty()) return false
+            return domains.any { domain -> host == domain || host.endsWith(".$domain") }
+        }
+
+        private fun parseHostAndPath(rawUrl: String): Pair<String, String>? {
+            val normalized = rawUrl.trim()
+            val withScheme = if ("://" in normalized) normalized else "https://$normalized"
+            val lower = withScheme.lowercase(Locale.ROOT)
+            if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+                return null
+            }
+
+            val uri = runCatching { URI(withScheme) }.getOrNull()
+            val hostFromUri = uri?.host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT)
+            if (!hostFromUri.isNullOrEmpty()) {
+                return hostFromUri to uri.rawPath.orEmpty()
+            }
+
+            val withoutScheme = withScheme.substringAfter("://")
+            val authorityAndPath = withoutScheme.substringBefore('#').substringBefore('?')
+            val authority = authorityAndPath.substringBefore('/').substringAfterLast('@')
+            val host = if (authority.startsWith("[")) {
+                authority.substringAfter('[').substringBefore(']')
+            } else {
+                authority.substringBefore(':')
+            }.trim().trimEnd('.').lowercase(Locale.ROOT)
+            if (host.isEmpty()) return null
+            val path = if ('/' in authorityAndPath) {
+                "/" + authorityAndPath.substringAfter('/')
+            } else {
+                ""
+            }
+            return host to path
+        }
+    }
+}
 
 /**
  * UI descriptor for a resolved quality option inside the MDM-style quality picker.
@@ -99,11 +212,30 @@ sealed interface ExtractorPhase {
             get() = items.isNotEmpty() && selectedCount == items.size
     }
 
+    data class PhotoGalleryReady(
+        val gallery: PhotoGalleryResult,
+        val selectedIds: Set<String>,
+        val isEnqueuing: Boolean = false,
+        val isEnqueuingAudio: Boolean = false,
+        val enqueueError: String? = null
+    ) : ExtractorPhase {
+        val selectedCount: Int
+            get() = gallery.items.count { it.id in selectedIds }
+
+        val allSelected: Boolean
+            get() = gallery.items.isNotEmpty() && selectedCount == gallery.items.size
+
+        val includesVideoSlides: Boolean
+            get() = gallery.items.any { it.isVideo }
+    }
+
     data class Error(
         val url: String,
         val message: String,
         val canOpenInBrowser: Boolean = true,
-        val isTikTokPhotoMode: Boolean = false
+        val isTikTokPhotoMode: Boolean = false,
+        val errorKind: SanitizedExtractorErrorKind = SanitizedExtractorErrorKind.GENERIC,
+        val showRetry: Boolean = true
     ) : ExtractorPhase
 }
 
@@ -111,7 +243,9 @@ sealed interface VideoExtractorEvent {
     data class DownloadEnqueued(
         val count: Int,
         val startImmediately: Boolean,
-        val firstFileName: String? = null
+        val firstFileName: String? = null,
+        val isPhotoGallery: Boolean = false,
+        val includesVideoSlides: Boolean = false
     ) : VideoExtractorEvent
 
     data class OpenInBrowserRequested(
@@ -125,7 +259,8 @@ data class VideoExtractorUiState(
     val requestHeaders: Map<String, String> = emptyMap(),
     val installState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
     val phase: ExtractorPhase = ExtractorPhase.Idle,
-    val pendingEvent: VideoExtractorEvent? = null
+    val pendingEvent: VideoExtractorEvent? = null,
+    val mediaHint: ExtractorMediaHint = ExtractorMediaHint.fromUrl(sourceUrl)
 )
 
 /**
@@ -190,24 +325,7 @@ class VideoExtractorViewModel(
         if (cleanUrl.isEmpty()) return
 
         cancelActiveWork()
-
-        if (TikTokPhotoModeDetector.isTikTokPhotoModeUrl(cleanUrl)) {
-            _uiState.update {
-                it.copy(
-                    isVisible = true,
-                    sourceUrl = cleanUrl,
-                    requestHeaders = headers,
-                    installState = installer.getStatus(),
-                    phase = ExtractorPhase.Error(
-                        url = cleanUrl,
-                        message = "",
-                        canOpenInBrowser = true,
-                        isTikTokPhotoMode = true
-                    )
-                )
-            }
-            return
-        }
+        val mediaHint = ExtractorMediaHint.fromUrl(cleanUrl)
 
         if (!isAbiSupportedProvider()) {
             _uiState.update {
@@ -216,7 +334,8 @@ class VideoExtractorViewModel(
                     sourceUrl = cleanUrl,
                     requestHeaders = headers,
                     installState = installer.getStatus(),
-                    phase = ExtractorPhase.UnsupportedAbi
+                    phase = ExtractorPhase.UnsupportedAbi,
+                    mediaHint = mediaHint
                 )
             }
             return
@@ -231,7 +350,8 @@ class VideoExtractorViewModel(
                         sourceUrl = cleanUrl,
                         requestHeaders = headers,
                         installState = currentInstall,
-                        phase = ExtractorPhase.LookingUp(cleanUrl)
+                        phase = ExtractorPhase.LookingUp(cleanUrl),
+                        mediaHint = mediaHint
                     )
                 }
                 startLookup()
@@ -248,7 +368,8 @@ class VideoExtractorViewModel(
                         sourceUrl = cleanUrl,
                         requestHeaders = headers,
                         installState = currentInstall,
-                        phase = ExtractorPhase.InstallRequired
+                        phase = ExtractorPhase.InstallRequired,
+                        mediaHint = mediaHint
                     )
                 }
             }
@@ -487,7 +608,8 @@ class VideoExtractorViewModel(
                                 }
                             }
 
-                            is ExtractedPage.Single -> {
+                            is ExtractedPage.Single,
+                            is ExtractedPage.PhotoGallery -> {
                                 _uiState.update { state ->
                                     val p = state.phase as? ExtractorPhase.PlaylistReady ?: return@update state
                                     state.copy(phase = p.copy(hasMore = false, isLoadingMore = false))
@@ -523,7 +645,26 @@ class VideoExtractorViewModel(
         if (single.isEnqueuing) return
 
         val finalPlan = applyEditableFileName(single.resolvedPlan, single.editableFileName)
-        val sourcePage = single.video.webpageUrl.ifBlank { current.sourceUrl }
+        val sourcePage = when {
+            single.video.webpageUrl.isNotBlank() &&
+                (!YtDlpExtractor.isTikTokHost(current.sourceUrl) || YtDlpExtractor.isTikTokHost(single.video.webpageUrl)) ->
+                single.video.webpageUrl
+            current.sourceUrl.isNotBlank() -> current.sourceUrl
+            else -> single.video.webpageUrl
+        }
+        if (YtDlpExtractor.isTikTokHost(sourcePage) || YtDlpExtractor.isTikTokHost(current.sourceUrl)) {
+            val planDesc = when (finalPlan) {
+                is ResolvedDownloadPlan.SingleStream ->
+                    "SingleStream(fmt=${finalPlan.format.formatId}, ext=${finalPlan.ext}, prog=${finalPlan.format.isProgressive}, v=${finalPlan.format.vcodec}, a=${finalPlan.format.acodec})"
+                is ResolvedDownloadPlan.PairedStreams ->
+                    "PairedStreams(vFmt=${finalPlan.videoFormat.formatId}, aFmt=${finalPlan.audioFormat.formatId}, container=${finalPlan.targetContainer})"
+            }
+            YtDlpExtractor.logTikTokDebug(
+                "ViewModel dispatch: preset=${single.selectedPreset} plan=$planDesc " +
+                    "sourceHost=${YtDlpExtractor.hostOf(sourcePage)} origHost=${YtDlpExtractor.hostOf(current.sourceUrl)} " +
+                    "startImmediately=$startImmediately"
+            )
+        }
 
         _uiState.update { state ->
             val p = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
@@ -621,6 +762,136 @@ class VideoExtractorViewModel(
         }
     }
 
+    fun togglePhotoItem(itemId: String) {
+        _uiState.update { state ->
+            val galleryPhase = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+            val nextSelection = if (itemId in galleryPhase.selectedIds) {
+                galleryPhase.selectedIds - itemId
+            } else {
+                galleryPhase.selectedIds + itemId
+            }
+            state.copy(phase = galleryPhase.copy(selectedIds = nextSelection, enqueueError = null))
+        }
+    }
+
+    fun selectAllPhotoItems() {
+        _uiState.update { state ->
+            val galleryPhase = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+            val allIds = galleryPhase.gallery.items.mapTo(LinkedHashSet()) { it.id }
+            state.copy(phase = galleryPhase.copy(selectedIds = allIds, enqueueError = null))
+        }
+    }
+
+    fun clearPhotoSelection() {
+        _uiState.update { state ->
+            val galleryPhase = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+            state.copy(phase = galleryPhase.copy(selectedIds = emptySet(), enqueueError = null))
+        }
+    }
+
+    fun downloadSelectedPhotos(startImmediately: Boolean = true) {
+        val current = _uiState.value
+        val galleryPhase = current.phase as? ExtractorPhase.PhotoGalleryReady ?: return
+        if (galleryPhase.isEnqueuing) return
+
+        val selectedItems = galleryPhase.gallery.items.filter { it.id in galleryPhase.selectedIds }
+        if (selectedItems.isEmpty()) return
+
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+            state.copy(phase = p.copy(isEnqueuing = true, enqueueError = null))
+        }
+
+        enqueueJob?.cancel()
+        enqueueJob = viewModelScope.launch {
+            val result = enqueuer.enqueuePhotoGalleryItems(
+                gallery = galleryPhase.gallery,
+                selectedItems = selectedItems,
+                startImmediately = startImmediately
+            )
+            result.fold(
+                onSuccess = { count ->
+                    _uiState.update {
+                        it.copy(
+                            isVisible = false,
+                            phase = ExtractorPhase.Idle,
+                            pendingEvent = VideoExtractorEvent.DownloadEnqueued(
+                                count = count,
+                                startImmediately = startImmediately,
+                                firstFileName = galleryPhase.gallery.title,
+                                isPhotoGallery = true,
+                                includesVideoSlides = selectedItems.any { item -> item.isVideo }
+                            )
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        val p = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+                        state.copy(
+                            phase = p.copy(
+                                isEnqueuing = false,
+                                enqueueError = formatUserFacingError(error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadGalleryBackgroundAudio(startImmediately: Boolean = true) {
+        val current = _uiState.value
+        val galleryPhase = current.phase as? ExtractorPhase.PhotoGalleryReady ?: return
+        val audio = galleryPhase.gallery.backgroundAudio ?: return
+        if (galleryPhase.isEnqueuingAudio) return
+
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+            state.copy(phase = p.copy(isEnqueuingAudio = true, enqueueError = null))
+        }
+
+        enqueueJob?.cancel()
+        enqueueJob = viewModelScope.launch {
+            val result = enqueuer.enqueueGalleryBackgroundAudio(
+                gallery = galleryPhase.gallery,
+                audio = audio,
+                startImmediately = startImmediately
+            )
+            result.fold(
+                onSuccess = {
+                    val audioFileName = com.sdm.speeddownloadmanager.engine.extractor.PhotoGalleryHtmlParser
+                        .buildGalleryAudioFileName(galleryPhase.gallery, audio)
+                    _uiState.update { state ->
+                        val p = state.phase as? ExtractorPhase.PhotoGalleryReady
+                        state.copy(
+                            phase = p?.copy(isEnqueuingAudio = false) ?: state.phase,
+                            pendingEvent = VideoExtractorEvent.DownloadEnqueued(
+                                count = 1,
+                                startImmediately = startImmediately,
+                                firstFileName = audioFileName,
+                                isPhotoGallery = false
+                            )
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    _uiState.update { state ->
+                        val p = state.phase as? ExtractorPhase.PhotoGalleryReady ?: return@update state
+                        state.copy(
+                            phase = p.copy(
+                                isEnqueuingAudio = false,
+                                enqueueError = formatUserFacingError(error)
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     /**
      * Fallback action from the Error screen to switch directly to Speed Browser
      * so SDM's Media Grabber can capture iframe/streaming video links.
@@ -670,18 +941,16 @@ class VideoExtractorViewModel(
                         if (error is UnsupportedDeviceAbiException) {
                             _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
                         } else {
-                            val rawMessage = formatUserFacingError(error)
-                            // A short TikTok link (vt./vm.) can redirect onto a /photo/ or /slide/
-                            // slideshow page, which yt-dlp reports as a raw "Unsupported URL" error.
-                            val redirectedToPhotoMode = looksLikeUnsupportedUrlMessage(rawMessage) &&
-                                TikTokPhotoModeDetector.isTikTokPhotoModeUrl(targetUrl)
+                            val sanitized = YtDlpErrorSanitizer.sanitize(error)
                             _uiState.update {
                                 it.copy(
                                     phase = ExtractorPhase.Error(
                                         url = targetUrl,
-                                        message = if (redirectedToPhotoMode) "" else rawMessage,
-                                        canOpenInBrowser = true,
-                                        isTikTokPhotoMode = redirectedToPhotoMode
+                                        message = sanitized.message,
+                                        canOpenInBrowser = sanitized.canOpenInBrowser,
+                                        isTikTokPhotoMode = false,
+                                        errorKind = sanitized.kind,
+                                        showRetry = sanitized.showRetry
                                     )
                                 )
                             }
@@ -703,12 +972,15 @@ class VideoExtractorViewModel(
                     ?: options.firstOrNull()
 
                 if (initialOption == null) {
+                    val sanitized = YtDlpErrorSanitizer.sanitizeRawMessage("No compatible downloadable streams found")
                     _uiState.update {
                         it.copy(
                             phase = ExtractorPhase.Error(
                                 url = targetUrl,
-                                message = "No compatible downloadable video or audio streams were found on this page.",
-                                canOpenInBrowser = true
+                                message = sanitized.message,
+                                canOpenInBrowser = true,
+                                errorKind = sanitized.kind,
+                                showRetry = sanitized.showRetry
                             )
                         )
                     }
@@ -728,14 +1000,45 @@ class VideoExtractorViewModel(
                 }
             }
 
-            is ExtractedPage.Playlist -> {
-                if (page.items.isEmpty()) {
+            is ExtractedPage.PhotoGallery -> {
+                if (page.gallery.items.isEmpty()) {
+                    val sanitized = YtDlpErrorSanitizer.sanitizeRawMessage("No media found")
                     _uiState.update {
                         it.copy(
                             phase = ExtractorPhase.Error(
                                 url = targetUrl,
-                                message = "No videos were found in this playlist.",
-                                canOpenInBrowser = true
+                                message = sanitized.message,
+                                canOpenInBrowser = true,
+                                errorKind = sanitized.kind,
+                                showRetry = sanitized.showRetry
+                            )
+                        )
+                    }
+                    return
+                }
+
+                val initialSelection = page.gallery.items.mapTo(LinkedHashSet()) { it.id }
+                _uiState.update {
+                    it.copy(
+                        phase = ExtractorPhase.PhotoGalleryReady(
+                            gallery = page.gallery,
+                            selectedIds = initialSelection
+                        )
+                    )
+                }
+            }
+
+            is ExtractedPage.Playlist -> {
+                if (page.items.isEmpty()) {
+                    val sanitized = YtDlpErrorSanitizer.sanitizeRawMessage("No media found")
+                    _uiState.update {
+                        it.copy(
+                            phase = ExtractorPhase.Error(
+                                url = targetUrl,
+                                message = sanitized.message,
+                                canOpenInBrowser = true,
+                                errorKind = sanitized.kind,
+                                showRetry = sanitized.showRetry
                             )
                         )
                     }
@@ -941,20 +1244,7 @@ class VideoExtractorViewModel(
         }
 
         private fun formatUserFacingError(error: Throwable): String {
-            return when (error) {
-                is YtDlpExecutionException -> {
-                    val stderrLine = error.stderr
-                        .lineSequence()
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .lastOrNull()
-                        ?.removePrefix("ERROR:")
-                        ?.trim()
-                    stderrLine?.takeIf { it.isNotEmpty() } ?: (error.message ?: "Extraction failed")
-                }
-
-                else -> error.message?.takeIf { it.isNotBlank() } ?: "Could not extract video from this page"
-            }
+            return YtDlpErrorSanitizer.sanitize(error).message
         }
 
         /**
@@ -967,6 +1257,8 @@ class VideoExtractorViewModel(
                 "no suitable extractor" in lower ||
                 "is not a valid url" in lower
         }
+
+        fun classifyMediaHint(url: String): ExtractorMediaHint = ExtractorMediaHint.fromUrl(url)
 
         fun factory(
             installer: MediaExtractorInstaller,

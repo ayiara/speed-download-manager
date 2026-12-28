@@ -1,5 +1,8 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
+import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
+import com.sdm.speeddownloadmanager.browser.DetectedMediaType
+import com.sdm.speeddownloadmanager.browser.MediaCategory
 import java.util.Locale
 
 /**
@@ -64,6 +67,7 @@ object TikTokMediaCandidate {
      */
     private val TIKTOK_CDN_SUFFIXES = listOf(
         "tiktok.com",
+        "tiktok.us",
         "tiktokv.com",
         "tiktokcdn.com",
         "tiktokcdn-us.com",
@@ -119,6 +123,42 @@ object TikTokMediaCandidate {
     fun isTikTokHost(url: String): Boolean {
         val host = hostOf(url) ?: return false
         return isTikTokHostName(host)
+    }
+
+    /**
+     * Picks the best freshly captured direct MP4/video candidate from Speed Browser's
+     * [DetectedMediaItem] list during Smart Re-Auth (Link Refresh) mode so the task can
+     * auto-apply the refreshed URL + WebView session headers and resume immediately without
+     * requiring a second manual Download tap.
+     */
+    fun findAutoCaptureCandidate(
+        sourcePageUrl: String,
+        startedAtMs: Long,
+        detectedLinks: List<DetectedMediaItem>
+    ): DetectedMediaItem? {
+        if (detectedLinks.isEmpty()) return null
+        val isTikTokSource = isTikTokHost(sourcePageUrl)
+
+        return detectedLinks
+            .asSequence()
+            .filter { item ->
+                item.detectedAt >= startedAtMs &&
+                    !item.isHls &&
+                    !item.isDash &&
+                    !item.isSubtitle &&
+                    (item.detectedType == DetectedMediaType.DIRECT_VIDEO || item.category == MediaCategory.VIDEO) &&
+                    isUsableVideoStream(item.url) &&
+                    (!isTikTokSource || isTikTokHost(item.url))
+            }
+            .sortedWith(
+                compareByDescending<DetectedMediaItem> {
+                    it.extension.equals("mp4", ignoreCase = true) ||
+                        it.url.contains("/video/tos/", ignoreCase = true)
+                }
+                    .thenByDescending { it.fileSizeBytes ?: -1L }
+                    .thenByDescending { it.detectedAt }
+            )
+            .firstOrNull()
     }
 
     private fun isTikTokHostName(host: String): Boolean {

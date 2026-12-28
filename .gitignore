@@ -34,5 +34,7 @@ Thumbs.db
 desktop.ini
 *.log
 *.hprof
+__pycache__/
+*.pyc
 
 project-rules.md

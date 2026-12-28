@@ -1,6 +1,11 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
+import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
+import com.sdm.speeddownloadmanager.browser.DetectedMediaType
+import com.sdm.speeddownloadmanager.browser.MediaCategory
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -75,5 +80,73 @@ class TikTokMediaCandidateTest {
         assertTrue(TikTokMediaCandidate.isTikTokHost("https://v16m-default.tiktokcdn.com/x.mp4"))
         assertTrue(TikTokMediaCandidate.isTikTokHost("https://www.tiktok.com/@creator/video/1"))
         assertFalse(TikTokMediaCandidate.isTikTokHost("https://not-tiktok.example.com/x.mp4"))
+    }
+
+    @Test
+    fun findAutoCaptureCandidate_selectsFreshTikTokMp4AndIgnoresStaleOrUnrelatedItems() {
+        val startedAt = 10_000L
+        val staleVideo = DetectedMediaItem(
+            url = "https://v16-webapp-prime.tiktok.com/video/tos/stale.mp4",
+            fileName = "stale.mp4",
+            extension = "mp4",
+            category = MediaCategory.VIDEO,
+            domain = "v16-webapp-prime.tiktok.com",
+            cookie = "ttwid=old",
+            referer = "https://www.tiktok.com/",
+            userAgent = "UA",
+            detectedAt = startedAt - 500L,
+            detectedType = DetectedMediaType.DIRECT_VIDEO
+        )
+        val unrelatedAdVideo = DetectedMediaItem(
+            url = "https://ads.thirdparty.net/promo.mp4",
+            fileName = "promo.mp4",
+            extension = "mp4",
+            category = MediaCategory.VIDEO,
+            domain = "ads.thirdparty.net",
+            cookie = null,
+            referer = "https://www.tiktok.com/",
+            userAgent = "UA",
+            detectedAt = startedAt + 100L,
+            detectedType = DetectedMediaType.DIRECT_VIDEO
+        )
+        val hlsManifest = DetectedMediaItem(
+            url = "https://v16-webapp-prime.tiktok.com/video/tos/master.m3u8",
+            fileName = "master.m3u8",
+            extension = "m3u8",
+            category = MediaCategory.HLS,
+            domain = "v16-webapp-prime.tiktok.com",
+            cookie = "ttwid=fresh",
+            referer = "https://www.tiktok.com/",
+            userAgent = "UA",
+            detectedAt = startedAt + 150L,
+            detectedType = DetectedMediaType.HLS
+        )
+        val freshTikTokVideo = DetectedMediaItem(
+            url = "https://v16m-default.tiktokcdn-us.com/video/tos/fresh_clip.mp4?expire=999",
+            fileName = "fresh_clip.mp4",
+            extension = "mp4",
+            category = MediaCategory.VIDEO,
+            domain = "v16m-default.tiktokcdn-us.com",
+            cookie = "tt_chain_token=fresh; ttwid=fresh",
+            referer = "https://www.tiktok.com/",
+            userAgent = "UA",
+            detectedAt = startedAt + 200L,
+            fileSizeBytes = 2_500_000L,
+            detectedType = DetectedMediaType.DIRECT_VIDEO
+        )
+
+        val picked = TikTokMediaCandidate.findAutoCaptureCandidate(
+            sourcePageUrl = "https://vt.tiktok.com/ZSGHNKEUk/",
+            startedAtMs = startedAt,
+            detectedLinks = listOf(staleVideo, unrelatedAdVideo, hlsManifest, freshTikTokVideo)
+        )
+        assertEquals(freshTikTokVideo.url, picked?.url)
+
+        val noneWhenOnlyStaleOrUnrelated = TikTokMediaCandidate.findAutoCaptureCandidate(
+            sourcePageUrl = "https://vt.tiktok.com/ZSGHNKEUk/",
+            startedAtMs = startedAt,
+            detectedLinks = listOf(staleVideo, unrelatedAdVideo, hlsManifest)
+        )
+        assertNull(noneWhenOnlyStaleOrUnrelated)
     }
 }

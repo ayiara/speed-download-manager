@@ -11,12 +11,11 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ---
 
-## What's New in v1.3.1
+## What's New in v1.3.2
 
-- **Download Engine Integrity & Background Reliability:** Added persistent `ETag`/`Last-Modified` resume validation (Room schema v10) and strict `Content-Range` bounds verification to prevent corrupt merges; hardened Foreground Service lifecycle, reference-counted CPU/Wi-Fi WakeLocks, WorkManager scheduled downloads, and structured coroutine cancellation.
-- **Security & In-App Update Hardening:** Encrypted stored proxy credentials with Android Keystore **AES-256-GCM**, hardened backup/network security configs, added **SHA-256 checksum + signing certificate verification** for In-App APK updates, and fortified the local DoH proxy with SSRF/private-IP protection and bounded concurrency.
-- **Memory, Performance & AMOLED Polish:** Added an LRU-bounded WebView pool for multi-tab memory stability, eliminated blocking IO paths in Service Worker interception and video extraction, adopted lifecycle-aware Compose state collection, and refined true Dark AMOLED surfaces.
-- **Plain-Language UX & First-Time Flow:** Completed full English & Indonesian copywriting polish to remove technical jargon from everyday screens, added a minimalist **3-step Quick-Start Guide** to the empty Downloads screen, and expanded automated regression coverage to **427 unit tests**.
+- **1-Click TikTok Video Downloads:** Unified session and header handoff between the embedded extractor and SDM's download engine, paired with automatic silent fallback so TikTok videos download directly in one tap without forcing Speed Browser.
+- **TikTok Photo/Slideshow & Instagram Photo/Mixed Carousel Downloader:** Built-in multi-slide gallery picker for TikTok Photo Mode slideshows and Instagram photo or mixed photo + video carousels, featuring batch selection, cleanly numbered filenames, and optional TikTok background audio (MP3) downloads.
+- **Context-Aware Extractor UI & Global Error Sanitizer (EN & ID):** Adaptive Photo, Media, and Video headers, icons, count badges, loading states, error headlines, and mixed-carousel toasts—backed by a global `yt-dlp` error sanitizer that replaces raw CLI/technical errors with plain-language English & Indonesian guidance and **474 automated unit tests**.
 
 ---
 
