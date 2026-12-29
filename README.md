@@ -19,23 +19,25 @@ A fast, modern, open-source Android download manager and built-in media browser 
 
 ---
 
-## What's New in v1.3.2
+## What's New in v1.3.3
 
-- **1-Click TikTok Video Downloads:** Unified session and header handoff between the embedded extractor and SDM's download engine, paired with automatic silent fallback so TikTok videos download directly in one tap without forcing Speed Browser.
-- **TikTok Photo/Slideshow & Instagram Photo/Mixed Carousel Downloader:** Built-in multi-slide gallery picker for TikTok Photo Mode slideshows and Instagram photo or mixed photo + video carousels, featuring batch selection, cleanly numbered filenames, and optional TikTok background audio (MP3) downloads.
-- **Context-Aware Extractor UI & Global Error Sanitizer (EN & ID):** Adaptive Photo, Media, and Video headers, icons, count badges, loading states, error headlines, and mixed-carousel toasts—backed by a global `yt-dlp` error sanitizer that replaces raw CLI/technical errors with plain-language English & Indonesian guidance and **474 automated unit tests**.
+- **Multi-Select (Batch Actions) in Downloads:** Long-press any item to select multiple downloads at once with an adaptive action bar (*Pause, Resume, Retry, Share*, and *Delete* with an optional toggle to also remove exported files from storage).
+- **X (Twitter), Facebook Reels & Pinterest Extractor Polish:** Full support for short/share links (`pin.it`, `/share/r/`, `fb.watch`), original-resolution photo gallery fallback for Pinterest Image Pins and X Photo Tweets (1–4+ images), and cleaner English & Indonesian error guidance.
+- **Auto-Update Notifications ("Notify me of updates") Overhaul:** Dual-trigger check architecture (*foreground passive check* + periodic `WorkManager`), dedicated `App updates` notification channel, and release version deduplication.
+- **Markdown Release Notes Formatting:** Cleaner rendered release notes inside the *Update available* dialog that hide technical SHA-256 checksum blocks from the UI while preserving full backend SHA-256 verification.
+- **100% MIT-Compatible Open-Source License Audit:** Completed license inventory across the in-app **About** screen and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) covering `yt-dlp`, CPython 3.14, QuickJS-NG, OpenSSL 3.5, SQLite, and bundled AndroidX/Media3 libraries.
 
 ---
 
 ## Key Features
 
 - **High-Speed Multi-Thread Engine**
-  - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, `ETag`/`Last-Modified` resume integrity validation, automatic pause/resume, **Auto-Categorize**, and **Batch Download**.
+  - **Zero-Merge Direct Positional Write** engine with dynamic chunk work-stealing across concurrent threads, `ETag`/`Last-Modified` resume integrity validation, automatic pause/resume, **Auto-Categorize**, **Batch Download**, and **Multi-Select Batch Actions**.
   - Built-in **Private DNS (DoH)** with SSRF protection, **Custom Proxy & Headers** (credentials encrypted with Android Keystore **AES-256-GCM**), global bandwidth limiter, scheduled downloads via WorkManager, Wi-Fi only mode, and low-battery protection.
   - **Storage Access Framework (SAF)** custom download folder support and built-in SHA-256/MD5 checksum verification.
 - **Built-in Video, Photo & Carousel Downloader (1,000+ Sites)**
-  - Powered by **`yt-dlp`** with an embedded 16KB-aligned Python & QuickJS-NG runtime, warm worker caching, smart link routing, playlist batch selection, 1-click TikTok downloads (unified session handoff + automatic silent fallback), and native `MediaMuxer` paired HD video + audio MP4 merging.
-  - Native multi-slide gallery picker for **TikTok Photo Mode** slideshows and **Instagram** photo or mixed photo + video carousels, complete with batch selection, numbered filenames, optional TikTok background audio (MP3), context-aware Photo/Media/Video UI, and plain-language error sanitization.
+  - Powered by **`yt-dlp`** with an embedded 16KB-aligned Python & QuickJS-NG runtime, warm worker caching, smart link routing (including `pin.it`, `/share/r/`, and `fb.watch`), playlist batch selection, 1-click TikTok downloads (unified session handoff + automatic silent fallback), and native `MediaMuxer` paired HD video + audio MP4 merging.
+  - Native multi-slide gallery picker for **TikTok Photo Mode** slideshows, **Instagram** photo or mixed photo + video carousels, **Pinterest** Image Pins, and **X (Twitter)** photo tweets—complete with batch selection, original-resolution fallback, numbered filenames, optional TikTok background audio (MP3), context-aware Photo/Media/Video UI, and plain-language error sanitization.
 - **HLS, MPEG-DASH & Subtitle Downloader**
   - **In-Process Media3 Turbo Remux** for HLS (`.m3u8`) and MPEG-DASH (`.mpd`) streams with resolution selection, dual-track video + audio MP4 muxing, AES-128 decryption, adaptive HTTP 429 backoff, and Smart Trim.
   - **Subtitle** grabber and automatic `.vtt -> .srt` converter alongside media downloads.
@@ -113,6 +115,6 @@ Contributions, bug reports, and feature suggestions are welcome! Please read [CO
 
 ## License & Author
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for third-party open-source licenses and attributions.
 
 Created and maintained by **[Ayiara](https://github.com/ayiara)**.

@@ -105,9 +105,12 @@
 }
 
 # -----------------------------------------------------------------------------
-# 6. Preferences DataStore & WorkManager (ScheduledDownloadWorker)
+# 6. Preferences DataStore & WorkManager (ScheduledDownloadWorker, UpdateCheckWorker)
 # -----------------------------------------------------------------------------
 -keep class com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.sdm.speeddownloadmanager.service.UpdateCheckWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class * extends androidx.work.CoroutineWorker {

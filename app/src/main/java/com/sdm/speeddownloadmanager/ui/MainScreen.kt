@@ -276,19 +276,31 @@ fun MainScreen(
     var settingsReturnDestination by rememberSaveable { mutableStateOf(SettingsDestination.HUB) }
     var settingsHighlightKey by rememberSaveable { mutableStateOf<String?>(null) }
 
+    val pendingOpenAboutEvent by settingsViewModel.pendingOpenAboutEvent.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingOpenAboutEvent) {
+        if (pendingOpenAboutEvent != null) {
+            hasVisitedSettings = true
+            settingsReturnDestination = SettingsDestination.HUB
+            settingsDestination = SettingsDestination.ABOUT
+            settingsHighlightKey = com.sdm.speeddownloadmanager.ui.settings.SettingsHighlightKeys.CHECK_UPDATES
+            downloadViewModel.selectMainTab(MainNavigationTab.SETTINGS)
+            settingsViewModel.consumePendingOpenAboutEvent(downloadViewModel::showMessage)
+        }
+    }
+
     val isDownloadsTab = activeTab == MainNavigationTab.DOWNLOADS
     val isBrowserTab = activeTab == MainNavigationTab.BROWSER
     val isSettingsTab = activeTab == MainNavigationTab.SETTINGS
     val isSettingsSubPage = isSettingsTab && settingsDestination != SettingsDestination.HUB
 
-    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, tab switcher, or Settings sub-pages
+    // Hide main NavigationBar on loaded web pages, fullscreen HTML5 video, tab switcher, Settings sub-pages, or Downloads multi-select
     val showMainBottomNav = when (activeTab) {
         MainNavigationTab.BROWSER ->
             browserChromeState.isNewTabPage &&
                 !browserChromeState.isFullscreenVideo &&
                 !browserChromeState.isTabSwitcherVisible
         MainNavigationTab.SETTINGS -> !isSettingsSubPage
-        MainNavigationTab.DOWNLOADS -> true
+        MainNavigationTab.DOWNLOADS -> !chromeState.isMultiSelectMode
     }
 
     LaunchedEffect(activeTab) {
@@ -346,8 +358,9 @@ fun MainScreen(
         derivedStateOf { isBrowserTab || browserAlphaState.value > 0.001f }
     }
 
+    val hasBottomBarOverlay = showMainBottomNav || (isDownloadsTab && chromeState.isMultiSelectMode)
     val snackbarBottomOffsetState = animateDpAsState(
-        targetValue = if (showMainBottomNav) MainBottomNavHeight else 0.dp,
+        targetValue = if (hasBottomBarOverlay) MainBottomNavHeight else 0.dp,
         animationSpec = tween(durationMillis = 260, easing = MainNavEmphasizedDecelerate),
         label = "main_snackbar_bottom_offset"
     )

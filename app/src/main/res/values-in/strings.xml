@@ -597,6 +597,9 @@
     <string name="licenses_sheet_subtitle">Speed Download Manager dibangun menggunakan pustaka open source berikut:</string>
     <string name="license_apache_2">Lisensi Apache 2.0</string>
     <string name="license_mit">Lisensi MIT</string>
+    <string name="license_unlicense">The Unlicense</string>
+    <string name="license_psf_2">Lisensi PSF 2.0</string>
+    <string name="license_public_domain">Domain Publik</string>
 
     <!-- ViewModel Snackbars & Messages -->
     <string name="msg_added_to_queue">Unduhan ditambahkan ke antrean</string>
@@ -628,6 +631,11 @@
     <string name="notif_channel_status_desc">Pemberitahuan saat unduhan selesai atau gagal dengan suara</string>
     <string name="notif_channel_status_silent_name">Status unduhan (senyap)</string>
     <string name="notif_channel_status_silent_desc">Pemberitahuan senyap saat unduhan selesai, gagal, atau dijeda</string>
+    <string name="notif_channel_updates_name">Pembaruan aplikasi</string>
+    <string name="notif_channel_updates_desc">Pemberitahuan saat versi baru Speed Download Manager tersedia</string>
+    <string name="notif_app_update_title">Pembaruan tersedia (%1$s)</string>
+    <string name="notif_app_update_body">Ketuk untuk melihat apa yang baru dan pasang Speed Download Manager %1$s.</string>
+    <string name="settings_about_notify_permission_hint">Notifikasi dimatikan di Pengaturan Android. Aktifkan untuk Speed Download Manager agar pemberitahuan pembaruan dapat muncul.</string>
 
     <string name="notif_preparing">Menyiapkan unduhan…</string>
     <string name="notif_starting_queue">Memulai antrean unduhan…</string>
@@ -671,18 +679,50 @@
     <string name="category_other">Lainnya</string>
 
     <string name="selection_count">%1$d dipilih</string>
+    <plurals name="selection_count_plural">
+        <item quantity="other">%1$d dipilih</item>
+    </plurals>
+    <string name="action_select_all">Pilih semua</string>
+    <string name="action_deselect_all">Batalkan</string>
+    <string name="action_share">Bagikan</string>
     <string name="cd_clear_selection">Batalkan pilihan</string>
     <string name="cd_select_all">Pilih semua yang tampil</string>
     <string name="cd_pause_selected">Jeda terpilih</string>
     <string name="cd_resume_selected">Lanjutkan terpilih</string>
     <string name="cd_delete_selected">Hapus terpilih</string>
     <string name="dialog_delete_selected_title">Hapus %1$d unduhan?</string>
+    <plurals name="dialog_delete_selected_title_plural">
+        <item quantity="other">Hapus %1$d unduhan?</item>
+    </plurals>
     <string name="dialog_delete_selected_body">Tugas terpilih akan dihapus dari daftar. Tugas aktif akan dihentikan dan file sementara dibersihkan. File selesai tetap aman di Downloads.</string>
+    <string name="dialog_delete_selected_body_with_files">Tugas terpilih akan dihapus dari daftar, unduhan aktif akan dihentikan, dan file selesai akan dihapus permanen dari penyimpanan.</string>
+    <string name="dialog_delete_selected_also_files">Hapus juga file dari penyimpanan</string>
     <string name="msg_selected_paused">Menjeda %1$d unduhan terpilih</string>
+    <plurals name="msg_selected_paused_plural">
+        <item quantity="other">Menjeda %1$d unduhan</item>
+    </plurals>
     <string name="msg_selected_resumed">Melanjutkan %1$d unduhan terpilih</string>
+    <plurals name="msg_selected_resumed_plural">
+        <item quantity="other">Melanjutkan %1$d unduhan</item>
+    </plurals>
+    <plurals name="msg_selected_retried_plural">
+        <item quantity="other">Mencoba ulang %1$d unduhan</item>
+    </plurals>
     <string name="msg_selected_deleted">Menghapus %1$d unduhan</string>
+    <plurals name="msg_selected_deleted_plural">
+        <item quantity="other">Menghapus %1$d unduhan</item>
+    </plurals>
+    <plurals name="msg_selected_deleted_with_files_plural">
+        <item quantity="other">Menghapus %1$d unduhan (%2$d file dihapus dari penyimpanan)</item>
+    </plurals>
     <string name="msg_selected_none_pausable">Tidak ada unduhan aktif yang dapat dijeda</string>
-    <string name="msg_selected_none_resumable">Tidak ada unduhan terjeda atau gagal yang dapat dilanjutkan</string>
+    <string name="msg_selected_none_resumable">Tidak ada unduhan terjeda yang dapat dilanjutkan</string>
+    <string name="msg_selected_none_retryable">Tidak ada unduhan gagal yang dapat dicoba lagi</string>
+    <string name="share_downloads_chooser_title">Bagikan unduhan</string>
+    <string name="msg_share_files_missing">File terpilih tidak ditemukan di penyimpanan</string>
+    <string name="msg_no_app_to_share">Tidak ada aplikasi yang dapat membagikan file ini</string>
+    <string name="msg_share_permission_denied">Izin ditolak saat menyiapkan file untuk dibagikan</string>
+    <string name="msg_share_files_failed">Gagal membagikan file terpilih</string>
 
     <string name="telemetry_active_only">%1$d aktif</string>
     <string name="telemetry_active_and_queued">%1$d aktif • %2$d antre</string>
@@ -1158,6 +1198,26 @@
     <string name="extractor_error_rate_limited_desc">Situs membatasi permintaan sementara. Coba lagi sebentar lagi atau buka di Speed Browser.</string>
     <string name="extractor_error_network_title">Koneksi terganggu</string>
     <string name="extractor_error_network_desc">Tidak dapat menjangkau halaman tepat waktu. Periksa koneksi internet Anda lalu coba lagi.</string>
+    <string name="extractor_error_facebook_login_title">Perlu masuk ke Facebook</string>
+    <string name="extractor_error_facebook_login_desc">Reel atau postingan Facebook ini memerlukan login agar dapat dilihat. Buka di Speed Browser untuk masuk.</string>
+    <string name="extractor_error_facebook_private_title">Postingan Facebook privat</string>
+    <string name="extractor_error_facebook_private_desc">Reel atau postingan Facebook ini bersifat privat atau khusus teman. Buka di Speed Browser untuk masuk jika Anda memiliki akses.</string>
+    <string name="extractor_error_facebook_unavailable_title">Tautan Facebook tidak tersedia</string>
+    <string name="extractor_error_facebook_unavailable_desc">Tautan berbagi Facebook ini mungkin sudah dihapus, kedaluwarsa, atau dibatasi. Buka di Speed Browser untuk memeriksa.</string>
+    <string name="extractor_error_x_protected_title">Akun X terkunci</string>
+    <string name="extractor_error_x_protected_desc">Postingan ini berasal dari akun X yang terkunci. Buka di Speed Browser untuk masuk jika Anda memiliki izin melihatnya.</string>
+    <string name="extractor_error_x_sensitive_title">Konten sensitif di X</string>
+    <string name="extractor_error_x_sensitive_desc">Postingan X ini ditandai sebagai konten sensitif atau dibatasi usia dan memerlukan login. Buka di Speed Browser untuk masuk.</string>
+    <string name="extractor_error_x_login_title">Perlu masuk ke X</string>
+    <string name="extractor_error_x_login_desc">X memerlukan login untuk memuat postingan ini. Buka di Speed Browser untuk masuk.</string>
+    <string name="extractor_error_x_rate_limited_title">Permintaan ke X dibatasi sementara</string>
+    <string name="extractor_error_x_rate_limited_desc">X sedang membatasi permintaan sementara untuk postingan ini. Coba lagi sebentar lagi atau buka di Speed Browser.</string>
+    <string name="extractor_error_x_no_media_title">Tidak ada media di postingan X</string>
+    <string name="extractor_error_x_no_media_desc">Postingan ini tidak memiliki foto atau video yang dapat diunduh. Buka di Speed Browser untuk memeriksa.</string>
+    <string name="extractor_error_pinterest_private_title">Pin privat atau papan rahasia</string>
+    <string name="extractor_error_pinterest_private_desc">Pin ini bersifat privat atau memerlukan login ke Pinterest. Buka di Speed Browser untuk masuk.</string>
+    <string name="extractor_error_pinterest_no_media_title">Pin tidak tersedia atau tanpa media</string>
+    <string name="extractor_error_pinterest_no_media_desc">Pin ini mungkin sudah dihapus atau tidak memiliki foto/video yang dapat diunduh. Buka di Speed Browser untuk memeriksa.</string>
     <string name="extractor_tiktok_photo_title">Ini adalah postingan foto TikTok</string>
     <string name="extractor_tiktok_photo_desc">Buka postingan ini di Speed Browser untuk melihat atau menyimpan gambar.</string>
     <string name="extractor_error_open_browser">Buka di Speed Browser</string>

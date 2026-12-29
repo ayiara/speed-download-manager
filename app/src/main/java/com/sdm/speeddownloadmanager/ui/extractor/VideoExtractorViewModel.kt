@@ -59,6 +59,20 @@ enum class ExtractorMediaHint {
             "instagr.am"
         )
 
+        private val FACEBOOK_DOMAINS = setOf(
+            "facebook.com",
+            "fb.com",
+            "fb.watch"
+        )
+
+        private val X_DOMAINS = setOf(
+            "x.com",
+            "twitter.com",
+            "fxtwitter.com",
+            "vxtwitter.com",
+            "t.co"
+        )
+
         fun fromUrl(url: String): ExtractorMediaHint {
             val trimmed = url.trim()
             if (trimmed.isEmpty()) return MEDIA
@@ -92,6 +106,36 @@ enum class ExtractorMediaHint {
                 if (segments.any { it == "reel" || it == "reels" || it == "tv" }) {
                     return VIDEO
                 }
+                return MEDIA
+            }
+
+            if (com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter.isPinterestHost(host)) {
+                return MEDIA
+            }
+
+            if (hostMatchesAny(host, FACEBOOK_DOMAINS)) {
+                if (host == "fb.watch" || host.endsWith(".fb.watch")) {
+                    return VIDEO
+                }
+                val first = segments.getOrNull(0)
+                val second = segments.getOrNull(1)
+                if (first == "share") {
+                    return when (second) {
+                        "r", "v" -> VIDEO
+                        "p" -> MEDIA
+                        else -> MEDIA
+                    }
+                }
+                if (segments.any { it == "reel" || it == "reels" || it == "videos" || it == "watch" }) {
+                    return VIDEO
+                }
+                if (segments.any { it == "photo" || it == "photos" || it == "photo.php" }) {
+                    return MEDIA
+                }
+                return MEDIA
+            }
+
+            if (hostMatchesAny(host, X_DOMAINS)) {
                 return MEDIA
             }
 
@@ -235,7 +279,8 @@ sealed interface ExtractorPhase {
         val canOpenInBrowser: Boolean = true,
         val isTikTokPhotoMode: Boolean = false,
         val errorKind: SanitizedExtractorErrorKind = SanitizedExtractorErrorKind.GENERIC,
-        val showRetry: Boolean = true
+        val showRetry: Boolean = true,
+        val errorPlatform: String? = null
     ) : ExtractorPhase
 }
 
@@ -941,7 +986,7 @@ class VideoExtractorViewModel(
                         if (error is UnsupportedDeviceAbiException) {
                             _uiState.update { it.copy(phase = ExtractorPhase.UnsupportedAbi) }
                         } else {
-                            val sanitized = YtDlpErrorSanitizer.sanitize(error)
+                            val sanitized = YtDlpErrorSanitizer.sanitize(error, sourceUrl = targetUrl)
                             _uiState.update {
                                 it.copy(
                                     phase = ExtractorPhase.Error(
@@ -950,7 +995,8 @@ class VideoExtractorViewModel(
                                         canOpenInBrowser = sanitized.canOpenInBrowser,
                                         isTikTokPhotoMode = false,
                                         errorKind = sanitized.kind,
-                                        showRetry = sanitized.showRetry
+                                        showRetry = sanitized.showRetry,
+                                        errorPlatform = sanitized.platform
                                     )
                                 )
                             }

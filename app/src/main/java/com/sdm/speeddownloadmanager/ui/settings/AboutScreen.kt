@@ -1,6 +1,11 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.text.format.DateUtils
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -55,6 +60,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +83,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -91,23 +98,30 @@ import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLinks
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
+import com.sdm.speeddownloadmanager.util.UpdateNotificationHelper
 import kotlinx.coroutines.delay
 
-private data class OpenSourceLibrary(
+internal data class OpenSourceLibrary(
     val name: String,
     val author: String,
     @param:StringRes val licenseRes: Int
 )
 
-private val OPEN_SOURCE_LIBRARIES = listOf(
+internal val OPEN_SOURCE_LIBRARIES = listOf(
     OpenSourceLibrary("Kotlin & Kotlinx Coroutines", "JetBrains s.r.o.", R.string.license_apache_2),
-    OpenSourceLibrary("Jetpack Compose", "Google / Android Open Source Project", R.string.license_apache_2),
-    OpenSourceLibrary("Material Components 3", "Google / Android Open Source Project", R.string.license_apache_2),
-    OpenSourceLibrary("OkHttp & Okio", "Square, Inc.", R.string.license_apache_2),
+    OpenSourceLibrary("Jetpack Compose & Material 3", "Google / Android Open Source Project", R.string.license_apache_2),
+    OpenSourceLibrary("AndroidX Core, Activity, Lifecycle & Splashscreen", "Google / Android Open Source Project", R.string.license_apache_2),
     OpenSourceLibrary("AndroidX Room", "Google / Android Open Source Project", R.string.license_apache_2),
-    OpenSourceLibrary("AndroidX DataStore", "Google / Android Open Source Project", R.string.license_apache_2),
+    OpenSourceLibrary("AndroidX DataStore & DocumentFile", "Google / Android Open Source Project", R.string.license_apache_2),
     OpenSourceLibrary("AndroidX WorkManager", "Google / Android Open Source Project", R.string.license_apache_2),
-    OpenSourceLibrary("Jetpack Media3 (Transformer & HLS)", "Google / Android Open Source Project", R.string.license_apache_2),
+    OpenSourceLibrary("AndroidX WebKit", "Google / Android Open Source Project", R.string.license_apache_2),
+    OpenSourceLibrary("Jetpack Media3 (Transformer & ExoPlayer HLS)", "Google / Android Open Source Project", R.string.license_apache_2),
+    OpenSourceLibrary("OkHttp & Okio", "Square, Inc.", R.string.license_apache_2),
+    OpenSourceLibrary("yt-dlp", "yt-dlp contributors", R.string.license_unlicense),
+    OpenSourceLibrary("CPython (Python 3.14 Runtime & Stdlib)", "Python Software Foundation", R.string.license_psf_2),
+    OpenSourceLibrary("QuickJS-NG", "QuickJS-NG Contributors / Fabrice Bellard & Charlie Gordon", R.string.license_mit),
+    OpenSourceLibrary("OpenSSL (3.5)", "The OpenSSL Project", R.string.license_apache_2),
+    OpenSourceLibrary("SQLite", "SQLite Contributors", R.string.license_public_domain),
     OpenSourceLibrary("Speed Download Manager", AppLinks.CREATOR_NAME, R.string.license_mit)
 )
 
@@ -129,10 +143,19 @@ fun AboutScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val settings = uiState.settings
     val listState = rememberLazyListState()
     var activeHighlight by remember { mutableStateOf(highlightKey) }
     var showLicensesSheet by remember { mutableStateOf(false) }
+    val notifyPermissionHint = stringResource(R.string.settings_about_notify_permission_hint)
+    val notifyPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            onShowMessage(notifyPermissionHint)
+        }
+    }
 
     LaunchedEffect(highlightKey) {
         if (highlightKey != null) {
@@ -266,7 +289,24 @@ fun AboutScreen(
                             subtitle = stringResource(R.string.settings_about_notify_updates_desc),
                             leadingIcon = Icons.Rounded.NotificationsActive,
                             checked = settings.notifyUpdates,
-                            onCheckedChange = onNotifyUpdatesChange,
+                            onCheckedChange = { enabled ->
+                                onNotifyUpdatesChange(enabled)
+                                if (enabled) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        val postGranted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.POST_NOTIFICATIONS
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (!postGranted) {
+                                            notifyPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else if (!UpdateNotificationHelper.hasNotificationPermission(context)) {
+                                            onShowMessage(notifyPermissionHint)
+                                        }
+                                    } else if (!UpdateNotificationHelper.hasNotificationPermission(context)) {
+                                        onShowMessage(notifyPermissionHint)
+                                    }
+                                }
+                            },
                             isHighlighted = activeHighlight == SettingsHighlightKeys.NOTIFY_UPDATES
                         )
                     }
@@ -690,14 +730,41 @@ private fun UpdateAvailableDialog(
                             .testTag("update_dialog_release_notes")
                     )
                 } else {
-                    ReleaseNotesText(
-                        markdown = update.changelog,
+                    val releaseNotesScrollState = rememberScrollState()
+                    val showBottomFade by remember {
+                        derivedStateOf { releaseNotesScrollState.canScrollForward }
+                    }
+                    val dialogSurfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 240.dp)
-                            .verticalScroll(rememberScrollState())
-                            .testTag("update_dialog_release_notes")
-                    )
+                            .heightIn(max = 260.dp)
+                    ) {
+                        ReleaseNotesText(
+                            markdown = update.changelog,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(releaseNotesScrollState)
+                                .padding(bottom = 24.dp)
+                                .testTag("update_dialog_release_notes")
+                        )
+                        if (showBottomFade) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(24.dp)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                dialogSurfaceColor
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                    }
                 }
 
                 when (downloadState) {

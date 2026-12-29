@@ -18,6 +18,7 @@ import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
@@ -237,6 +238,8 @@ data class DownloadListUiState(
     val availableCategories: List<DownloadCategoryFilter> = emptyList(),
     val tabItemCount: Int = 0,
     val selectedTaskIds: Set<Long> = emptySet(),
+    val batchActions: BatchSelectionActions = BatchSelectionActions(),
+    val selectedShareableItems: List<DownloadItemUiModel> = emptyList(),
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val sortOrder: DownloadSortOrder = DownloadSortOrder.NEWEST,
@@ -468,10 +471,21 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             .sumOf { it.speedBytesPerSec }
 
         val validIds = allModels.mapTo(HashSet(allModels.size)) { it.id }
-        val sanitizedSelection = if (flags.selectedTaskIds.isEmpty()) {
-            emptySet()
+        val sanitizedSelection = DownloadMultiSelectPolicy.sanitizeSelection(
+            selectedIds = flags.selectedTaskIds,
+            validIds = validIds
+        )
+        val visibleIds = sortedItems.mapTo(HashSet(sortedItems.size)) { it.id }
+        val batchActions = DownloadMultiSelectPolicy.computeBatchActions(
+            allItems = allModels,
+            visibleItemIds = visibleIds,
+            selectedIds = sanitizedSelection
+        )
+        val selectedShareableItems = if (batchActions.canShare) {
+            val shareIdSet = batchActions.shareableIds.toHashSet()
+            allModels.filter { it.id in shareIdSet }
         } else {
-            flags.selectedTaskIds.filterTo(LinkedHashSet()) { it in validIds }
+            emptyList()
         }
 
         val refreshTarget = flags.refreshUrlTargetId?.let { targetId ->
@@ -493,6 +507,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             availableCategories = availableCategories,
             tabItemCount = tabFiltered.size,
             selectedTaskIds = sanitizedSelection,
+            batchActions = batchActions,
+            selectedShareableItems = selectedShareableItems,
             searchQuery = flags.searchQuery,
             isSearchActive = flags.isSearchActive,
             sortOrder = flags.sortOrder,
@@ -541,7 +557,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         localFlags.update {
             it.copy(
                 selectedTab = tab,
-                selectedCategory = DownloadCategoryFilter.ALL
+                selectedCategory = DownloadCategoryFilter.ALL,
+                selectedTaskIds = emptySet()
             )
         }
     }
@@ -552,22 +569,24 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleTaskSelection(taskId: Long) {
         localFlags.update { current ->
-            val next = if (taskId in current.selectedTaskIds) {
-                current.selectedTaskIds - taskId
-            } else {
-                current.selectedTaskIds + taskId
-            }
-            current.copy(selectedTaskIds = next)
+            current.copy(
+                selectedTaskIds = DownloadMultiSelectPolicy.toggleSelection(
+                    selectedIds = current.selectedTaskIds,
+                    taskId = taskId
+                )
+            )
         }
     }
 
     fun selectAllVisible() {
-        val visibleIds = uiState.value.items.mapTo(LinkedHashSet()) { it.id }
+        val visibleIds = uiState.value.items.map { it.id }
         if (visibleIds.isEmpty()) return
         localFlags.update { current ->
-            val allAlreadySelected = visibleIds.all { it in current.selectedTaskIds }
             current.copy(
-                selectedTaskIds = if (allAlreadySelected) emptySet() else visibleIds
+                selectedTaskIds = DownloadMultiSelectPolicy.toggleSelectAllVisible(
+                    selectedIds = current.selectedTaskIds,
+                    visibleIds = visibleIds
+                )
             )
         }
     }
@@ -581,17 +600,24 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            var pausedCount = 0
-            selectedIds.forEach { taskId ->
-                val task = repository.getTask(taskId)
-                if (task?.status?.isActive == true) {
+            val pausedCount = DownloadMultiSelectPolicy.pauseSelectedTasks(
+                selectedIds = selectedIds,
+                loadTask = { taskId ->
+                    repository.getTask(taskId)?.let {
+                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                    }
+                },
+                onPauseTask = { taskId ->
                     DownloadForegroundService.pause(app, taskId)
-                    pausedCount++
                 }
-            }
+            )
             showSnackbar(
                 if (pausedCount > 0) {
-                    app.getString(R.string.msg_selected_paused, pausedCount)
+                    app.resources.getQuantityString(
+                        R.plurals.msg_selected_paused_plural,
+                        pausedCount,
+                        pausedCount
+                    )
                 } else {
                     app.getString(R.string.msg_selected_none_pausable)
                 }
@@ -604,17 +630,24 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            var resumedCount = 0
-            selectedIds.forEach { taskId ->
-                val task = repository.getTask(taskId)
-                if (task?.status?.isResumable == true) {
+            val resumedCount = DownloadMultiSelectPolicy.resumeSelectedTasks(
+                selectedIds = selectedIds,
+                loadTask = { taskId ->
+                    repository.getTask(taskId)?.let {
+                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                    }
+                },
+                onResumeTask = { taskId ->
                     DownloadForegroundService.startOrResume(app, taskId)
-                    resumedCount++
                 }
-            }
+            )
             showSnackbar(
                 if (resumedCount > 0) {
-                    app.getString(R.string.msg_selected_resumed, resumedCount)
+                    app.resources.getQuantityString(
+                        R.plurals.msg_selected_resumed_plural,
+                        resumedCount,
+                        resumedCount
+                    )
                 } else {
                     app.getString(R.string.msg_selected_none_resumable)
                 }
@@ -622,18 +655,54 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun deleteSelected() {
+    fun retrySelected() {
+        val selectedIds = localFlags.value.selectedTaskIds
+        if (selectedIds.isEmpty()) return
+        clearSelection()
+        viewModelScope.launch {
+            val retriedCount = DownloadMultiSelectPolicy.retrySelectedTasks(
+                selectedIds = selectedIds,
+                loadTask = { taskId ->
+                    repository.getTask(taskId)?.let {
+                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                    }
+                },
+                onRetryTask = { taskId ->
+                    DownloadForegroundService.startOrResume(app, taskId)
+                }
+            )
+            showSnackbar(
+                if (retriedCount > 0) {
+                    app.resources.getQuantityString(
+                        R.plurals.msg_selected_retried_plural,
+                        retriedCount,
+                        retriedCount
+                    )
+                } else {
+                    app.getString(R.string.msg_selected_none_retryable)
+                }
+            )
+        }
+    }
+
+    fun deleteSelected(deleteFilesFromStorage: Boolean = false) {
         val selectedIds = localFlags.value.selectedTaskIds
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
             val notificationManager = app.getSystemService(NotificationManager::class.java)
-            var deletedCount = 0
-            selectedIds.forEach { taskId ->
-                val task = repository.getTask(taskId) ?: return@forEach
-                if (task.status.isActive) {
+            val result = DownloadMultiSelectPolicy.deleteSelectedTasks(
+                selectedIds = selectedIds,
+                deleteFilesFromStorage = deleteFilesFromStorage,
+                loadTask = { taskId ->
+                    repository.getTask(taskId)?.let {
+                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                    }
+                },
+                onDeleteActiveTask = { taskId ->
                     DownloadForegroundService.delete(app, taskId)
-                } else {
+                },
+                onDeleteInactiveTask = { taskId ->
                     notificationManager.cancel(DownloadForegroundService.statusNotificationId(taskId))
                     runCatching {
                         val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
@@ -644,11 +713,29 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                         if (dashDir.exists()) dashDir.deleteRecursively()
                     }
                     repository.deleteTask(taskId)
+                },
+                onDeleteExportedFile = { uriString ->
+                    withContext(Dispatchers.IO) {
+                        FileExporter.deleteExportedFile(app, uriString)
+                    }
                 }
-                deletedCount++
-            }
-            if (deletedCount > 0) {
-                showSnackbar(app.getString(R.string.msg_selected_deleted, deletedCount))
+            )
+            if (result.deletedTaskCount > 0) {
+                val message = if (deleteFilesFromStorage && result.deletedStorageFileCount > 0) {
+                    app.resources.getQuantityString(
+                        R.plurals.msg_selected_deleted_with_files_plural,
+                        result.deletedTaskCount,
+                        result.deletedTaskCount,
+                        result.deletedStorageFileCount
+                    )
+                } else {
+                    app.resources.getQuantityString(
+                        R.plurals.msg_selected_deleted_plural,
+                        result.deletedTaskCount,
+                        result.deletedTaskCount
+                    )
+                }
+                showSnackbar(message)
             }
         }
     }

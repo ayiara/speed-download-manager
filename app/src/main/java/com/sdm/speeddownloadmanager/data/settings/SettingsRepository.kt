@@ -72,6 +72,8 @@ data class AppSettings(
     val appLanguage: AppLanguage = AppLanguage.SYSTEM,
     val notifyUpdates: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
+    val lastAutoUpdateCheckMs: Long = 0L,
+    val lastNotifiedVersion: String? = null,
     val dismissedUpdateVersion: String? = null,
     val customDownloadTreeUri: String? = null,
     val customDownloadFolderLabel: String? = null,
@@ -327,6 +329,21 @@ class SettingsRepository(context: Context) {
 
     suspend fun setLastUpdateCheckMs(epochMs: Long) {
         dataStore.edit { it[KEY_LAST_UPDATE_CHECK_MS] = epochMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setLastAutoUpdateCheckMs(epochMs: Long) {
+        dataStore.edit { it[KEY_LAST_AUTO_UPDATE_CHECK_MS] = epochMs.coerceAtLeast(0L) }
+    }
+
+    suspend fun setLastNotifiedVersion(version: String?) {
+        dataStore.edit { prefs ->
+            val clean = version?.trim()
+            if (clean.isNullOrEmpty()) {
+                prefs.remove(KEY_LAST_NOTIFIED_VERSION)
+            } else {
+                prefs[KEY_LAST_NOTIFIED_VERSION] = clean
+            }
+        }
     }
 
     suspend fun setDismissedUpdateVersion(version: String?) {
@@ -586,6 +603,8 @@ class SettingsRepository(context: Context) {
             appLanguage = parsedLanguage,
             notifyUpdates = this[KEY_NOTIFY_UPDATES] ?: true,
             lastUpdateCheckMs = (this[KEY_LAST_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
+            lastAutoUpdateCheckMs = (this[KEY_LAST_AUTO_UPDATE_CHECK_MS] ?: 0L).coerceAtLeast(0L),
+            lastNotifiedVersion = this[KEY_LAST_NOTIFIED_VERSION]?.takeIf { it.isNotBlank() },
             dismissedUpdateVersion = this[KEY_DISMISSED_UPDATE_VERSION],
             customDownloadTreeUri = this[KEY_CUSTOM_DOWNLOAD_TREE_URI]?.takeIf { it.isNotBlank() },
             customDownloadFolderLabel = this[KEY_CUSTOM_DOWNLOAD_FOLDER_LABEL]?.takeIf { it.isNotBlank() },
@@ -626,6 +645,8 @@ class SettingsRepository(context: Context) {
         private val KEY_APP_LANGUAGE = stringPreferencesKey("app_language")
         private val KEY_NOTIFY_UPDATES = booleanPreferencesKey("notify_updates")
         private val KEY_LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        private val KEY_LAST_AUTO_UPDATE_CHECK_MS = longPreferencesKey("last_auto_update_check_ms")
+        private val KEY_LAST_NOTIFIED_VERSION = stringPreferencesKey("last_notified_version")
         private val KEY_DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
         private val KEY_SCHEDULED_START_TIME_MS = longPreferencesKey("scheduled_start_time_ms")
         private val KEY_CUSTOM_DOWNLOAD_TREE_URI = stringPreferencesKey("custom_download_tree_uri")

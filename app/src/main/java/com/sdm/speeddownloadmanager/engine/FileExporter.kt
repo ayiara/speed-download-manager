@@ -734,5 +734,60 @@ class FileExporter(
             }
             "Downloads/$storedFileName"
         }
+
+        /**
+         * Safely deletes an exported file from public storage (MediaStore, SAF, or file:// URI).
+         * Returns true if the file was deleted, or false if missing/inaccessible/protected.
+         */
+        fun deleteExportedFile(context: Context, exportedUriString: String?): Boolean {
+            val cleanUri = exportedUriString?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            val uri = runCatching { cleanUri.toUri() }.getOrNull() ?: return false
+
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val path = uri.path?.takeIf { it.isNotBlank() } ?: return false
+                return runCatching {
+                    val target = File(path)
+                    target.exists() && target.delete()
+                }.getOrDefault(false)
+            }
+
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                val contentDeleted = runCatching {
+                    context.contentResolver.delete(uri, null, null) > 0
+                }.getOrDefault(false)
+                if (contentDeleted) return true
+
+                return runCatching {
+                    val doc = DocumentFile.fromSingleUri(context, uri)
+                    doc != null && doc.exists() && doc.delete()
+                }.getOrDefault(false)
+            }
+
+            return false
+        }
+
+        /**
+         * Checks whether an exported file URI currently points to an existing, readable file.
+         */
+        fun isExportedFileReadable(context: Context, exportedUriString: String?): Boolean {
+            val cleanUri = exportedUriString?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            val uri = runCatching { cleanUri.toUri() }.getOrNull() ?: return false
+
+            if (uri.scheme.equals("file", ignoreCase = true)) {
+                val path = uri.path?.takeIf { it.isNotBlank() } ?: return false
+                return runCatching {
+                    val target = File(path)
+                    target.exists() && target.isFile && target.canRead()
+                }.getOrDefault(false)
+            }
+
+            if (uri.scheme.equals("content", ignoreCase = true)) {
+                return runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }.getOrDefault(false)
+            }
+
+            return false
+        }
     }
 }

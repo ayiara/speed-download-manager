@@ -29,6 +29,8 @@ import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.AutoUpdateCheckCoordinator
+import com.sdm.speeddownloadmanager.util.AutoUpdateRunOutcome
 import com.sdm.speeddownloadmanager.util.BackupManager
 import com.sdm.speeddownloadmanager.util.BackupParseResult
 import com.sdm.speeddownloadmanager.util.BackupPayload
@@ -36,6 +38,9 @@ import com.sdm.speeddownloadmanager.util.BackupSettings
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import com.sdm.speeddownloadmanager.util.UpdateChecker
+import com.sdm.speeddownloadmanager.util.UpdateNotificationHelper
+import com.sdm.speeddownloadmanager.util.UpdateScheduleController
+import com.sdm.speeddownloadmanager.util.WorkManagerUpdateScheduleController
 import com.sdm.speeddownloadmanager.util.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +53,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -157,11 +163,40 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val settingsRepository = app.settingsRepository
     @androidx.annotation.VisibleForTesting
     internal var updateChecker = UpdateChecker(app.okHttpClient)
+    @androidx.annotation.VisibleForTesting
+    internal var updateScheduleController: UpdateScheduleController =
+        WorkManagerUpdateScheduleController(app.applicationContext)
+    @androidx.annotation.VisibleForTesting
+    internal var postUpdateNotification: (UpdateCheckResult.UpdateAvailable) -> Boolean = { update ->
+        UpdateNotificationHelper.showUpdateAvailableNotification(app.applicationContext, update)
+    }
     private val deviceState = MutableStateFlow(SettingsDeviceState())
     private val _languageChangeEvents = MutableSharedFlow<AppLanguage>(extraBufferCapacity = 4)
     val languageChangeEvents: SharedFlow<AppLanguage> = _languageChangeEvents.asSharedFlow()
+    private val _pendingOpenAboutEvent = MutableStateFlow<Long?>(null)
+    val pendingOpenAboutEvent: StateFlow<Long?> = _pendingOpenAboutEvent.asStateFlow()
+    @Volatile
+    private var lastAutoDiscoveredUpdate: UpdateCheckResult.UpdateAvailable? = null
     private var updateDownloadJob: Job? = null
     private var proxyTestJob: Job? = null
+
+    private val autoUpdateCoordinator: AutoUpdateCheckCoordinator by lazy {
+        AutoUpdateCheckCoordinator(
+            currentVersionProvider = { BuildConfig.VERSION_NAME },
+            checkRelease = { updateChecker.checkLatestRelease() },
+            readNotifyUpdates = { settingsRepository.readCurrentSettings().notifyUpdates },
+            readLastAutoUpdateCheckMs = { settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs },
+            readLastNotifiedVersion = { settingsRepository.readCurrentSettings().lastNotifiedVersion },
+            persistCheckTimestamps = { ts ->
+                settingsRepository.setLastAutoUpdateCheckMs(ts)
+                settingsRepository.setLastUpdateCheckMs(ts)
+            },
+            persistLastNotifiedVersion = { version ->
+                settingsRepository.setLastNotifiedVersion(version)
+            },
+            postNotification = { update -> postUpdateNotification(update) }
+        )
+    }
 
     private val isExtractorAbiSupported: Boolean by lazy {
         app.pythonRuntimeManager.isDeviceAbiSupported()
@@ -650,7 +685,56 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setNotifyUpdates(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setNotifyUpdates(enabled) }
+        viewModelScope.launch {
+            settingsRepository.setNotifyUpdates(enabled)
+            updateScheduleController.syncSchedule(enabled)
+        }
+    }
+
+    /**
+     * Dual-trigger entry point invoked from MainActivity when the main UI is mounted:
+     * 1. Syncs periodic 24h WorkManager backup schedule according to [notifyUpdates].
+     * 2. If enabled and the 12h cooldown has elapsed, performs one lightweight passive GitHub
+     *    Releases check on Dispatchers.IO so devices with strict OEM battery savers (e.g. XOS)
+     *    still reliably notify users of new releases.
+     */
+    fun onMainScreenVisibleSyncAutoUpdates(notifyUpdates: Boolean) {
+        updateScheduleController.syncSchedule(notifyUpdates)
+        if (!notifyUpdates) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runSuspendCatching {
+                when (val outcome = autoUpdateCoordinator.runCheck(enforceCooldown = true)) {
+                    is AutoUpdateRunOutcome.Notified -> {
+                        lastAutoDiscoveredUpdate = outcome.update
+                    }
+                    is AutoUpdateRunOutcome.NotificationSuppressed -> {
+                        lastAutoDiscoveredUpdate = outcome.update
+                    }
+                    else -> Unit
+                }
+            }.onFailure { err ->
+                AppLog.w(TAG, "Passive foreground update check failed", err)
+            }
+        }
+    }
+
+    fun openAboutFromUpdateNotification() {
+        _pendingOpenAboutEvent.value = System.currentTimeMillis()
+    }
+
+    fun consumePendingOpenAboutEvent(onMessage: (String) -> Unit) {
+        _pendingOpenAboutEvent.value = null
+        val cached = lastAutoDiscoveredUpdate
+        if (cached != null) {
+            deviceState.update {
+                it.copy(
+                    availableUpdate = cached,
+                    updateDownloadState = UpdateDownloadState.Idle
+                )
+            }
+        } else if (deviceState.value.availableUpdate == null) {
+            checkForUpdates(onMessage)
+        }
     }
 
     fun checkForUpdates(onMessage: (String) -> Unit) {

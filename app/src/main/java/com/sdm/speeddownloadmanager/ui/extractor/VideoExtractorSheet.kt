@@ -1763,7 +1763,12 @@ private fun ExtractorErrorSection(
                     val messageText = if (phase.isTikTokPhotoMode) {
                         stringResource(R.string.extractor_tiktok_photo_desc)
                     } else {
-                        stringResource(YtDlpErrorSanitizer.descriptionResFor(phase.errorKind))
+                        stringResource(
+                            YtDlpErrorSanitizer.descriptionResFor(
+                                kind = phase.errorKind,
+                                platform = phase.errorPlatform
+                            )
+                        )
                     }
                     Text(
                         text = stringResource(titleRes),
@@ -2106,7 +2111,10 @@ internal fun resolveExtractorErrorTitleRes(
             ExtractorMediaHint.VIDEO -> R.string.extractor_error_video_title
         }
     }
-    return YtDlpErrorSanitizer.titleResFor(phase.errorKind)
+    return YtDlpErrorSanitizer.titleResFor(
+        kind = phase.errorKind,
+        platform = phase.errorPlatform
+    )
 }
 
 fun formatExtractorEnqueuedMessage(
