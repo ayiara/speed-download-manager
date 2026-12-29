@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPage
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedVideo
@@ -327,7 +328,8 @@ sealed interface VideoExtractorEvent {
         val startImmediately: Boolean,
         val firstFileName: String? = null,
         val isPhotoGallery: Boolean = false,
-        val includesVideoSlides: Boolean = false
+        val includesVideoSlides: Boolean = false,
+        val isScheduled: Boolean = false
     ) : VideoExtractorEvent
 
     data class OpenInBrowserRequested(
@@ -815,7 +817,22 @@ class VideoExtractorViewModel(
             rawPlan = single.resolvedPlan,
             editableFileName = single.editableFileName,
             preset = single.selectedPreset,
-            startImmediately = startImmediately
+            startImmediately = startImmediately,
+            scheduleConfig = null
+        )
+    }
+
+    fun scheduleSingleVideo(scheduleConfig: DownloadScheduleConfig) {
+        val current = _uiState.value
+        val single = current.phase as? ExtractorPhase.SingleVideoReady ?: return
+        enqueueSinglePlan(
+            current = current,
+            single = single,
+            rawPlan = single.resolvedPlan,
+            editableFileName = single.editableFileName,
+            preset = single.selectedPreset,
+            startImmediately = false,
+            scheduleConfig = scheduleConfig
         )
     }
 
@@ -839,7 +856,8 @@ class VideoExtractorViewModel(
             rawPlan = audioOption.plan,
             editableFileName = audioFileName,
             preset = MediaQualityPreset.AUDIO_ONLY,
-            startImmediately = startImmediately
+            startImmediately = startImmediately,
+            scheduleConfig = null
         )
     }
 
@@ -849,7 +867,8 @@ class VideoExtractorViewModel(
         rawPlan: ResolvedDownloadPlan,
         editableFileName: String,
         preset: MediaQualityPreset,
-        startImmediately: Boolean
+        startImmediately: Boolean,
+        scheduleConfig: DownloadScheduleConfig? = null
     ) {
         if (single.isEnqueuing) return
 
@@ -882,11 +901,19 @@ class VideoExtractorViewModel(
 
         enqueueJob?.cancel()
         enqueueJob = viewModelScope.launch {
-            val result = enqueuer.enqueueSingleVideo(
-                plan = finalPlan,
-                sourcePageUrl = sourcePage,
-                startImmediately = startImmediately
-            )
+            val result = if (scheduleConfig != null) {
+                enqueuer.enqueueSingleVideoScheduled(
+                    plan = finalPlan,
+                    sourcePageUrl = sourcePage,
+                    scheduleConfig = scheduleConfig
+                )
+            } else {
+                enqueuer.enqueueSingleVideo(
+                    plan = finalPlan,
+                    sourcePageUrl = sourcePage,
+                    startImmediately = startImmediately
+                )
+            }
             result.fold(
                 onSuccess = {
                     _uiState.update {
@@ -895,8 +922,9 @@ class VideoExtractorViewModel(
                             phase = ExtractorPhase.Idle,
                             pendingEvent = VideoExtractorEvent.DownloadEnqueued(
                                 count = 1,
-                                startImmediately = startImmediately,
-                                firstFileName = finalPlan.filename
+                                startImmediately = startImmediately && scheduleConfig == null,
+                                firstFileName = finalPlan.filename,
+                                isScheduled = scheduleConfig != null
                             )
                         )
                     }
@@ -922,6 +950,23 @@ class VideoExtractorViewModel(
      * 1 Collapsible Group Card (when 2+ items are selected).
      */
     fun downloadSelectedPlaylistItems(startImmediately: Boolean = true) {
+        enqueueSelectedPlaylistItemsInternal(
+            startImmediately = startImmediately,
+            scheduleConfig = null
+        )
+    }
+
+    fun scheduleSelectedPlaylistItems(scheduleConfig: DownloadScheduleConfig) {
+        enqueueSelectedPlaylistItemsInternal(
+            startImmediately = false,
+            scheduleConfig = scheduleConfig
+        )
+    }
+
+    private fun enqueueSelectedPlaylistItemsInternal(
+        startImmediately: Boolean,
+        scheduleConfig: DownloadScheduleConfig?
+    ) {
         val current = _uiState.value
         val playlist = current.phase as? ExtractorPhase.PlaylistReady ?: return
         if (playlist.isEnqueuing) return
@@ -936,13 +981,23 @@ class VideoExtractorViewModel(
 
         enqueueJob?.cancel()
         enqueueJob = viewModelScope.launch {
-            val result = enqueuer.enqueuePlaylistItems(
-                items = selectedItems,
-                preset = playlist.selectedPreset,
-                headers = current.requestHeaders,
-                startImmediately = startImmediately,
-                playlistTitle = playlist.title
-            )
+            val result = if (scheduleConfig != null) {
+                enqueuer.enqueuePlaylistItemsScheduled(
+                    items = selectedItems,
+                    preset = playlist.selectedPreset,
+                    headers = current.requestHeaders,
+                    playlistTitle = playlist.title,
+                    scheduleConfig = scheduleConfig
+                )
+            } else {
+                enqueuer.enqueuePlaylistItems(
+                    items = selectedItems,
+                    preset = playlist.selectedPreset,
+                    headers = current.requestHeaders,
+                    startImmediately = startImmediately,
+                    playlistTitle = playlist.title
+                )
+            }
             result.fold(
                 onSuccess = { count ->
                     _uiState.update {
@@ -951,8 +1006,9 @@ class VideoExtractorViewModel(
                             phase = ExtractorPhase.Idle,
                             pendingEvent = VideoExtractorEvent.DownloadEnqueued(
                                 count = count,
-                                startImmediately = startImmediately,
-                                firstFileName = selectedItems.firstOrNull()?.title
+                                startImmediately = startImmediately && scheduleConfig == null,
+                                firstFileName = selectedItems.firstOrNull()?.title,
+                                isScheduled = scheduleConfig != null
                             )
                         )
                     }

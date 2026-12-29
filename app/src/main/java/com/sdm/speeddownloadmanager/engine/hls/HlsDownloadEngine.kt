@@ -457,6 +457,7 @@ class HlsDownloadEngine(
                 fileExporter = fileExporter,
                 rawFileName = initialTask.fileName,
                 targetSubdir = initialTask.targetSubdir,
+                groupTitle = initialTask.groupTitle,
                 resolveFileName = ::resolveExportFileName
             )
 
@@ -522,7 +523,8 @@ class HlsDownloadEngine(
                 tempFile = muxResult.outputFile,
                 fileName = finalFileName,
                 mimeType = muxResult.mimeType,
-                targetSubdir = initialTask.targetSubdir
+                targetSubdir = initialTask.targetSubdir,
+                groupTitle = initialTask.groupTitle
             )
 
             // Export succeeded: clean up entire temporary HLS segment directory

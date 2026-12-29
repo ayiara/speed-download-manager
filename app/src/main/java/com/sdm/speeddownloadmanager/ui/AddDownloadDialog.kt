@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
@@ -140,7 +142,21 @@ fun AddDownloadDialog(
         headers: Map<String, String>
     ) -> Unit = { _, _ -> },
     onOpenInSpeedBrowser: (url: String) -> Unit = {},
-    onOpenBatchQueue: (() -> Unit)? = null
+    onOpenBatchQueue: (() -> Unit)? = null,
+    defaultWifiOnly: Boolean = false,
+    onScheduleConfirm: ((
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String?,
+        category: String?,
+        targetSubdir: String?,
+        customHeadersJson: String,
+        scheduleConfig: DownloadScheduleConfig
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var url by remember(prefilledRequest) {
@@ -154,6 +170,10 @@ fun AddDownloadDialog(
             defaultThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         )
     }
+    var selectedScheduleConfig by remember(prefilledRequest) {
+        mutableStateOf<DownloadScheduleConfig?>(null)
+    }
+    var showSchedulePicker by remember { mutableStateOf(false) }
     var destinationChoice by remember(prefilledRequest) {
         mutableStateOf<DestinationFolderChoice>(DestinationFolderChoice.Auto)
     }
@@ -825,6 +845,79 @@ fun AddDownloadDialog(
                     }
                 }
 
+                if (onScheduleConfirm != null && !isExtractorPlatformLink) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showSchedulePicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selectedScheduleConfig != null) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (selectedScheduleConfig != null) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        if (selectedScheduleConfig != null) {
+                                            R.string.dialog_add_schedule_selected_title
+                                        } else {
+                                            R.string.dialog_add_schedule_title
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = selectedScheduleConfig?.let { cfg ->
+                                        formatScheduledTime(context, cfg.scheduledAtMs)
+                                    } ?: stringResource(R.string.dialog_add_schedule_subtitle),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selectedScheduleConfig != null) {
+                                IconButton(
+                                    onClick = { selectedScheduleConfig = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_cancel_schedule),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
             }
         },
@@ -890,21 +983,46 @@ fun AddDownloadDialog(
                         DestinationFolderChoice.RootDownloads -> FileCategoryMapper.EXPLICIT_ROOT_MARKER
                         is DestinationFolderChoice.Category -> FileCategoryMapper.buildTargetSubdir(choice.category)
                     }
-                    onConfirm(
-                        trimmed,
-                        trimmedName,
-                        threadCount,
-                        effectiveCookie,
-                        effectiveReferer,
-                        effectiveUserAgent,
-                        effectiveSourcePageUrl,
-                        resolvedCategory,
-                        resolvedTargetSubdir,
-                        serializedCustomHeaders
-                    )
+                    val activeSchedule = selectedScheduleConfig
+                    if (activeSchedule != null && onScheduleConfirm != null) {
+                        onScheduleConfirm(
+                            trimmed,
+                            trimmedName,
+                            threadCount,
+                            effectiveCookie,
+                            effectiveReferer,
+                            effectiveUserAgent,
+                            effectiveSourcePageUrl,
+                            resolvedCategory,
+                            resolvedTargetSubdir,
+                            serializedCustomHeaders,
+                            activeSchedule
+                        )
+                    } else {
+                        onConfirm(
+                            trimmed,
+                            trimmedName,
+                            threadCount,
+                            effectiveCookie,
+                            effectiveReferer,
+                            effectiveUserAgent,
+                            effectiveSourcePageUrl,
+                            resolvedCategory,
+                            resolvedTargetSubdir,
+                            serializedCustomHeaders
+                        )
+                    }
                 }
             ) {
-                Text(stringResource(R.string.action_download))
+                Text(
+                    stringResource(
+                        if (selectedScheduleConfig != null && onScheduleConfirm != null && !isExtractorPlatformLink) {
+                            R.string.action_schedule
+                        } else {
+                            R.string.action_download
+                        }
+                    )
+                )
             }
         },
         dismissButton = {
@@ -913,6 +1031,24 @@ fun AddDownloadDialog(
             }
         }
     )
+
+    if (showSchedulePicker) {
+        ScheduleDownloadDialog(
+            activeScheduledTimeMs = selectedScheduleConfig?.scheduledAtMs,
+            wifiOnly = defaultWifiOnly,
+            initialEndAtMs = selectedScheduleConfig?.scheduleEndAtMs,
+            initialConstraintsMask = selectedScheduleConfig?.constraintsMask ?: 0,
+            onDismiss = { showSchedulePicker = false },
+            onCancelSchedule = {
+                selectedScheduleConfig = null
+                showSchedulePicker = false
+            },
+            onConfirmScheduleConfig = { config ->
+                selectedScheduleConfig = config
+                showSchedulePicker = false
+            }
+        )
+    }
 }
 
 internal fun readTextFromClipboard(context: Context): String? {

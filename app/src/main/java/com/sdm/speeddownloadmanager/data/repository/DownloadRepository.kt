@@ -207,6 +207,50 @@ class DownloadRepository(
         return downloadDao.insertTask(entity)
     }
 
+    suspend fun updateTaskSchedule(
+        taskId: Long,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int
+    ) {
+        downloadDao.updateTaskSchedule(
+            taskId = taskId,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
+        )
+    }
+
+    suspend fun updateGroupSchedule(
+        groupId: String,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int
+    ): Int {
+        return downloadDao.updateGroupSchedule(
+            groupId = groupId,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
+        )
+    }
+
+    suspend fun clearTaskSchedule(taskId: Long) {
+        downloadDao.clearTaskSchedule(taskId)
+    }
+
+    suspend fun clearGroupSchedule(groupId: String): Int {
+        return downloadDao.clearGroupSchedule(groupId)
+    }
+
+    suspend fun getScheduledTasksDue(nowMs: Long): List<DownloadTaskEntity> {
+        return downloadDao.getScheduledTasksDue(nowMs)
+    }
+
+    suspend fun getActiveTasksWithExpiredWindow(nowMs: Long): List<DownloadTaskEntity> {
+        return downloadDao.getActiveTasksWithExpiredWindow(nowMs)
+    }
+
     suspend fun updateTaskMetadata(
         taskId: Long,
         fileName: String,

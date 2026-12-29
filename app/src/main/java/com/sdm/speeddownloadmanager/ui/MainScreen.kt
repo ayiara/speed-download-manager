@@ -135,6 +135,7 @@ private data class MainDialogsState(
     val autoCategorizeEnabled: Boolean = true,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
+    val scheduleDialogTarget: ScheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
     val scheduledStartTimeMs: Long? = null,
     val wifiOnly: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
@@ -547,6 +548,12 @@ fun MainScreen(
             }
         }
 
+        val extractorWifiOnly by remember(downloadViewModel) {
+            downloadViewModel.uiState
+                .map { it.wifiOnly }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = false)
+
         VideoExtractorSheet(
             uiState = extractorUiState,
             thumbnailClient = thumbnailClient,
@@ -582,7 +589,10 @@ fun MainScreen(
             onChooseFullPlaylist = videoExtractorViewModel::chooseFullPlaylistFromUrl,
             onDownloadAudioOnlyNow = {
                 videoExtractorViewModel.downloadAudioOnlyNow(startImmediately = true)
-            }
+            },
+            wifiOnlyDefault = extractorWifiOnly,
+            onScheduleSingleVideo = videoExtractorViewModel::scheduleSingleVideo,
+            onScheduleSelectedPlaylist = videoExtractorViewModel::scheduleSelectedPlaylistItems
         )
     }
 }
@@ -952,6 +962,7 @@ private fun MainDialogsHost(
                     autoCategorizeEnabled = state.autoCategorizeFolders,
                     isBatchDialogVisible = state.isBatchDialogVisible,
                     isScheduleDialogVisible = state.isScheduleDialogVisible,
+                    scheduleDialogTarget = state.scheduleDialogTarget,
                     scheduledStartTimeMs = state.scheduledStartTimeMs,
                     wifiOnly = state.wifiOnly,
                     hlsDialogState = state.hlsDialogState,
@@ -977,13 +988,16 @@ private fun MainDialogsHost(
             onOpenBatchQueue = {
                 downloadViewModel.closeAddDialog()
                 downloadViewModel.openBatchDialog()
-            }
+            },
+            defaultWifiOnly = dialogsState.wifiOnly,
+            onScheduleConfirm = downloadViewModel::addScheduledDownload
         )
     }
 
     if (dialogsState.isBatchDialogVisible) {
         BatchImportSheet(
             defaultThreadCount = dialogsState.defaultThreadCount,
+            defaultWifiOnly = dialogsState.wifiOnly,
             onDismiss = downloadViewModel::closeBatchDialog,
             onQueueDownloads = { urls, threads, groupTitle ->
                 downloadViewModel.addBatchDownloads(
@@ -992,17 +1006,45 @@ private fun MainDialogsHost(
                     startImmediately = true,
                     groupTitle = groupTitle
                 )
+            },
+            onScheduleDownloads = { urls, threads, groupTitle, scheduleConfig ->
+                downloadViewModel.addBatchDownloads(
+                    urls = urls,
+                    threadCount = threads,
+                    startImmediately = false,
+                    groupTitle = groupTitle,
+                    scheduleConfig = scheduleConfig
+                )
             }
         )
     }
 
     if (dialogsState.isScheduleDialogVisible) {
+        val target = dialogsState.scheduleDialogTarget
+        val activeStartMs = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> dialogsState.scheduledStartTimeMs
+            is ScheduleDialogTarget.SingleTask -> target.scheduledAt
+            is ScheduleDialogTarget.Group -> target.scheduledAt
+        }
+        val activeEndMs = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> null
+            is ScheduleDialogTarget.SingleTask -> target.scheduleEndAt
+            is ScheduleDialogTarget.Group -> target.scheduleEndAt
+        }
+        val activeConstraints = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> 0
+            is ScheduleDialogTarget.SingleTask -> target.scheduleConstraints
+            is ScheduleDialogTarget.Group -> target.scheduleConstraints
+        }
         ScheduleDownloadDialog(
-            activeScheduledTimeMs = dialogsState.scheduledStartTimeMs,
+            activeScheduledTimeMs = activeStartMs,
             wifiOnly = dialogsState.wifiOnly,
+            initialEndAtMs = activeEndMs,
+            initialConstraintsMask = activeConstraints,
             onDismiss = downloadViewModel::closeScheduleDialog,
             onConfirmSchedule = downloadViewModel::scheduleDownloads,
-            onCancelSchedule = downloadViewModel::cancelScheduledDownloads
+            onCancelSchedule = downloadViewModel::cancelScheduledDownloads,
+            onConfirmScheduleConfig = downloadViewModel::confirmScheduleWithConfig
         )
     }
 

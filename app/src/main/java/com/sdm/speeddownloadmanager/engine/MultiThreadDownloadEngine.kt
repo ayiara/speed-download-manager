@@ -629,7 +629,8 @@ class MultiThreadDownloadEngine(
                         tempFile = tempFile,
                         fileName = fileName,
                         mimeType = mimeType,
-                        targetSubdir = initialTask.targetSubdir
+                        targetSubdir = initialTask.targetSubdir,
+                        groupTitle = initialTask.groupTitle
                     )
                     exportSucceeded = true
                     info
@@ -940,7 +941,8 @@ class MultiThreadDownloadEngine(
                 tempFile = tempFile,
                 fileName = fallbackFileName,
                 mimeType = resolvedMime,
-                targetSubdir = task.targetSubdir
+                targetSubdir = task.targetSubdir,
+                groupTitle = task.groupTitle
             )
             exportSucceeded = true
             info

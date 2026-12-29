@@ -1,6 +1,7 @@
 package com.sdm.speeddownloadmanager.service
 
 import android.content.Context
+import androidx.annotation.Keep
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.sdm.speeddownloadmanager.BuildConfig
@@ -17,6 +18,7 @@ import com.sdm.speeddownloadmanager.util.runSuspendCatching
  * Complements the primary foreground passive check so devices that allow background work
  * receive timely alerts even when the user hasn't opened the app recently.
  */
+@Keep
 class UpdateCheckWorker(
     appContext: Context,
     workerParams: WorkerParameters

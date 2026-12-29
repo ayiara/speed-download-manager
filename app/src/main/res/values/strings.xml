@@ -1321,4 +1321,41 @@
     <string name="extractor_quick_audio_only_title">Audio Only (1-tap)</string>
     <string name="extractor_quick_audio_only_cta">Download</string>
     <string name="extractor_quality_audio_only_native">Audio Only (M4A / Opus)</string>
+
+    <!-- v1.4.0 Phase 3: Download Scheduler & Smart Rules + Auto-Organize Subfolders -->
+    <string name="action_schedule">Schedule</string>
+    <string name="action_schedule_item">Schedule download</string>
+    <string name="action_edit_schedule">Edit schedule</string>
+    <string name="action_group_schedule">Schedule group</string>
+    <string name="action_start_now">Start now</string>
+
+    <string name="card_scheduled_at">Scheduled · %1$s</string>
+    <string name="card_scheduled_window">Scheduled · %1$s – %2$s</string>
+    <string name="schedule_detail_hint">Starts automatically when scheduled time &amp; rules match</string>
+
+    <string name="dialog_add_schedule_title">Schedule download (optional)</string>
+    <string name="dialog_add_schedule_selected_title">Scheduled download</string>
+    <string name="dialog_add_schedule_subtitle">Start later on Wi‑Fi, charging, or within a time window</string>
+
+    <string name="dialog_schedule_start_label">Start time</string>
+    <string name="schedule_preset_tonight_midnight">Tonight 00:00</string>
+    <string name="schedule_preset_in_one_hour">In 1 hour</string>
+    <string name="schedule_preset_custom">Custom</string>
+    <string name="schedule_preview_start">Starts: %1$s</string>
+    <string name="schedule_preview_stop_same_day">Auto-pause at %1$s (same day)</string>
+    <string name="schedule_preview_stop_next_day">Auto-pause at %1$s (next day)</string>
+
+    <string name="dialog_schedule_stop_window_title">Auto-pause stop window</string>
+    <string name="dialog_schedule_stop_window_desc">Automatically pause active downloads after a set time (e.g. 06:00)</string>
+    <string name="dialog_schedule_rules_title">Smart rules</string>
+    <string name="schedule_rule_wifi_only">Wi‑Fi only</string>
+    <string name="schedule_rule_charging_only">Only while charging</string>
+    <string name="schedule_rule_battery_not_low">Pause on low battery</string>
+
+    <string name="settings_auto_organize_section_title">Auto-Organize Files</string>
+    <string name="settings_auto_organize_by_type_title">Organize by file type</string>
+    <string name="settings_auto_organize_by_type_desc">Sort completed files into Videos/, Photos/, Audio/, Documents/, Archives/, and Others/</string>
+    <string name="settings_auto_organize_by_group_title">Group subfolder</string>
+    <string name="settings_auto_organize_by_group_desc">Create a subfolder using the group name for carousels, YouTube playlists, and batch queues</string>
+    <string name="settings_auto_organize_preview">Example path: %1$s</string>
 </resources>

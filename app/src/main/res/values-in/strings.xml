@@ -1312,4 +1312,41 @@
     <string name="extractor_quick_audio_only_title">Audio Saja (1 klik)</string>
     <string name="extractor_quick_audio_only_cta">Unduh</string>
     <string name="extractor_quality_audio_only_native">Audio Saja (M4A / Opus)</string>
+
+    <!-- v1.4.0 Phase 3: Download Scheduler & Smart Rules + Auto-Organize Subfolders -->
+    <string name="action_schedule">Jadwalkan</string>
+    <string name="action_schedule_item">Jadwalkan unduhan</string>
+    <string name="action_edit_schedule">Ubah jadwal</string>
+    <string name="action_group_schedule">Jadwalkan grup</string>
+    <string name="action_start_now">Mulai sekarang</string>
+
+    <string name="card_scheduled_at">Terjadwal · %1$s</string>
+    <string name="card_scheduled_window">Terjadwal · %1$s – %2$s</string>
+    <string name="schedule_detail_hint">Dimulai otomatis saat waktu &amp; syarat jadwal terpenuhi</string>
+
+    <string name="dialog_add_schedule_title">Jadwalkan unduhan (opsional)</string>
+    <string name="dialog_add_schedule_selected_title">Unduhan terjadwal</string>
+    <string name="dialog_add_schedule_subtitle">Mulai nanti saat Wi‑Fi, mengisi daya, atau dalam rentang waktu</string>
+
+    <string name="dialog_schedule_start_label">Waktu mulai</string>
+    <string name="schedule_preset_tonight_midnight">Malam ini 00:00</string>
+    <string name="schedule_preset_in_one_hour">Dalam 1 jam</string>
+    <string name="schedule_preset_custom">Kustom</string>
+    <string name="schedule_preview_start">Mulai: %1$s</string>
+    <string name="schedule_preview_stop_same_day">Jeda otomatis pukul %1$s (hari ini)</string>
+    <string name="schedule_preview_stop_next_day">Jeda otomatis pukul %1$s (esok hari)</string>
+
+    <string name="dialog_schedule_stop_window_title">Batas waktu berhenti otomatis</string>
+    <string name="dialog_schedule_stop_window_desc">Jeda unduhan aktif otomatis setelah jam tertentu (mis. 06:00)</string>
+    <string name="dialog_schedule_rules_title">Syarat pintar</string>
+    <string name="schedule_rule_wifi_only">Hanya Wi‑Fi</string>
+    <string name="schedule_rule_charging_only">Hanya saat mengisi daya</string>
+    <string name="schedule_rule_battery_not_low">Jeda saat baterai rendah</string>
+
+    <string name="settings_auto_organize_section_title">Atur Folder Otomatis</string>
+    <string name="settings_auto_organize_by_type_title">Kelompokkan berdasarkan jenis file</string>
+    <string name="settings_auto_organize_by_type_desc">Simpan file selesai ke Videos/, Photos/, Audio/, Documents/, Archives/, dan Others/</string>
+    <string name="settings_auto_organize_by_group_title">Subfolder grup</string>
+    <string name="settings_auto_organize_by_group_desc">Buat subfolder dari nama grup untuk carousel, playlist YouTube, dan antrean batch</string>
+    <string name="settings_auto_organize_preview">Contoh lokasi: %1$s</string>
 </resources>

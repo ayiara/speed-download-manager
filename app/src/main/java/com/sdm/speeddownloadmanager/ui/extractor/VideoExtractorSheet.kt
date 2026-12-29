@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -102,6 +103,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
 import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
@@ -109,6 +111,7 @@ import com.sdm.speeddownloadmanager.engine.extractor.SanitizedExtractorErrorKind
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpErrorSanitizer
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.ui.FormatUtils
+import com.sdm.speeddownloadmanager.ui.ScheduleDownloadDialog
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
@@ -168,7 +171,10 @@ fun VideoExtractorSheet(
     onDownloadGalleryAudio: () -> Unit = {},
     onChooseSingleVideoFromPlaylist: () -> Unit = {},
     onChooseFullPlaylist: () -> Unit = {},
-    onDownloadAudioOnlyNow: () -> Unit = {}
+    onDownloadAudioOnlyNow: () -> Unit = {},
+    wifiOnlyDefault: Boolean = false,
+    onScheduleSingleVideo: ((DownloadScheduleConfig) -> Unit)? = null,
+    onScheduleSelectedPlaylist: ((DownloadScheduleConfig) -> Unit)? = null
 ) {
     if (!uiState.isVisible) return
 
@@ -205,7 +211,10 @@ fun VideoExtractorSheet(
             onDownloadGalleryAudio = onDownloadGalleryAudio,
             onChooseSingleVideoFromPlaylist = onChooseSingleVideoFromPlaylist,
             onChooseFullPlaylist = onChooseFullPlaylist,
-            onDownloadAudioOnlyNow = onDownloadAudioOnlyNow
+            onDownloadAudioOnlyNow = onDownloadAudioOnlyNow,
+            wifiOnlyDefault = wifiOnlyDefault,
+            onScheduleSingleVideo = onScheduleSingleVideo,
+            onScheduleSelectedPlaylist = onScheduleSelectedPlaylist
         )
     }
 }
@@ -241,9 +250,13 @@ fun VideoExtractorSheetContent(
     onDownloadGalleryAudio: () -> Unit = {},
     onChooseSingleVideoFromPlaylist: () -> Unit = {},
     onChooseFullPlaylist: () -> Unit = {},
-    onDownloadAudioOnlyNow: () -> Unit = {}
+    onDownloadAudioOnlyNow: () -> Unit = {},
+    wifiOnlyDefault: Boolean = false,
+    onScheduleSingleVideo: ((DownloadScheduleConfig) -> Unit)? = null,
+    onScheduleSelectedPlaylist: ((DownloadScheduleConfig) -> Unit)? = null
 ) {
     var showQualityDialog by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
     val photoPhase = uiState.phase as? ExtractorPhase.PhotoGalleryReady
     val effectiveMediaHint = resolveEffectiveMediaHint(uiState)
 
@@ -383,7 +396,12 @@ fun VideoExtractorSheetContent(
                         onDownloadNow = onDownloadSingleNow,
                         onSaveForLater = onSaveSingleForLater,
                         onDownloadAudioOnlyNow = onDownloadAudioOnlyNow,
-                        onOpenFullPlaylist = onChooseFullPlaylist
+                        onOpenFullPlaylist = onChooseFullPlaylist,
+                        onScheduleClick = if (onScheduleSingleVideo != null) {
+                            { showScheduleDialog = true }
+                        } else {
+                            null
+                        }
                     )
                 }
 
@@ -397,7 +415,12 @@ fun VideoExtractorSheetContent(
                         onDeselectAll = onDeselectAllPlaylist,
                         onLoadMore = onLoadMorePlaylist,
                         onDownloadSelected = onDownloadSelectedPlaylist,
-                        onSaveSelectedForLater = onSaveSelectedPlaylistForLater
+                        onSaveSelectedForLater = onSaveSelectedPlaylistForLater,
+                        onScheduleSelectedClick = if (onScheduleSelectedPlaylist != null) {
+                            { showScheduleDialog = true }
+                        } else {
+                            null
+                        }
                     )
                 }
 
@@ -452,6 +475,42 @@ fun VideoExtractorSheetContent(
             }
 
             else -> showQualityDialog = false
+        }
+    }
+
+    if (showScheduleDialog) {
+        when (uiState.phase) {
+            is ExtractorPhase.SingleVideoReady -> {
+                ScheduleDownloadDialog(
+                    activeScheduledTimeMs = null,
+                    wifiOnly = wifiOnlyDefault,
+                    onDismiss = { showScheduleDialog = false },
+                    onConfirmSchedule = { _, _ -> },
+                    onCancelSchedule = { showScheduleDialog = false },
+                    showCancelButton = false,
+                    onConfirmScheduleConfig = { config ->
+                        showScheduleDialog = false
+                        onScheduleSingleVideo?.invoke(config)
+                    }
+                )
+            }
+
+            is ExtractorPhase.PlaylistReady -> {
+                ScheduleDownloadDialog(
+                    activeScheduledTimeMs = null,
+                    wifiOnly = wifiOnlyDefault,
+                    onDismiss = { showScheduleDialog = false },
+                    onConfirmSchedule = { _, _ -> },
+                    onCancelSchedule = { showScheduleDialog = false },
+                    showCancelButton = false,
+                    onConfirmScheduleConfig = { config ->
+                        showScheduleDialog = false
+                        onScheduleSelectedPlaylist?.invoke(config)
+                    }
+                )
+            }
+
+            else -> showScheduleDialog = false
         }
     }
 }
@@ -965,7 +1024,8 @@ private fun SingleVideoReadySection(
     onDownloadNow: () -> Unit,
     onSaveForLater: () -> Unit,
     onDownloadAudioOnlyNow: () -> Unit,
-    onOpenFullPlaylist: () -> Unit
+    onOpenFullPlaylist: () -> Unit,
+    onScheduleClick: (() -> Unit)? = null
 ) {
     val scrollState = rememberScrollState()
     val selectedOption = phase.selectedOption
@@ -1296,10 +1356,10 @@ private fun SingleVideoReadySection(
             )
         }
 
-        // Primary Download Now + Save for Later Row
+        // Primary Download Now + Schedule + Save for Later Row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
                 onClick = onSaveForLater,
@@ -1308,19 +1368,37 @@ private fun SingleVideoReadySection(
                     .heightIn(min = 48.dp)
                     .testTag(VideoExtractorTestTags.SAVE_FOR_LATER_BUTTON),
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.BookmarkAdd,
-                    contentDescription = null,
+                    contentDescription = stringResource(R.string.extractor_save_for_later),
                     modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(R.string.extractor_save_for_later),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (onScheduleClick == null) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.extractor_save_for_later),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (onScheduleClick != null) {
+                OutlinedButton(
+                    onClick = onScheduleClick,
+                    enabled = !phase.isEnqueuing,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = stringResource(R.string.action_schedule),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Button(
@@ -1367,7 +1445,8 @@ private fun PlaylistReadySection(
     onDeselectAll: () -> Unit,
     onLoadMore: () -> Unit,
     onDownloadSelected: () -> Unit,
-    onSaveSelectedForLater: () -> Unit
+    onSaveSelectedForLater: () -> Unit,
+    onScheduleSelectedClick: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1575,20 +1654,36 @@ private fun PlaylistReadySection(
         // Bottom CTA row
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(
                 onClick = onSaveSelectedForLater,
                 enabled = phase.selectedCount > 0 && !phase.isEnqueuing,
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.BookmarkAdd,
                     contentDescription = stringResource(R.string.extractor_save_for_later),
                     modifier = Modifier.size(18.dp)
                 )
+            }
+
+            if (onScheduleSelectedClick != null) {
+                OutlinedButton(
+                    onClick = onScheduleSelectedClick,
+                    enabled = phase.selectedCount > 0 && !phase.isEnqueuing,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = stringResource(R.string.action_schedule),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             Button(

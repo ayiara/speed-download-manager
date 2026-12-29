@@ -300,7 +300,8 @@ class PairedStreamTaskEngine(
                 val request = baseRequest.copy(
                     videoSpec = baseRequest.videoSpec.copy(sourcePageUrl = refreshedTask.sourcePageUrl),
                     audioSpec = baseRequest.audioSpec.copy(sourcePageUrl = refreshedTask.sourcePageUrl),
-                    sourcePageUrl = refreshedTask.sourcePageUrl
+                    sourcePageUrl = refreshedTask.sourcePageUrl,
+                    groupTitle = refreshedTask.groupTitle
                 )
                 runPairedCoordinator(
                     task = refreshedTask,
@@ -504,7 +505,8 @@ class PairedStreamTaskEngine(
             outputBaseFileName = task.fileName.substringBeforeLast('.', task.fileName),
             targetSubdir = task.targetSubdir.takeIf { it.isNotBlank() },
             threadCount = effectiveThreads,
-            sourcePageUrl = task.sourcePageUrl
+            sourcePageUrl = task.sourcePageUrl,
+            groupTitle = task.groupTitle
         )
     }
 
@@ -710,7 +712,8 @@ class PairedStreamTaskEngine(
                 tempFile = fileToExport,
                 fileName = finalFileName,
                 mimeType = finalMime,
-                targetSubdir = targetSubdir
+                targetSubdir = targetSubdir,
+                groupTitle = task.groupTitle
             )
 
             YtDlpExtractor.logTikTokDebug(

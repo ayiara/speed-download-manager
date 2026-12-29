@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.SystemClock
+import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -29,9 +30,12 @@ import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadProgressSnapshot
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleCalculator
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.NonRetryableDownloadException
+import com.sdm.speeddownloadmanager.engine.ScheduleConstraintsSpec
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -41,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -51,6 +56,7 @@ import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+@Keep
 class ScheduledDownloadWorker(
     appContext: Context,
     workerParams: WorkerParameters
@@ -83,8 +89,15 @@ class ScheduledDownloadWorker(
         val app = applicationContext as? SpeedDownloadApp ?: return Result.failure()
         val mode = inputData.getString(KEY_MODE) ?: MODE_SCHEDULED_START
         val explicitTaskIds = inputData.getLongArray(KEY_TASK_IDS)?.toSet().orEmpty()
+        val constraintsMask = inputData.getInt(KEY_CONSTRAINTS_MASK, ScheduleConstraintsSpec.CONSTRAINT_NONE)
+        val scheduleEndAtMs = inputData.getLong(KEY_SCHEDULE_END_AT, -1L).takeIf { it > 0L }
+        val scheduleConstraints = ScheduleConstraintsSpec.fromBitmask(constraintsMask)
 
-        AppLog.d(TAG, "ScheduledDownloadWorker dipicu (mode=$mode, explicitIds=${explicitTaskIds.size})")
+        AppLog.d(
+            TAG,
+            "ScheduledDownloadWorker dipicu (mode=$mode, explicitIds=${explicitTaskIds.size}, " +
+                "constraints=$constraintsMask, endAt=$scheduleEndAtMs)"
+        )
 
         if (mode == MODE_SCHEDULED_START) {
             app.settingsRepository.setScheduledStartTimeMs(null)
@@ -96,28 +109,53 @@ class ScheduledDownloadWorker(
             app.startupRecoveryJob.join()
             ensureNotificationChannels()
 
+            val nowMs = System.currentTimeMillis()
+            if (DownloadScheduleCalculator.isWindowExpired(nowMs, scheduleEndAtMs)) {
+                AppLog.d(TAG, "ScheduledDownloadWorker dilewati: batas waktu berhenti sudah terlewati")
+                explicitTaskIds.forEach { app.repository.clearTaskSchedule(it) }
+                return Result.success()
+            }
+
             val settings = app.settingsRepository.readCurrentSettings()
             val monitor = NetworkBatteryMonitor(applicationContext) {}
             val env = monitor.currentSnapshot()
 
+            val effectiveWifiOnly = settings.wifiOnly || scheduleConstraints.wifiOnly
+            val effectiveRequireCharging = scheduleConstraints.requiresCharging
+            val effectiveBatteryNotLow = settings.pauseOnLowBattery || scheduleConstraints.requiresBatteryNotLow
+
             // Verify runtime environment guards before running downloads
-            if (settings.pauseOnLowBattery && env.isLowBatteryUnplugged) {
-                AppLog.d(TAG, "ScheduledDownloadWorker ditunda: baterai lemah & tidak mengisi daya")
+            if (effectiveRequireCharging && !env.isCharging) {
+                AppLog.d(TAG, "ScheduledDownloadWorker ditunda: menunggu perangkat mengisi daya")
                 scheduleDeferredResume(
                     context = applicationContext,
-                    requireWifi = settings.wifiOnly,
-                    requireBatteryNotLow = true,
+                    requireWifi = effectiveWifiOnly,
+                    requireBatteryNotLow = effectiveBatteryNotLow,
+                    requireCharging = true,
                     taskIds = explicitTaskIds,
                     initialDelayMs = GUARD_RETRY_DELAY_MS
                 )
                 return Result.success()
             }
-            if (settings.wifiOnly && !env.isWifi) {
+            if (effectiveBatteryNotLow && env.isLowBatteryUnplugged) {
+                AppLog.d(TAG, "ScheduledDownloadWorker ditunda: baterai lemah & tidak mengisi daya")
+                scheduleDeferredResume(
+                    context = applicationContext,
+                    requireWifi = effectiveWifiOnly,
+                    requireBatteryNotLow = true,
+                    requireCharging = effectiveRequireCharging,
+                    taskIds = explicitTaskIds,
+                    initialDelayMs = GUARD_RETRY_DELAY_MS
+                )
+                return Result.success()
+            }
+            if (effectiveWifiOnly && !env.isWifi) {
                 AppLog.d(TAG, "ScheduledDownloadWorker ditunda: menunggu Wi-Fi")
                 scheduleDeferredResume(
                     context = applicationContext,
                     requireWifi = true,
-                    requireBatteryNotLow = settings.pauseOnLowBattery,
+                    requireBatteryNotLow = effectiveBatteryNotLow,
+                    requireCharging = effectiveRequireCharging,
                     taskIds = explicitTaskIds,
                     initialDelayMs = GUARD_RETRY_DELAY_MS
                 )
@@ -127,8 +165,9 @@ class ScheduledDownloadWorker(
                 AppLog.d(TAG, "ScheduledDownloadWorker ditunda: menunggu jaringan")
                 scheduleDeferredResume(
                     context = applicationContext,
-                    requireWifi = settings.wifiOnly,
-                    requireBatteryNotLow = settings.pauseOnLowBattery,
+                    requireWifi = effectiveWifiOnly,
+                    requireBatteryNotLow = effectiveBatteryNotLow,
+                    requireCharging = effectiveRequireCharging,
                     taskIds = explicitTaskIds,
                     initialDelayMs = GUARD_RETRY_DELAY_MS
                 )
@@ -152,8 +191,16 @@ class ScheduledDownloadWorker(
 
             powerLocks.acquireOrRefresh()
 
-            // Mark eligible tasks QUEUED so UI reflects active queue
+            // Mark eligible tasks QUEUED so UI reflects active queue, and clear start timestamp once triggered
             eligibleTasks.forEach { task ->
+                if (task.scheduledAt != null) {
+                    app.repository.updateTaskSchedule(
+                        taskId = task.id,
+                        scheduledAt = null,
+                        scheduleEndAt = task.scheduleEndAt ?: scheduleEndAtMs,
+                        scheduleConstraints = task.scheduleConstraints
+                    )
+                }
                 if (!DownloadForegroundService.isTaskActive(task.id) &&
                     !activeWorkerJobs.containsKey(task.id) &&
                     task.status != DownloadStatus.COMPLETED
@@ -170,29 +217,59 @@ class ScheduledDownloadWorker(
                 .coerceIn(AppSettings.MIN_CONCURRENT, AppSettings.MAX_CONCURRENT)
             val semaphore = Semaphore(maxConcurrent)
             val needsDeferredRetry = ConcurrentHashMap.newKeySet<Long>()
+            val effectiveEndAtMs = scheduleEndAtMs ?: eligibleTasks.mapNotNull { it.scheduleEndAt }.minOrNull()
 
             coroutineScope {
-                eligibleTasks.forEach { initialTask ->
-                    val taskId = initialTask.id
-                    launch(Dispatchers.IO) {
-                        semaphore.withPermit {
-                            runSingleTaskInWorker(
-                                app = app,
-                                taskId = taskId,
-                                needsDeferredRetry = needsDeferredRetry,
-                                powerLocks = powerLocks
-                            )
+                val stopWatcherJob: Job? = effectiveEndAtMs?.let { endAt ->
+                    val remainingMs = endAt - System.currentTimeMillis()
+                    if (remainingMs > 0L) {
+                        launch(Dispatchers.IO) {
+                            delay(remainingMs)
+                            AppLog.d(TAG, "Batas waktu jadwal tercapai; menjeda tugas aktif dengan bersih")
+                            dispatchedTaskIds.forEach { id ->
+                                cancelTaskIfRunning(id)
+                                val t = app.repository.getTask(id)
+                                if (t != null && (t.status.isActive || t.status == DownloadStatus.QUEUED)) {
+                                    app.repository.updateTaskStatus(id, DownloadStatus.PAUSED, null)
+                                }
+                                app.repository.clearTaskSchedule(id)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                }
+
+                try {
+                    coroutineScope {
+                        eligibleTasks.forEach { initialTask ->
+                            val taskId = initialTask.id
+                            launch(Dispatchers.IO) {
+                                semaphore.withPermit {
+                                    runSingleTaskInWorker(
+                                        app = app,
+                                        taskId = taskId,
+                                        needsDeferredRetry = needsDeferredRetry,
+                                        powerLocks = powerLocks
+                                    )
+                                }
+                            }
                         }
                     }
+                } finally {
+                    stopWatcherJob?.cancel()
                 }
             }
 
-            if (needsDeferredRetry.isNotEmpty()) {
+            if (needsDeferredRetry.isNotEmpty() &&
+                !DownloadScheduleCalculator.isWindowExpired(System.currentTimeMillis(), effectiveEndAtMs)
+            ) {
                 val liveSettings = app.settingsRepository.readCurrentSettings()
                 scheduleDeferredResume(
                     context = applicationContext,
-                    requireWifi = liveSettings.wifiOnly,
-                    requireBatteryNotLow = liveSettings.pauseOnLowBattery,
+                    requireWifi = liveSettings.wifiOnly || scheduleConstraints.wifiOnly,
+                    requireBatteryNotLow = liveSettings.pauseOnLowBattery || scheduleConstraints.requiresBatteryNotLow,
+                    requireCharging = scheduleConstraints.requiresCharging,
                     taskIds = needsDeferredRetry,
                     initialDelayMs = GUARD_RETRY_DELAY_MS
                 )
@@ -237,12 +314,16 @@ class ScheduledDownloadWorker(
                         }
                     }
                 }
-                if (!cancelledByApp && tasksToReschedule.isNotEmpty()) {
+                if (!cancelledByApp &&
+                    tasksToReschedule.isNotEmpty() &&
+                    !DownloadScheduleCalculator.isWindowExpired(System.currentTimeMillis(), scheduleEndAtMs)
+                ) {
                     val liveSettings = app.settingsRepository.readCurrentSettings()
                     scheduleDeferredResume(
                         context = applicationContext,
-                        requireWifi = liveSettings.wifiOnly,
-                        requireBatteryNotLow = liveSettings.pauseOnLowBattery,
+                        requireWifi = liveSettings.wifiOnly || scheduleConstraints.wifiOnly,
+                        requireBatteryNotLow = liveSettings.pauseOnLowBattery || scheduleConstraints.requiresBatteryNotLow,
+                        requireCharging = scheduleConstraints.requiresCharging,
                         taskIds = tasksToReschedule,
                         initialDelayMs = GUARD_RETRY_DELAY_MS
                     )
@@ -267,24 +348,43 @@ class ScheduledDownloadWorker(
         mode: String,
         explicitTaskIds: Set<Long>
     ): List<DownloadTaskEntity> {
-        return if (mode == MODE_SCHEDULED_START) {
-            app.repository.getTasksByStatuses(
-                listOf(DownloadStatus.QUEUED, DownloadStatus.PAUSED, DownloadStatus.FAILED)
-            )
-        } else {
-            val waitingReasons = setOf(
-                localizedContext.getString(R.string.notif_waiting_wifi),
-                localizedContext.getString(R.string.notif_waiting_network),
-                localizedContext.getString(R.string.notif_low_battery),
-                localizedContext.getString(R.string.notif_timeout_paused)
-            )
-            val candidates = app.repository.getTasksByStatuses(
-                listOf(DownloadStatus.QUEUED, DownloadStatus.PAUSED)
-            )
-            candidates.filter { task ->
-                task.status == DownloadStatus.QUEUED ||
-                    task.id in explicitTaskIds ||
-                    (!task.errorMessage.isNullOrBlank() && task.errorMessage in waitingReasons)
+        return when (mode) {
+            MODE_TASK_SCHEDULE -> {
+                val nowMs = System.currentTimeMillis()
+                val explicit = explicitTaskIds.mapNotNull { id -> app.repository.getTask(id) }
+                    .filter { task ->
+                        task.status in setOf(DownloadStatus.PAUSED, DownloadStatus.QUEUED, DownloadStatus.FAILED) &&
+                            !DownloadScheduleCalculator.isWindowExpired(nowMs, task.scheduleEndAt)
+                    }
+                if (explicit.isNotEmpty()) {
+                    explicit.sortedWith(compareBy<DownloadTaskEntity> { it.queueOrder }.thenBy { it.id })
+                } else {
+                    app.repository.getScheduledTasksDue(nowMs)
+                        .filter { !DownloadScheduleCalculator.isWindowExpired(nowMs, it.scheduleEndAt) }
+                }
+            }
+
+            MODE_SCHEDULED_START -> {
+                app.repository.getTasksByStatuses(
+                    listOf(DownloadStatus.QUEUED, DownloadStatus.PAUSED, DownloadStatus.FAILED)
+                )
+            }
+
+            else -> {
+                val waitingReasons = setOf(
+                    localizedContext.getString(R.string.notif_waiting_wifi),
+                    localizedContext.getString(R.string.notif_waiting_network),
+                    localizedContext.getString(R.string.notif_low_battery),
+                    localizedContext.getString(R.string.notif_timeout_paused)
+                )
+                val candidates = app.repository.getTasksByStatuses(
+                    listOf(DownloadStatus.QUEUED, DownloadStatus.PAUSED)
+                )
+                candidates.filter { task ->
+                    task.status == DownloadStatus.QUEUED ||
+                        task.id in explicitTaskIds ||
+                        (!task.errorMessage.isNullOrBlank() && task.errorMessage in waitingReasons)
+                }
             }
         }
     }
@@ -676,12 +776,22 @@ class ScheduledDownloadWorker(
     companion object {
         private const val TAG = "SDM_SCHEDULER"
         const val UNIQUE_WORK_NAME = "sdm_scheduled_download_queue"
+        const val UNIQUE_STOP_WORK_NAME = "sdm_scheduled_download_queue_stop"
         const val DEFERRED_RESUME_WORK_NAME = "sdm_deferred_resume_queue"
+        private const val TASK_SCHEDULE_START_PREFIX = "sdm_sched_start_"
+        private const val TASK_SCHEDULE_STOP_PREFIX = "sdm_sched_stop_"
 
         private const val KEY_MODE = "key_mode"
-        private const val KEY_TASK_IDS = "key_task_ids"
+        internal const val KEY_TASK_IDS = "key_task_ids"
+        private const val KEY_CONSTRAINTS_MASK = "key_constraints_mask"
+        private const val KEY_SCHEDULE_END_AT = "key_schedule_end_at"
         private const val MODE_SCHEDULED_START = "SCHEDULED_START"
+        private const val MODE_TASK_SCHEDULE = "TASK_SCHEDULE"
         private const val MODE_DEFERRED_RESUME = "DEFERRED_RESUME"
+
+        fun taskScopeKey(taskId: Long): String = "task_$taskId"
+
+        fun groupScopeKey(groupId: String): String = "group_$groupId"
 
         private const val CHANNEL_PROGRESS_ID = "download_progress_channel"
         private const val CHANNEL_STATUS_ID = "download_status_channel"
@@ -735,70 +845,175 @@ class ScheduledDownloadWorker(
             minute: Int,
             wifiOnly: Boolean
         ): Long {
-            val nowMs = System.currentTimeMillis()
-            val targetCal = Calendar.getInstance().apply {
-                timeInMillis = nowMs
-                set(Calendar.HOUR_OF_DAY, hourOfDay.coerceIn(0, 23))
-                set(Calendar.MINUTE, minute.coerceIn(0, 59))
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-                if (timeInMillis <= nowMs) {
-                    add(Calendar.DAY_OF_MONTH, 1)
-                }
-            }
-
-            val targetEpochMs = targetCal.timeInMillis
-            val initialDelayMs = (targetEpochMs - nowMs).coerceAtLeast(1_000L)
-
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(
-                    if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+            val targetEpochMs = DownloadScheduleCalculator.computeNextOccurrenceMs(
+                hourOfDay = hourOfDay,
+                minute = minute,
+                nowMs = System.currentTimeMillis()
+            )
+            return schedule(
+                context = context,
+                config = DownloadScheduleConfig(
+                    scheduledAtMs = targetEpochMs,
+                    scheduleEndAtMs = null,
+                    constraints = ScheduleConstraintsSpec(wifiOnly = wifiOnly)
                 )
-                .build()
+            )
+        }
+
+        /**
+         * Schedules the global download queue with full v1.4.0 [DownloadScheduleConfig]
+         * (start time, optional stop window, and smart WorkManager constraints).
+         */
+        fun schedule(
+            context: Context,
+            config: DownloadScheduleConfig
+        ): Long {
+            val nowMs = System.currentTimeMillis()
+            val initialDelayMs = DownloadScheduleCalculator.computeInitialDelayMs(
+                targetEpochMs = config.scheduledAtMs,
+                nowMs = nowMs
+            )
 
             val inputData = Data.Builder()
                 .putString(KEY_MODE, MODE_SCHEDULED_START)
+                .putInt(KEY_CONSTRAINTS_MASK, config.constraintsMask)
+                .apply {
+                    config.scheduleEndAtMs?.let { putLong(KEY_SCHEDULE_END_AT, it) }
+                }
                 .build()
 
             val workRequest = OneTimeWorkRequestBuilder<ScheduledDownloadWorker>()
                 .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
-                .setConstraints(constraints)
+                .setConstraints(config.constraints.toWorkManagerConstraints())
                 .setInputData(inputData)
                 .build()
 
-            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            val workManager = WorkManager.getInstance(context.applicationContext)
+            workManager.enqueueUniqueWork(
                 UNIQUE_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,
                 workRequest
             )
 
+            val endAt = config.scheduleEndAtMs
+            if (endAt != null && endAt > nowMs) {
+                val stopDelayMs = DownloadScheduleCalculator.computeInitialDelayMs(endAt, nowMs)
+                val stopRequest = OneTimeWorkRequestBuilder<ScheduleWindowStopWorker>()
+                    .setInitialDelay(stopDelayMs, TimeUnit.MILLISECONDS)
+                    .build()
+                workManager.enqueueUniqueWork(
+                    UNIQUE_STOP_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    stopRequest
+                )
+            } else {
+                workManager.cancelUniqueWork(UNIQUE_STOP_WORK_NAME)
+            }
+
             AppLog.d(
                 TAG,
-                "Jadwal unduhan dipasang pada $hourOfDay:${minute.toString().padStart(2, '0')} " +
-                    "(delay=${initialDelayMs / 1000}d, wifiOnly=$wifiOnly)"
+                "Jadwal antrean dipasang (delay=${initialDelayMs / 1000}s, " +
+                    "constraints=${config.constraintsMask}, endAt=${config.scheduleEndAtMs})"
             )
-            return targetEpochMs
+            return config.scheduledAtMs
+        }
+
+        /**
+         * Schedules specific download task(s) or a Collapsible Group with exact WorkManager
+         * `initialDelay`, smart [Constraints], and an optional [ScheduleWindowStopWorker] auto-pause.
+         */
+        fun scheduleForTasks(
+            context: Context,
+            scopeKey: String,
+            taskIds: Collection<Long>,
+            config: DownloadScheduleConfig
+        ) {
+            val cleanIds = taskIds.distinct()
+            if (cleanIds.isEmpty()) return
+
+            val nowMs = System.currentTimeMillis()
+            val initialDelayMs = DownloadScheduleCalculator.computeInitialDelayMs(
+                targetEpochMs = config.scheduledAtMs,
+                nowMs = nowMs
+            )
+
+            val startInput = Data.Builder()
+                .putString(KEY_MODE, MODE_TASK_SCHEDULE)
+                .putLongArray(KEY_TASK_IDS, cleanIds.toLongArray())
+                .putInt(KEY_CONSTRAINTS_MASK, config.constraintsMask)
+                .apply {
+                    config.scheduleEndAtMs?.let { putLong(KEY_SCHEDULE_END_AT, it) }
+                }
+                .build()
+
+            val startRequest = OneTimeWorkRequestBuilder<ScheduledDownloadWorker>()
+                .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+                .setConstraints(config.constraints.toWorkManagerConstraints())
+                .setInputData(startInput)
+                .build()
+
+            val workManager = WorkManager.getInstance(context.applicationContext)
+            workManager.enqueueUniqueWork(
+                "$TASK_SCHEDULE_START_PREFIX$scopeKey",
+                ExistingWorkPolicy.REPLACE,
+                startRequest
+            )
+
+            val endAt = config.scheduleEndAtMs
+            if (endAt != null && endAt > nowMs) {
+                val stopDelayMs = DownloadScheduleCalculator.computeInitialDelayMs(endAt, nowMs)
+                val stopInput = Data.Builder()
+                    .putLongArray(KEY_TASK_IDS, cleanIds.toLongArray())
+                    .build()
+                val stopRequest = OneTimeWorkRequestBuilder<ScheduleWindowStopWorker>()
+                    .setInitialDelay(stopDelayMs, TimeUnit.MILLISECONDS)
+                    .setInputData(stopInput)
+                    .build()
+                workManager.enqueueUniqueWork(
+                    "$TASK_SCHEDULE_STOP_PREFIX$scopeKey",
+                    ExistingWorkPolicy.REPLACE,
+                    stopRequest
+                )
+            } else {
+                workManager.cancelUniqueWork("$TASK_SCHEDULE_STOP_PREFIX$scopeKey")
+            }
+
+            AppLog.d(
+                TAG,
+                "Jadwal tugas dipasang scope=$scopeKey, tasks=${cleanIds.size}, " +
+                    "delay=${initialDelayMs / 1000}s, constraints=${config.constraintsMask}, endAt=$endAt"
+            )
+        }
+
+        /**
+         * Cancels both the start and stop WorkManager requests for a specific task or group scope.
+         */
+        fun cancelForScope(context: Context, scopeKey: String) {
+            val workManager = WorkManager.getInstance(context.applicationContext)
+            workManager.cancelUniqueWork("$TASK_SCHEDULE_START_PREFIX$scopeKey")
+            workManager.cancelUniqueWork("$TASK_SCHEDULE_STOP_PREFIX$scopeKey")
+            AppLog.d(TAG, "Jadwal dibatalkan untuk scope=$scopeKey")
         }
 
         fun scheduleDeferredResume(
             context: Context,
             requireWifi: Boolean,
             requireBatteryNotLow: Boolean,
+            requireCharging: Boolean = false,
             taskIds: Collection<Long> = emptyList(),
             initialDelayMs: Long = 0L
         ) {
             manualCancelAllActive = false
             taskIds.forEach { manuallyCancelledTaskIds.remove(it) }
-            val constraintsBuilder = Constraints.Builder()
-                .setRequiredNetworkType(
-                    if (requireWifi) NetworkType.UNMETERED else NetworkType.CONNECTED
-                )
-            if (requireBatteryNotLow) {
-                constraintsBuilder.setRequiresBatteryNotLow(true)
-            }
+            val constraintsSpec = ScheduleConstraintsSpec(
+                wifiOnly = requireWifi,
+                requiresCharging = requireCharging,
+                requiresBatteryNotLow = requireBatteryNotLow
+            )
 
             val inputData = Data.Builder()
                 .putString(KEY_MODE, MODE_DEFERRED_RESUME)
+                .putInt(KEY_CONSTRAINTS_MASK, constraintsSpec.toBitmask())
                 .apply {
                     if (taskIds.isNotEmpty()) {
                         putLongArray(KEY_TASK_IDS, taskIds.distinct().toLongArray())
@@ -807,7 +1022,7 @@ class ScheduledDownloadWorker(
                 .build()
 
             val requestBuilder = OneTimeWorkRequestBuilder<ScheduledDownloadWorker>()
-                .setConstraints(constraintsBuilder.build())
+                .setConstraints(constraintsSpec.toWorkManagerConstraints())
                 .setInputData(inputData)
             if (initialDelayMs > 0L) {
                 requestBuilder.setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
@@ -822,7 +1037,8 @@ class ScheduledDownloadWorker(
             AppLog.d(
                 TAG,
                 "Deferred resume dijadwalkan via WorkManager " +
-                    "(wifi=$requireWifi, batteryNotLow=$requireBatteryNotLow, delayMs=$initialDelayMs, tasks=${taskIds.size})"
+                    "(wifi=$requireWifi, charging=$requireCharging, batteryNotLow=$requireBatteryNotLow, " +
+                    "delayMs=$initialDelayMs, tasks=${taskIds.size})"
             )
         }
 
@@ -834,8 +1050,9 @@ class ScheduledDownloadWorker(
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context.applicationContext)
-                .cancelUniqueWork(UNIQUE_WORK_NAME)
+            val workManager = WorkManager.getInstance(context.applicationContext)
+            workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
+            workManager.cancelUniqueWork(UNIQUE_STOP_WORK_NAME)
             AppLog.d(TAG, "Jadwal unduhan dibatalkan")
         }
     }

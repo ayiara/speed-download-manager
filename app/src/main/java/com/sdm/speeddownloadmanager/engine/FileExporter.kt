@@ -12,6 +12,7 @@ import androidx.documentfile.provider.DocumentFile
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.AutoOrganizeFolderHelper
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import com.sdm.speeddownloadmanager.util.LocaleHelper
@@ -42,7 +43,8 @@ data class ExportDestinationPlan(
     val safSubfolderName: String?,
     val mediaStoreRelativePath: String,
     val category: FileCategory,
-    val targetSubdir: String
+    val targetSubdir: String,
+    val safSubfolderSegments: List<String> = listOfNotNull(safSubfolderName)
 )
 
 data class ExportedFileInfo(
@@ -66,6 +68,7 @@ data class DirectMuxExportRequest(
     val fileExporter: FileExporter,
     val rawFileName: String,
     val targetSubdir: String? = null,
+    val groupTitle: String? = null,
     val resolveFileName: (rawName: String, extension: String) -> String
 )
 
@@ -129,7 +132,8 @@ class FileExporter(
         tempFile: File,
         fileName: String,
         mimeType: String?,
-        targetSubdir: String? = null
+        targetSubdir: String? = null,
+        groupTitle: String? = null
     ): ExportedFileInfo = withContext(Dispatchers.IO) {
         if (!tempFile.exists()) {
             throw IOException(
@@ -141,13 +145,18 @@ class FileExporter(
         val resolvedMimeType = resolveMimeType(fileName, mimeType)
         val settings = settingsRepository?.readCurrentSettings()
         val autoCategorize = settings?.autoCategorizeEnabled ?: false
+        val autoOrganizeByFileType = settings?.autoOrganizeByFileType ?: false
+        val autoOrganizeByGroup = settings?.autoOrganizeByGroup ?: false
         val plan = resolveDestinationPlan(
             fileName = fileName,
             mimeType = resolvedMimeType,
             autoCategorize = autoCategorize,
             targetSubdir = targetSubdir,
             customTreeUri = settings?.customDownloadTreeUri,
-            customFolderLabel = settings?.customDownloadFolderLabel
+            customFolderLabel = settings?.customDownloadFolderLabel,
+            autoOrganizeByFileType = autoOrganizeByFileType,
+            autoOrganizeByGroup = autoOrganizeByGroup,
+            groupTitle = groupTitle
         )
 
         var safFallbackReason: String? = null
@@ -227,9 +236,15 @@ class FileExporter(
             throw SafUnavailableException("Custom folder does not exist or is not writable")
         }
 
-        val targetDir = if (!plan.safSubfolderName.isNullOrBlank()) {
-            findOrCreateSubfolder(rootDir, plan.safSubfolderName)
-                ?: throw SafUnavailableException("Could not access or create subfolder '${plan.safSubfolderName}'")
+        val effectiveSegments = plan.safSubfolderSegments
+            .ifEmpty { listOfNotNull(plan.safSubfolderName?.takeIf { it.isNotBlank() }) }
+            .flatMap { it.split('/').map(String::trim).filter(String::isNotEmpty) }
+
+        val targetDir = if (effectiveSegments.isNotEmpty()) {
+            findOrCreateSubfolderPath(rootDir, effectiveSegments)
+                ?: throw SafUnavailableException(
+                    "Could not access or create subfolder '${effectiveSegments.joinToString("/")}'"
+                )
         } else {
             rootDir
         }
@@ -267,7 +282,8 @@ class FileExporter(
             val actualName = createdDoc.name?.takeIf { it.isNotBlank() } ?: uniqueFileName
             val folderLabel = plan.safFolderLabel?.takeIf { it.isNotBlank() }
                 ?: extractSafFolderLabel(treeUriString, rootDir.name)
-            val displayPath = buildSafDisplayPath(folderLabel, plan.safSubfolderName)
+            val displaySubfolder = effectiveSegments.joinToString("/").takeIf { it.isNotEmpty() }
+            val displayPath = buildSafDisplayPath(folderLabel, displaySubfolder)
 
             if (tempFile.exists()) {
                 tempFile.delete()
@@ -294,6 +310,20 @@ class FileExporter(
             StorageSpaceGuard.rethrowIfNoSpace(context, e)
             throw e
         }
+    }
+
+    private fun findOrCreateSubfolderPath(
+        root: DocumentFile,
+        segments: List<String>
+    ): DocumentFile? {
+        var current: DocumentFile = root
+        for (rawSegment in segments) {
+            val safeSegment = AutoOrganizeFolderHelper.sanitizeFolderName(rawSegment, fallback = "")
+                .takeIf { it.isNotEmpty() }
+                ?: continue
+            current = findOrCreateSubfolder(current, safeSegment) ?: return null
+        }
+        return current
     }
 
     private fun findOrCreateSubfolder(parent: DocumentFile, subfolderName: String): DocumentFile? {
@@ -514,26 +544,57 @@ class FileExporter(
             autoCategorize: Boolean,
             targetSubdir: String? = null,
             customTreeUri: String? = null,
-            customFolderLabel: String? = null
+            customFolderLabel: String? = null,
+            autoOrganizeByFileType: Boolean = false,
+            autoOrganizeByGroup: Boolean = false,
+            groupTitle: String? = null
         ): ExportDestinationPlan {
-            val mediaStoreRelativePath = FileCategoryMapper.resolveRelativePath(
-                fileName = fileName,
-                mimeType = mimeType,
-                autoCategorizeEnabled = autoCategorize,
-                targetSubdir = targetSubdir
-            )
-            val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(mediaStoreRelativePath)
+            val sanitizedExplicit = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
+            val autoOrganizeSegments = if (sanitizedExplicit.isEmpty()) {
+                AutoOrganizeFolderHelper.resolveSubfolderSegments(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    organizeByFileType = autoOrganizeByFileType,
+                    organizeByGroup = autoOrganizeByGroup,
+                    groupTitle = groupTitle
+                )
+            } else {
+                emptyList()
+            }
+
+            val mediaStoreRelativePath = if (autoOrganizeSegments.isNotEmpty()) {
+                "${FileCategoryMapper.ROOT_DOWNLOADS_DIR}/$APP_FOLDER_NAME/${autoOrganizeSegments.joinToString("/")}"
+            } else {
+                FileCategoryMapper.resolveRelativePath(
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    autoCategorizeEnabled = autoCategorize,
+                    targetSubdir = targetSubdir
+                )
+            }
+            val sanitizedSubdir = if (autoOrganizeSegments.isNotEmpty()) {
+                autoOrganizeSegments.joinToString("/")
+            } else {
+                FileCategoryMapper.sanitizeTargetSubdir(mediaStoreRelativePath)
+            }
             val resolvedCategory = FileCategoryMapper.extractCategoryFromSubdir(sanitizedSubdir)
                 ?: FileCategoryMapper.resolveCategory(fileName, mimeType)
 
             val cleanTreeUri = customTreeUri?.trim()?.takeIf { it.isNotEmpty() }
             if (cleanTreeUri != null) {
-                val safSubfolder = resolveSafSubfolderName(
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    autoCategorize = autoCategorize,
-                    targetSubdir = targetSubdir
-                )
+                val safSegments = if (autoOrganizeSegments.isNotEmpty()) {
+                    autoOrganizeSegments
+                } else {
+                    listOfNotNull(
+                        resolveSafSubfolderName(
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            autoCategorize = autoCategorize,
+                            targetSubdir = targetSubdir
+                        )
+                    )
+                }
+                val safSubfolder = safSegments.joinToString("/").takeIf { it.isNotEmpty() }
                 val cleanLabel = customFolderLabel?.trim()?.takeIf { it.isNotEmpty() }
                     ?: extractSafFolderLabel(cleanTreeUri)
                 return ExportDestinationPlan(
@@ -543,7 +604,8 @@ class FileExporter(
                     safSubfolderName = safSubfolder,
                     mediaStoreRelativePath = mediaStoreRelativePath,
                     category = resolvedCategory,
-                    targetSubdir = sanitizedSubdir
+                    targetSubdir = sanitizedSubdir,
+                    safSubfolderSegments = safSegments
                 )
             }
 
@@ -554,7 +616,8 @@ class FileExporter(
                 safSubfolderName = null,
                 mediaStoreRelativePath = mediaStoreRelativePath,
                 category = resolvedCategory,
-                targetSubdir = sanitizedSubdir
+                targetSubdir = sanitizedSubdir,
+                safSubfolderSegments = emptyList()
             )
         }
 

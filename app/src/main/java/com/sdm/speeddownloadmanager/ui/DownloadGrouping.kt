@@ -38,7 +38,10 @@ sealed interface DownloadListEntry {
         val aggregateProgressFraction: Float?,
         val totalKnownBytes: Long,
         val totalDownloadedBytes: Long,
-        val hasDeletableStorageFiles: Boolean
+        val hasDeletableStorageFiles: Boolean,
+        val scheduledAt: Long? = null,
+        val scheduleEndAt: Long? = null,
+        val scheduleConstraints: Int = 0
     ) : DownloadListEntry {
         override val listKey: String
             get() = "group_$groupId"
@@ -60,6 +63,9 @@ sealed interface DownloadListEntry {
 
         val isActiveTransfer: Boolean
             get() = downloadingCount > 0 || queuedCount > 0
+
+        val hasActiveSchedule: Boolean
+            get() = !isAllCompleted && scheduledAt != null && scheduledAt > 0L
     }
 }
 
@@ -238,6 +244,10 @@ object DownloadGroupingPolicy {
             ?: items.firstOrNull()?.fileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
             ?: "Download Group"
 
+        val scheduledMember = items
+            .filter { it.status != DownloadStatus.COMPLETED && it.scheduledAt != null && it.scheduledAt > 0L }
+            .minByOrNull { it.scheduledAt ?: Long.MAX_VALUE }
+
         return DownloadListEntry.Group(
             groupId = groupId,
             title = title,
@@ -254,7 +264,10 @@ object DownloadGroupingPolicy {
             aggregateProgressFraction = progressFraction,
             totalKnownBytes = totalKnownBytes,
             totalDownloadedBytes = totalDownloadedBytes,
-            hasDeletableStorageFiles = hasDeletableStorageFiles
+            hasDeletableStorageFiles = hasDeletableStorageFiles,
+            scheduledAt = scheduledMember?.scheduledAt,
+            scheduleEndAt = scheduledMember?.scheduleEndAt,
+            scheduleConstraints = scheduledMember?.scheduleConstraints ?: 0
         )
     }
 }

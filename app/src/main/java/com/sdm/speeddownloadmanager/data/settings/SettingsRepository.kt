@@ -57,6 +57,8 @@ data class AppSettings(
     val autoResumeOnNetworkRestore: Boolean = true,
     val pauseOnLowBattery: Boolean = false,
     val autoCategorizeFolders: Boolean = true,
+    val autoOrganizeByFileType: Boolean = false,
+    val autoOrganizeByGroup: Boolean = false,
     val clipboardMonitorEnabled: Boolean = true,
     val adBlockerDefaultEnabled: Boolean = true,
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
@@ -218,6 +220,14 @@ class SettingsRepository(context: Context) {
 
     suspend fun setAutoCategorizeEnabled(enabled: Boolean) {
         setAutoCategorizeFolders(enabled)
+    }
+
+    suspend fun setAutoOrganizeByFileType(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_ORGANIZE_BY_FILE_TYPE] = enabled }
+    }
+
+    suspend fun setAutoOrganizeByGroup(enabled: Boolean) {
+        dataStore.edit { it[KEY_AUTO_ORGANIZE_BY_GROUP] = enabled }
     }
 
     suspend fun setClipboardMonitorEnabled(enabled: Boolean) {
@@ -577,6 +587,8 @@ class SettingsRepository(context: Context) {
             autoResumeOnNetworkRestore = this[KEY_AUTO_RESUME_NETWORK] ?: true,
             pauseOnLowBattery = this[KEY_PAUSE_LOW_BATTERY] ?: false,
             autoCategorizeFolders = this[KEY_AUTO_CATEGORIZE_FOLDERS] ?: true,
+            autoOrganizeByFileType = this[KEY_AUTO_ORGANIZE_BY_FILE_TYPE] ?: false,
+            autoOrganizeByGroup = this[KEY_AUTO_ORGANIZE_BY_GROUP] ?: false,
             clipboardMonitorEnabled = this[KEY_CLIPBOARD_MONITOR] ?: true,
             adBlockerDefaultEnabled = this[KEY_AD_BLOCKER_DEFAULT] ?: true,
             adBlockerWhitelistedDomains = this[KEY_AD_BLOCKER_WHITELIST].orEmpty(),
@@ -630,6 +642,8 @@ class SettingsRepository(context: Context) {
         private val KEY_AUTO_RESUME_NETWORK = booleanPreferencesKey("auto_resume_network")
         private val KEY_PAUSE_LOW_BATTERY = booleanPreferencesKey("pause_low_battery")
         private val KEY_AUTO_CATEGORIZE_FOLDERS = booleanPreferencesKey("auto_categorize_folders")
+        private val KEY_AUTO_ORGANIZE_BY_FILE_TYPE = booleanPreferencesKey("auto_organize_by_file_type")
+        private val KEY_AUTO_ORGANIZE_BY_GROUP = booleanPreferencesKey("auto_organize_by_group")
         private val KEY_CLIPBOARD_MONITOR = booleanPreferencesKey("clipboard_monitor")
         private val KEY_AD_BLOCKER_DEFAULT = booleanPreferencesKey("ad_blocker_default")
         private val KEY_AD_BLOCKER_WHITELIST = stringSetPreferencesKey("ad_blocker_whitelist_domains")

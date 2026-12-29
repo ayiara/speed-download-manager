@@ -514,6 +514,8 @@ fun SettingsRoute(
                                         viewModel.resetCustomDownloadFolder(onShowMessage)
                                     },
                                     onAutoCategorizeChange = viewModel::setAutoCategorizeFolders,
+                                    onAutoOrganizeByFileTypeChange = viewModel::setAutoOrganizeByFileType,
+                                    onAutoOrganizeByGroupChange = viewModel::setAutoOrganizeByGroup,
                                     onExportBackupToUri = { uri ->
                                         viewModel.exportBackupToUri(uri, onShowMessage)
                                     },

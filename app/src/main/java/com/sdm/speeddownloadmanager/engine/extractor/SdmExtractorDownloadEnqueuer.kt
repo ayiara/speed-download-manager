@@ -4,9 +4,11 @@ import android.content.Context
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
+import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
 import com.sdm.speeddownloadmanager.util.FileCategory
 
 /**
@@ -112,6 +114,30 @@ class SdmExtractorDownloadEnqueuer(
         taskId
     }
 
+    override suspend fun enqueueSingleVideoScheduled(
+        plan: ResolvedDownloadPlan,
+        sourcePageUrl: String,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Long> = enqueueSingleVideo(
+        plan = plan,
+        sourcePageUrl = sourcePageUrl,
+        startImmediately = false
+    ).mapCatching { taskId ->
+        repository.updateTaskSchedule(
+            taskId = taskId,
+            scheduledAt = scheduleConfig.scheduledAtMs,
+            scheduleEndAt = scheduleConfig.scheduleEndAtMs,
+            scheduleConstraints = scheduleConfig.constraintsMask
+        )
+        ScheduledDownloadWorker.scheduleForTasks(
+            context = appContext,
+            scopeKey = ScheduledDownloadWorker.taskScopeKey(taskId),
+            taskIds = listOf(taskId),
+            config = scheduleConfig
+        )
+        taskId
+    }
+
     override suspend fun enqueuePlaylistItems(
         items: List<ExtractedPlaylistItem>,
         preset: MediaQualityPreset,
@@ -131,6 +157,37 @@ class SdmExtractorDownloadEnqueuer(
         headers: Map<String, String>,
         startImmediately: Boolean,
         playlistTitle: String?
+    ): Result<Int> = enqueuePlaylistItemsInternal(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately,
+        playlistTitle = playlistTitle,
+        scheduleConfig = null
+    )
+
+    override suspend fun enqueuePlaylistItemsScheduled(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        playlistTitle: String?,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Int> = enqueuePlaylistItemsInternal(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = false,
+        playlistTitle = playlistTitle,
+        scheduleConfig = scheduleConfig
+    )
+
+    private suspend fun enqueuePlaylistItemsInternal(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean,
+        playlistTitle: String?,
+        scheduleConfig: DownloadScheduleConfig?
     ): Result<Int> = runCatching {
         val validItems = items.filter { it.url.trim().isNotEmpty() }
         if (validItems.isEmpty()) return@runCatching 0
@@ -153,7 +210,7 @@ class SdmExtractorDownloadEnqueuer(
             null
         }
 
-        var created = 0
+        val createdTaskIds = mutableListOf<Long>()
         validItems.forEachIndexed { idx, item ->
             val cleanUrl = item.url.trim()
             val descriptor = PairedStreamTaskDescriptor.LazyPlaylistExtract(
@@ -178,16 +235,36 @@ class SdmExtractorDownloadEnqueuer(
                 groupTitle = sharedGroupTitle,
                 queueOrder = idx
             )
-            if (!startImmediately) {
+            if (scheduleConfig != null) {
+                repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+                repository.updateTaskSchedule(
+                    taskId = taskId,
+                    scheduledAt = scheduleConfig.scheduledAtMs,
+                    scheduleEndAt = scheduleConfig.scheduleEndAtMs,
+                    scheduleConstraints = scheduleConfig.constraintsMask
+                )
+            } else if (!startImmediately) {
                 repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
             }
-            created++
+            createdTaskIds += taskId
         }
 
-        if (startImmediately && created > 0) {
+        if (scheduleConfig != null && createdTaskIds.isNotEmpty()) {
+            val scopeKey = if (sharedGroupId != null) {
+                ScheduledDownloadWorker.groupScopeKey(sharedGroupId)
+            } else {
+                ScheduledDownloadWorker.taskScopeKey(createdTaskIds.first())
+            }
+            ScheduledDownloadWorker.scheduleForTasks(
+                context = appContext,
+                scopeKey = scopeKey,
+                taskIds = createdTaskIds,
+                config = scheduleConfig
+            )
+        } else if (startImmediately && createdTaskIds.isNotEmpty()) {
             DownloadForegroundService.dispatchQueue(appContext)
         }
-        created
+        createdTaskIds.size
     }
 
     override suspend fun enqueuePhotoGalleryItems(

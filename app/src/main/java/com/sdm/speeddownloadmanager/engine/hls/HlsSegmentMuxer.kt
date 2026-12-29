@@ -726,7 +726,8 @@ class HlsSegmentMuxer internal constructor(
             tempFile = baseResult.outputFile,
             fileName = finalName,
             mimeType = baseResult.mimeType,
-            targetSubdir = directExportRequest.targetSubdir
+            targetSubdir = directExportRequest.targetSubdir,
+            groupTitle = directExportRequest.groupTitle
         )
         val exportMs = (SystemClock.elapsedRealtime() - exportStartMs).coerceAtLeast(0L)
         val totalMs = (SystemClock.elapsedRealtime() - mergeTotalStartMs).coerceAtLeast(0L)
