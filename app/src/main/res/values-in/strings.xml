@@ -1349,4 +1349,16 @@
     <string name="settings_auto_organize_by_group_title">Subfolder grup</string>
     <string name="settings_auto_organize_by_group_desc">Buat subfolder dari nama grup untuk carousel, playlist YouTube, dan antrean batch</string>
     <string name="settings_auto_organize_preview">Contoh lokasi: %1$s</string>
+
+    <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
+    <string name="error_refresh_url_unsafe">Masukkan URL unduhan http:// atau https:// publik yang valid.</string>
+    <string name="error_refresh_probe_http">Tautan baru tidak dapat diverifikasi (HTTP %1$d). Periksa atau salin tautan unduhan yang baru.</string>
+    <string name="error_refresh_probe_failed">Tidak dapat menjangkau tautan baru untuk memverifikasi lanjutkan unduhan. Periksa koneksi Anda lalu coba lagi.</string>
+    <string name="msg_link_restarted_resuming">Tautan diperbarui — memulai ulang unduhan dari 0%</string>
+    <string name="dialog_refresh_open_source_browser">Buka halaman sumber di Speed Browser</string>
+    <string name="dialog_refresh_verifying">Memverifikasi…</string>
+    <string name="dialog_refresh_incompatible_title">Progres sebelumnya tidak dapat dilanjutkan dengan aman</string>
+    <string name="dialog_refresh_size_mismatch_body">Ukuran file pada tautan baru berbeda (%2$s dibanding sebelumnya %1$s). Melanjutkan berisiko merusak file. Mulai ulang dari 0%%?</string>
+    <string name="dialog_refresh_range_unsupported_body">Server baru tidak mendukung fitur lanjutkan (Range). Mulai ulang unduhan dari 0%%?</string>
+    <string name="action_restart_from_zero">Mulai ulang dari 0%</string>
 </resources>

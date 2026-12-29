@@ -38,12 +38,12 @@ object DownloadErrorFormatter {
         pattern = """\b(?:http|status|code|error)\s*[:=#]?\s*416\b|range\s+not\s+satisfiable""",
         option = RegexOption.IGNORE_CASE
     )
-    private val HTTP_401_403_REGEX = Regex(
-        pattern = """\b(?:http|status|code|error)\s*[:=#]?\s*(?:401|403)\b|\b401\s+unauthorized\b|\b403\s+forbidden\b""",
+    private val HTTP_401_403_410_REGEX = Regex(
+        pattern = """\b(?:http|status|code|error)\s*[:=#]?\s*(?:401|403|410)\b|\b401\s+unauthorized\b|\b403\s+forbidden\b|\b410\s+gone\b""",
         option = RegexOption.IGNORE_CASE
     )
-    private val HTTP_404_410_REGEX = Regex(
-        pattern = """\b(?:http|status|code|error)\s*[:=#]?\s*(?:404|410)\b|\b404\s+not\s+found\b|\b410\s+gone\b""",
+    private val HTTP_404_REGEX = Regex(
+        pattern = """\b(?:http|status|code|error)\s*[:=#]?\s*404\b|\b404\s+not\s+found\b""",
         option = RegexOption.IGNORE_CASE
     )
     private val HTTP_429_REGEX = Regex(
@@ -92,12 +92,12 @@ object DownloadErrorFormatter {
             return DownloadErrorCategory.RANGE_REJECTED
         }
         // A CDN edge block (e.g. Akamai `TCP_DENIED`) also arrives as HTTP 403, but refreshing
-        // the link cannot fix it, so it must be classified before the generic 401/403 rule.
+        // the link cannot fix it, so it must be classified before the generic 401/403/410 rule.
         if (isCdnEdgeBlock(lower)) {
             return DownloadErrorCategory.CDN_BLOCKED
         }
         if (
-            HTTP_401_403_REGEX.containsMatchIn(text) ||
+            HTTP_401_403_410_REGEX.containsMatchIn(text) ||
             lower.contains("access denied") ||
             lower.contains("link expired") ||
             lower.contains("token expired") ||
@@ -105,7 +105,7 @@ object DownloadErrorFormatter {
         ) {
             return DownloadErrorCategory.AUTH_OR_EXPIRED
         }
-        if (HTTP_404_410_REGEX.containsMatchIn(text)) {
+        if (HTTP_404_REGEX.containsMatchIn(text)) {
             return DownloadErrorCategory.NOT_FOUND
         }
         if (HTTP_429_REGEX.containsMatchIn(text)) {

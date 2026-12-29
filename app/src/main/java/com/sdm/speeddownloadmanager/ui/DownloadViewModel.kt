@@ -139,6 +139,22 @@ data class SmartReAuthTarget(
 )
 
 @Immutable
+data class RefreshUrlWarning(
+    val candidateUrl: String,
+    val autoResume: Boolean,
+    val reason: com.sdm.speeddownloadmanager.engine.RefreshIncompatibleReason,
+    val previousTotalBytes: Long,
+    val probedContentLength: Long
+)
+
+@Immutable
+data class RefreshUrlDialogState(
+    val isProbing: Boolean = false,
+    val warning: RefreshUrlWarning? = null,
+    val errorMessage: String? = null
+)
+
+@Immutable
 data class DownloadItemUiModel(
     val id: Long,
     val url: String,
@@ -163,6 +179,7 @@ data class DownloadItemUiModel(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val sourcePageUrl: String? = null,
+    val referer: String? = null,
     val trimStartSec: Double? = null,
     val trimEndSec: Double? = null,
     val remoteZipEntryName: String? = null,
@@ -304,6 +321,7 @@ data class DownloadListUiState(
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
     val refreshUrlTarget: DownloadItemUiModel? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
     val snackbarEvent: SnackbarEvent? = null
 ) {
     val isMultiSelectMode: Boolean
@@ -342,6 +360,7 @@ private data class LocalUiFlags(
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
     val refreshUrlTargetId: Long? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
     val snackbarEvent: SnackbarEvent? = null
 )
 
@@ -583,6 +602,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             reAuthTarget = flags.reAuthTarget,
             clipboardBannerUrl = effectiveClipboardUrl,
             refreshUrlTarget = refreshTarget,
+            refreshUrlDialogState = flags.refreshUrlDialogState,
             snackbarEvent = flags.snackbarEvent
         )
     }
@@ -1380,11 +1400,27 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openRefreshUrlDialog(taskId: Long) {
-        localFlags.update { it.copy(refreshUrlTargetId = taskId) }
+        localFlags.update {
+            it.copy(
+                refreshUrlTargetId = taskId,
+                refreshUrlDialogState = RefreshUrlDialogState()
+            )
+        }
     }
 
     fun closeRefreshUrlDialog() {
-        localFlags.update { it.copy(refreshUrlTargetId = null) }
+        localFlags.update {
+            it.copy(
+                refreshUrlTargetId = null,
+                refreshUrlDialogState = RefreshUrlDialogState()
+            )
+        }
+    }
+
+    fun clearRefreshUrlFeedback() {
+        localFlags.update {
+            it.copy(refreshUrlDialogState = RefreshUrlDialogState())
+        }
     }
 
     fun consumeSnackbar(eventId: Long) {
@@ -2288,8 +2324,14 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshUrl(taskId: Long, newUrl: String, autoResume: Boolean) {
         val cleanUrl = newUrl.trim()
-        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
-            showSnackbar(app.getString(R.string.error_invalid_url))
+        if (!com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.isSafeRefreshUrl(cleanUrl)) {
+            localFlags.update {
+                it.copy(
+                    refreshUrlDialogState = RefreshUrlDialogState(
+                        errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                    )
+                )
+            }
             return
         }
 
@@ -2298,28 +2340,168 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             val isSegmentStream = task?.downloadType == DownloadType.HLS ||
                 task?.downloadType == DownloadType.DASH
 
-            // For HLS/DASH the stored segment plan is what went stale, so a refresh must
-            // re-resolve a fresh playlist before the task is resumed. Otherwise the download
-            // would resume against the very segment URLs that were just rejected.
-            var refreshFailedMessage: String? = null
             if (task != null && isSegmentStream) {
-                refreshFailedMessage = reResolveSegmentPlaylist(task, cleanUrl)
+                localFlags.update {
+                    it.copy(refreshUrlDialogState = RefreshUrlDialogState(isProbing = true))
+                }
+                // For HLS/DASH the stored segment plan is what went stale, so a refresh must
+                // re-resolve a fresh playlist before the task is resumed.
+                val refreshFailedMessage = reResolveSegmentPlaylist(task, cleanUrl)
+                repository.refreshTaskUrl(taskId, cleanUrl)
+                localFlags.update {
+                    it.copy(
+                        refreshUrlTargetId = null,
+                        refreshUrlDialogState = RefreshUrlDialogState(),
+                        snackbarEvent = createSnackbarEvent(
+                            when {
+                                refreshFailedMessage != null -> refreshFailedMessage
+                                autoResume -> app.getString(R.string.msg_link_updated_resuming)
+                                else -> app.getString(R.string.msg_link_updated)
+                            }
+                        )
+                    )
+                }
+                if (autoResume && refreshFailedMessage == null) {
+                    DownloadForegroundService.startOrResume(app, taskId)
+                }
+                return@launch
+            }
+
+            if (task != null && task.downloadedBytes > 0L) {
+                localFlags.update {
+                    it.copy(refreshUrlDialogState = RefreshUrlDialogState(isProbing = true))
+                }
+                val cookieFromJar = readCookieForUrl(cleanUrl)
+                val probe = com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.probeCandidateUrl(
+                    client = app.okHttpClient,
+                    candidateUrl = cleanUrl,
+                    previousTotalBytes = task.totalBytes,
+                    downloadedBytes = task.downloadedBytes,
+                    cookie = cookieFromJar ?: task.cookie,
+                    referer = task.referer,
+                    userAgent = task.userAgent,
+                    customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson)
+                )
+                when (probe) {
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.SafeToResume -> {
+                        repository.refreshTaskUrl(taskId, probe.resolvedUrl)
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlTargetId = null,
+                                refreshUrlDialogState = RefreshUrlDialogState(),
+                                snackbarEvent = createSnackbarEvent(
+                                    if (autoResume) {
+                                        app.getString(R.string.msg_link_updated_resuming)
+                                    } else {
+                                        app.getString(R.string.msg_link_updated)
+                                    }
+                                )
+                            )
+                        }
+                        if (autoResume) {
+                            DownloadForegroundService.startOrResume(app, taskId)
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.RequiresRestartConfirmation -> {
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    warning = RefreshUrlWarning(
+                                        candidateUrl = probe.resolvedUrl,
+                                        autoResume = autoResume,
+                                        reason = probe.reason,
+                                        previousTotalBytes = probe.previousTotalBytes,
+                                        probedContentLength = probe.probedContentLength
+                                    )
+                                )
+                            )
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.SecurityBlocked -> {
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                                )
+                            )
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.ProbeFailed -> {
+                        val detail = if (probe.httpStatusCode != null) {
+                            app.getString(R.string.error_refresh_probe_http, probe.httpStatusCode)
+                        } else {
+                            app.getString(R.string.error_refresh_probe_failed)
+                        }
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    errorMessage = detail
+                                )
+                            )
+                        }
+                    }
+                }
+                return@launch
             }
 
             repository.refreshTaskUrl(taskId, cleanUrl)
             localFlags.update {
                 it.copy(
                     refreshUrlTargetId = null,
+                    refreshUrlDialogState = RefreshUrlDialogState(),
                     snackbarEvent = createSnackbarEvent(
-                        when {
-                            refreshFailedMessage != null -> refreshFailedMessage
-                            autoResume -> app.getString(R.string.msg_link_updated_resuming)
-                            else -> app.getString(R.string.msg_link_updated)
+                        if (autoResume) {
+                            app.getString(R.string.msg_link_updated_resuming)
+                        } else {
+                            app.getString(R.string.msg_link_updated)
                         }
                     )
                 )
             }
-            if (autoResume && refreshFailedMessage == null) {
+            if (autoResume) {
+                DownloadForegroundService.startOrResume(app, taskId)
+            }
+        }
+    }
+
+    /**
+     * Called when the user explicitly confirms restarting from 0% after a Refresh Link probe
+     * detected a Content-Length mismatch or a server that does not support Range requests.
+     */
+    fun confirmRestartWithNewUrl(taskId: Long, newUrl: String, autoResume: Boolean) {
+        val cleanUrl = newUrl.trim()
+        if (!com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.isSafeRefreshUrl(cleanUrl)) {
+            localFlags.update {
+                it.copy(
+                    refreshUrlDialogState = RefreshUrlDialogState(
+                        errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.restartTaskWithNewUrl(taskId, cleanUrl)
+            localFlags.update {
+                it.copy(
+                    refreshUrlTargetId = null,
+                    refreshUrlDialogState = RefreshUrlDialogState(),
+                    snackbarEvent = createSnackbarEvent(
+                        if (autoResume) {
+                            app.getString(R.string.msg_link_restarted_resuming)
+                        } else {
+                            app.getString(R.string.msg_link_updated)
+                        }
+                    )
+                )
+            }
+            if (autoResume) {
                 DownloadForegroundService.startOrResume(app, taskId)
             }
         }
@@ -2801,6 +2983,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             createdAt = createdAt,
             updatedAt = updatedAt,
             sourcePageUrl = sourcePageUrl,
+            referer = referer,
             trimStartSec = trimStartSec,
             trimEndSec = trimEndSec,
             remoteZipEntryName = remoteZipEntryName,

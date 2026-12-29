@@ -141,7 +141,8 @@ private data class MainDialogsState(
     val hlsDialogState: HlsDialogState? = null,
     val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
-    val refreshUrlTarget: DownloadItemUiModel? = null
+    val refreshUrlTarget: DownloadItemUiModel? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState()
 )
 
 @Composable
@@ -968,7 +969,8 @@ private fun MainDialogsHost(
                     hlsDialogState = state.hlsDialogState,
                     dashDialogState = state.dashDialogState,
                     zipPeekState = state.zipPeekState,
-                    refreshUrlTarget = state.refreshUrlTarget
+                    refreshUrlTarget = state.refreshUrlTarget,
+                    refreshUrlDialogState = state.refreshUrlDialogState
                 )
             }
             .distinctUntilChanged()
@@ -1077,7 +1079,11 @@ private fun MainDialogsHost(
             target = target,
             onDismiss = downloadViewModel::closeRefreshUrlDialog,
             onConfirm = downloadViewModel::refreshUrl,
-            onSmartReAuth = { item -> downloadViewModel.startSmartReAuth(item.id) }
+            onSmartReAuth = { item -> downloadViewModel.startSmartReAuth(item.id) },
+            dialogState = dialogsState.refreshUrlDialogState,
+            onConfirmRestartFromZero = downloadViewModel::confirmRestartWithNewUrl,
+            onClearFeedback = downloadViewModel::clearRefreshUrlFeedback,
+            onOpenInSpeedBrowser = onOpenInSpeedBrowser
         )
     }
 }

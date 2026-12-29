@@ -51,7 +51,8 @@ class ExpiredExtractorLinkRefresher(
             throw IllegalStateException("yt-dlp is not installed; cannot re-resolve expired link")
         }
 
-        val pageUrl = task.sourcePageUrl!!.trim()
+        val pageUrl = resolveEligiblePageUrl(task)
+            ?: throw IllegalStateException("Task #${task.id} is not an extractor-resolved task")
         val descriptor = task.audioPlaylistUrl.orEmpty()
 
         val reResolved = if (descriptor.startsWith(PairedStreamTaskDescriptor.PREFIX_EXTRACT)) {
@@ -98,10 +99,31 @@ class ExpiredExtractorLinkRefresher(
             .extractVideoFormats(pageUrl, buildSessionHintHeaders(task))
             .getOrElse { error ->
                 throw IllegalStateException(
-                    "Failed to re-resolve ${task.sourcePageUrl}: ${error.message}",
+                    "Failed to re-resolve $pageUrl: ${error.message}",
                     error
                 )
             }
+
+        // Preserve exact previously chosen single-stream format ID when still offered by the platform
+        val savedDirectFormatId = YtDlpDirectFormatDescriptor.decode(task.audioPlaylistUrl)
+        if (task.downloadType == DownloadType.DIRECT && !savedDirectFormatId.isNullOrBlank()) {
+            val matchedFormat = video.formats.firstOrNull { fmt ->
+                fmt.formatId == savedDirectFormatId && fmt.url.isNotBlank()
+            }
+            if (matchedFormat != null) {
+                val mergedHeaders = YtDlpJsonParser.mergeHttpHeaders(
+                    video.httpHeaders,
+                    matchedFormat.httpHeaders
+                )
+                return RefreshedLink(
+                    url = matchedFormat.url,
+                    cookie = mergedHeaders.headerIgnoreCase("Cookie"),
+                    referer = mergedHeaders.headerIgnoreCase("Referer"),
+                    userAgent = mergedHeaders.headerIgnoreCase("User-Agent"),
+                    customHeadersJson = buildCustomHeadersJson(mergedHeaders)
+                )
+            }
+        }
 
         val plan = MediaQualityPresetSelector.select(
             video = video,
@@ -158,7 +180,7 @@ class ExpiredExtractorLinkRefresher(
             })
             .getOrElse { error ->
                 throw IllegalStateException(
-                    "Failed to re-resolve playlist item ${task.sourcePageUrl}: ${error.message}",
+                    "Failed to re-resolve playlist item $pageUrl: ${error.message}",
                     error
                 )
             }
@@ -217,17 +239,24 @@ class ExpiredExtractorLinkRefresher(
         return headers
     }
 
-    private fun isEligible(task: DownloadTaskEntity): Boolean {
+    private fun resolveEligiblePageUrl(task: DownloadTaskEntity): String? {
         if (task.downloadType == DownloadType.HLS ||
             task.downloadType == DownloadType.DASH ||
             task.downloadType == DownloadType.REMOTE_ZIP_ENTRY
         ) {
-            return false
+            return null
         }
-        val pageUrl = task.sourcePageUrl?.trim().orEmpty()
-        if (pageUrl.isEmpty()) return false
-        return ExtractorUrlRouter.classifyUrl(pageUrl) == UrlRoute.EXTRACTOR_PLATFORM
+        val candidates = listOfNotNull(
+            task.sourcePageUrl?.trim()?.takeIf { it.isNotEmpty() },
+            task.referer?.trim()?.takeIf { it.isNotEmpty() }
+        )
+        return candidates.firstOrNull { candidate ->
+            ExtractorUrlRouter.classifyUrl(candidate) == UrlRoute.EXTRACTOR_PLATFORM
+        }
     }
+
+    private fun isEligible(task: DownloadTaskEntity): Boolean =
+        resolveEligiblePageUrl(task) != null
 
     private data class RefreshedLink(
         val url: String,

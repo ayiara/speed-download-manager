@@ -97,30 +97,6 @@ private enum class ChunkWorkerOutcome {
     SCALED_DOWN
 }
 
-private class TrackedChunkState(
-    val chunkId: Long,
-    val chunkIndex: Int,
-    val startByte: Long,
-    initialEndByte: Long,
-    initialDownloadedBytes: Long,
-    initialCompleted: Boolean
-) {
-    val dynamicEndByte = AtomicLong(initialEndByte)
-    val downloadedBytes = AtomicLong(initialDownloadedBytes)
-    val isCompleted = AtomicBoolean(initialCompleted)
-    val isActive = AtomicBoolean(false)
-
-    fun currentTotalBytes(): Long {
-        val end = dynamicEndByte.get()
-        return if (end >= startByte) (end - startByte + 1L) else -1L
-    }
-
-    fun remainingBytes(): Long {
-        val total = currentTotalBytes()
-        return if (total > 0L) (total - downloadedBytes.get()).coerceAtLeast(0L) else 0L
-    }
-}
-
 class MultiThreadDownloadEngine(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
@@ -378,7 +354,7 @@ class MultiThreadDownloadEngine(
 
                 val trackedChunks = CopyOnWriteArrayList(
                     chunks.map { entity ->
-                        TrackedChunkState(
+                        ManagedSegmentState(
                             chunkId = entity.id,
                             chunkIndex = entity.chunkIndex,
                             startByte = entity.startByte,
@@ -542,7 +518,7 @@ class MultiThreadDownloadEngine(
                                     )
                                     val persistedSingle = repository.replaceChunks(taskId, singleChunkDefs)
                                     val singleStates = persistedSingle.map { entity ->
-                                        TrackedChunkState(
+                                        ManagedSegmentState(
                                             chunkId = entity.id,
                                             chunkIndex = entity.chunkIndex,
                                             startByte = entity.startByte,
@@ -1039,8 +1015,8 @@ class MultiThreadDownloadEngine(
         customHeaders: Map<String, String>,
         writer: DirectPositionalWriter,
         totalBytes: Long,
-        trackedChunks: CopyOnWriteArrayList<TrackedChunkState>,
-        incompleteStates: List<TrackedChunkState>,
+        trackedChunks: CopyOnWriteArrayList<ManagedSegmentState>,
+        incompleteStates: List<ManagedSegmentState>,
         targetThreads: Int,
         supportsRange: Boolean,
         ifRangeValidator: String?,
@@ -1057,7 +1033,7 @@ class MultiThreadDownloadEngine(
         val stopRampUp = AtomicBoolean(false)
         val firstByteSignal = CompletableDeferred<Unit>()
         val queueMutex = Mutex()
-        val chunkQueue = ArrayDeque<TrackedChunkState>(incompleteStates)
+        val chunkQueue = ArrayDeque<ManagedSegmentState>(incompleteStates)
         val inFlightChunkIds = HashSet<Long>()
         var nextChunkIndex = (trackedChunks.maxOfOrNull { it.chunkIndex } ?: -1) + 1
         var allDone = false
@@ -1071,67 +1047,56 @@ class MultiThreadDownloadEngine(
 
         /**
          * Dynamic Segment Stealing (Work Stealing):
-         * Must be called while holding [queueMutex]. Splits the largest remaining in-flight chunk
-         * when it has >= 2 MB left so an idle worker can accelerate tail completion.
+         * Must be called while holding [queueMutex]. Delegates donor selection and atomic
+         * bound bisection to [DynamicSegmentSplitter] so an idle worker steals the upper half
+         * (`[mid + 1 .. oldEnd]`) with zero byte overlap or gap.
          */
-        suspend fun tryStealChunkLocked(workerIndex: Int): TrackedChunkState? {
-            if (!supportsRange || stopRampUp.get() || trackedChunks.size >= MAX_TOTAL_CHUNKS) {
+        suspend fun tryStealChunkLocked(workerIndex: Int): ManagedSegmentState? {
+            if (!supportsRange || stopRampUp.get()) {
                 return null
             }
 
-            var bestDonor: TrackedChunkState? = null
-            var bestRemaining = 0L
-
-            for (candidate in trackedChunks) {
-                if (candidate.chunkId !in inFlightChunkIds || candidate.isCompleted.get()) continue
-                if (candidate.dynamicEndByte.get() < candidate.startByte) continue
-                val rem = candidate.remainingBytes()
-                if (rem >= workStealMinRemainingBytes && rem > bestRemaining) {
-                    bestRemaining = rem
-                    bestDonor = candidate
-                }
-            }
-
-            val donor = bestDonor ?: return null
-            if (donor.isCompleted.get()) return null
-            val oldEnd = donor.dynamicEndByte.get()
-            val downloadedNow = donor.downloadedBytes.get()
-            val currentPos = donor.startByte + downloadedNow
-            val remaining = oldEnd - currentPos + 1L
-            if (remaining < workStealMinRemainingBytes) return null
-
-            val splitOffset = currentPos + (remaining / 2L)
-            if (splitOffset <= currentPos || splitOffset >= oldEnd) return null
+            val minSplitBytes = (workStealMinRemainingBytes / 2L).coerceAtLeast(1L)
+            val (donor, split) = DynamicSegmentSplitter.selectBestDonorAndReserveSplit(
+                candidates = trackedChunks,
+                inFlightChunkIds = inFlightChunkIds,
+                supportsRange = supportsRange,
+                activeWorkerCount = aliveWorkers.get(),
+                maxWorkers = maxWorkers,
+                totalChunksCount = trackedChunks.size,
+                maxTotalChunks = MAX_TOTAL_CHUNKS,
+                minSplitBytes = minSplitBytes
+            ) ?: return null
 
             val stolenChunkIndex = nextChunkIndex++
-            val stolenStart = splitOffset + 1L
             val stolenEntity = DownloadChunkEntity(
                 taskId = taskId,
                 chunkIndex = stolenChunkIndex,
-                startByte = stolenStart,
-                endByte = oldEnd,
+                startByte = split.stolenStart,
+                endByte = split.stolenEnd,
                 downloadedBytes = 0L,
                 isCompleted = false
             )
 
-            // Shrink donor's upper bound in memory and persist donor update + new chunk in a single Room @Transaction
-            donor.dynamicEndByte.set(splitOffset)
+            // Persist donor's shrunken bound + stolen chunk in a single Room @Transaction;
+            // rollback donor's in-memory bound atomically if Room persistence fails.
             val newChunkId = try {
                 repository.splitChunkForWorkStealing(
-                    donorChunkId = donor.chunkId,
-                    donorNewEndByte = splitOffset,
-                    donorDownloadedBytes = donor.downloadedBytes.get(),
+                    donorChunkId = split.donorChunkId,
+                    donorNewEndByte = split.donorNewEnd,
+                    donorDownloadedBytes = split.donorDownloadedAtSplit,
                     stolenChunk = stolenEntity
                 )
             } catch (e: Throwable) {
-                donor.dynamicEndByte.set(oldEnd)
+                donor.rollbackSplit(split)
                 throw e
             }
-            val stolenState = TrackedChunkState(
+
+            val stolenState = ManagedSegmentState(
                 chunkId = newChunkId,
                 chunkIndex = stolenChunkIndex,
-                startByte = stolenStart,
-                initialEndByte = oldEnd,
+                startByte = split.stolenStart,
+                initialEndByte = split.stolenEnd,
                 initialDownloadedBytes = 0L,
                 initialCompleted = false
             )
@@ -1140,9 +1105,9 @@ class MultiThreadDownloadEngine(
 
             AppLog.d(
                 DEBUG_TAG,
-                "Task #$taskId: Worker #$workerIndex STOLE range [$stolenStart..$oldEnd] " +
-                    "(${(oldEnd - stolenStart + 1L) / 1024L} KB) from Chunk #${donor.chunkIndex} " +
-                    "(new donor end=$splitOffset, totalChunks=${trackedChunks.size})"
+                "Task #$taskId: Worker #$workerIndex STOLE range [${split.stolenStart}..${split.stolenEnd}] " +
+                    "(${split.stolenLength / 1024L} KB) from Chunk #${split.donorChunkIndex} " +
+                    "(new donor end=${split.donorNewEnd}, totalChunks=${trackedChunks.size})"
             )
             return stolenState
         }
@@ -1284,7 +1249,7 @@ class MultiThreadDownloadEngine(
                             trackedChunks.any {
                                 it.chunkId in inFlightChunkIds &&
                                     !it.isCompleted.get() &&
-                                    it.remainingBytes() >= workStealMinRemainingBytes
+                                    it.reservedRemainingBytes() >= workStealMinRemainingBytes
                             }
                         if (stopRampUp.get() || allDone || !hasStealableWork) {
                             -1
@@ -1313,7 +1278,7 @@ class MultiThreadDownloadEngine(
     }
 
     private fun computeThreadBlocks(
-        chunks: List<TrackedChunkState>,
+        chunks: List<ManagedSegmentState>,
         totalBytes: Long,
         targetThreads: Int,
         supportsRange: Boolean
@@ -1860,7 +1825,7 @@ class MultiThreadDownloadEngine(
         customHeaders: Map<String, String>,
         writer: DirectPositionalWriter,
         workerBuffer: WorkerWriteBuffer,
-        chunkState: TrackedChunkState,
+        chunkState: ManagedSegmentState,
         stateLock: Mutex,
         supportsRange: Boolean,
         expectedTotalBytes: Long,
@@ -1870,7 +1835,7 @@ class MultiThreadDownloadEngine(
         onFirstByteReceived: () -> Unit,
         isLastWorker: () -> Boolean,
         onConnectionLimitHit: (IOException) -> Unit,
-        tryScaleDown: suspend (TrackedChunkState, IOException) -> Boolean
+        tryScaleDown: suspend (ManagedSegmentState, IOException) -> Boolean
     ): ChunkWorkerOutcome {
         var attempt = 0
         val receivedBytesInChunk = AtomicBoolean(false)
@@ -1991,7 +1956,7 @@ class MultiThreadDownloadEngine(
         customHeaders: Map<String, String>,
         writer: DirectPositionalWriter,
         workerBuffer: WorkerWriteBuffer,
-        chunkState: TrackedChunkState,
+        chunkState: ManagedSegmentState,
         stateLock: Mutex,
         supportsRange: Boolean,
         expectedTotalBytes: Long,
@@ -2074,38 +2039,33 @@ class MultiThreadDownloadEngine(
 
         fun flushPendingBufferSync(): Boolean {
             if (buffered <= 0 || writeFailed || !writer.isOpen) return false
-            val writeExpectedLength = chunkState.currentTotalBytes()
-            val bytesToWrite = if (writeExpectedLength > 0L) {
-                val remaining = writeExpectedLength - chunkDownloaded
-                if (remaining <= 0L) {
-                    buffered = 0
-                    return true
-                }
-                minOf(buffered.toLong(), remaining).toInt()
-            } else {
-                buffered
+            val reservation = chunkState.reserveWrite(buffered)
+            val bytesToWrite = reservation.bytesAllowed
+            if (bytesToWrite <= 0) {
+                buffered = 0
+                return reservation.reachedDynamicEnd
             }
 
-            val writeOffset = chunkState.startByte + chunkDownloaded
             directBuffer.clear()
             directBuffer.put(readArray, 0, bytesToWrite)
             directBuffer.flip()
 
             try {
-                writer.writeAt(directBuffer, writeOffset)
+                writer.writeAt(directBuffer, reservation.writeOffset)
             } catch (e: IOException) {
+                chunkState.rollbackWriteReservation(bytesToWrite)
                 writeFailed = true
                 StorageSpaceGuard.rethrowIfNoSpace(context, e)
                 throw e
             }
 
             buffered = 0
-            chunkDownloaded += bytesToWrite
-            chunkState.downloadedBytes.set(chunkDownloaded)
+            chunkDownloaded = chunkState.commitWrite(bytesToWrite)
             totalDownloadedAtomic.addAndGet(bytesToWrite.toLong())
 
             val postExpectedLength = chunkState.currentTotalBytes()
-            return postExpectedLength > 0L && chunkDownloaded >= postExpectedLength
+            return reservation.reachedDynamicEnd ||
+                (postExpectedLength > 0L && chunkDownloaded >= postExpectedLength)
         }
 
         try {
@@ -2130,7 +2090,7 @@ class MultiThreadDownloadEngine(
                     val rollback = chunkDownloaded
                     chunkDownloaded = 0L
                     totalDownloadedAtomic.addAndGet(-rollback)
-                    chunkState.downloadedBytes.set(0L)
+                    chunkState.resetProgressToZero()
                     lastFlushedBytes = 0L
                     lastDiskSyncBytes = 0L
                     shouldTruncateFile = chunkState.currentTotalBytes() <= 0L
@@ -2289,8 +2249,7 @@ class MultiThreadDownloadEngine(
                     val finalCompleted = completed || (lockedExpected > 0L && chunkDownloaded >= lockedExpected)
                     if (finalCompleted) {
                         val finalBytes = if (lockedExpected > 0L) lockedExpected else chunkDownloaded
-                        chunkState.downloadedBytes.set(finalBytes)
-                        chunkState.isCompleted.set(true)
+                        chunkState.markCompleted(finalBytes)
                         repository.updateChunkBounds(
                             chunkId = chunkState.chunkId,
                             endByte = lockedEnd,
@@ -2633,7 +2592,8 @@ class MultiThreadDownloadEngine(
         private const val RETRY_BASE_DELAY_MS = 1000L
         private const val MIN_RETRY_AFTER_MS = 1_000L
         private const val MAX_RETRY_AFTER_MS = 30_000L
-        private const val WORK_STEAL_MIN_REMAINING_BYTES = 2L * 1024L * 1024L // 2 MB
+        private const val WORK_STEAL_MIN_REMAINING_BYTES =
+            2L * DynamicSegmentSplitter.DEFAULT_MIN_DYNAMIC_SPLIT_BYTES // 4 MB (>= 2 x 2 MB halves)
         private const val MAX_TOTAL_CHUNKS = 64
         private val LAST_WORKER_RETRY_DELAYS_MS = longArrayOf(3_000L, 6_000L, 12_000L)
     }

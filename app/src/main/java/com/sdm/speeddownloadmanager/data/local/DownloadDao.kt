@@ -111,6 +111,29 @@ interface DownloadDao {
         """
         UPDATE download_tasks
         SET url = :newUrl,
+            downloadedBytes = 0,
+            totalBytes = -1,
+            supportsRange = 0,
+            etag = NULL,
+            lastModified = NULL,
+            tempFilePath = NULL,
+            errorMessage = NULL,
+            status = :newStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun resetTaskForNewUrl(
+        taskId: Long,
+        newUrl: String,
+        newStatus: DownloadStatus,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET url = :newUrl,
             cookie = :cookie,
             referer = :referer,
             userAgent = :userAgent,

@@ -285,6 +285,8 @@ fun DownloadListRoute(
         onOpenRefreshUrl = viewModel::openRefreshUrlDialog,
         onDismissRefreshUrl = viewModel::closeRefreshUrlDialog,
         onConfirmRefreshUrl = viewModel::refreshUrl,
+        onConfirmRestartWithNewUrl = viewModel::confirmRestartWithNewUrl,
+        onClearRefreshUrlFeedback = viewModel::clearRefreshUrlFeedback,
         onSmartReAuthClick = viewModel::startSmartReAuth,
         onOpenCompletedClick = { item ->
             openDownloadedFile(
@@ -407,6 +409,8 @@ fun DownloadListScreen(
     onConfirmSchedule: (hourOfDay: Int, minute: Int) -> Unit = { _, _ -> },
     onConfirmScheduleConfig: (DownloadScheduleConfig) -> Unit = {},
     onCancelSchedule: () -> Unit = {},
+    onConfirmRestartWithNewUrl: (taskId: Long, newUrl: String, autoResume: Boolean) -> Unit = { _, _, _ -> },
+    onClearRefreshUrlFeedback: () -> Unit = {},
     onClearCompletedClick: () -> Unit = {},
     onDismissHlsDialog: () -> Unit = {},
     onConfirmHlsDownload: (
@@ -1310,7 +1314,10 @@ fun DownloadListScreen(
                 target = target,
                 onDismiss = onDismissRefreshUrl,
                 onConfirm = onConfirmRefreshUrl,
-                onSmartReAuth = { item -> onSmartReAuthClick(item.id) }
+                onSmartReAuth = { item -> onSmartReAuthClick(item.id) },
+                dialogState = uiState.refreshUrlDialogState,
+                onConfirmRestartFromZero = onConfirmRestartWithNewUrl,
+                onClearFeedback = onClearRefreshUrlFeedback
             )
         }
     }
@@ -2056,6 +2063,19 @@ private fun DownloadTaskCard(
                                             }
                                         )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_refresh_link)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Link,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showTaskMenu = false
+                                            onRefreshUrlClick()
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.action_view_details)) },
                                         leadingIcon = {

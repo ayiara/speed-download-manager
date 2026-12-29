@@ -1358,4 +1358,16 @@
     <string name="settings_auto_organize_by_group_title">Group subfolder</string>
     <string name="settings_auto_organize_by_group_desc">Create a subfolder using the group name for carousels, YouTube playlists, and batch queues</string>
     <string name="settings_auto_organize_preview">Example path: %1$s</string>
+
+    <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
+    <string name="error_refresh_url_unsafe">Please enter a valid public http:// or https:// download URL.</string>
+    <string name="error_refresh_probe_http">New link could not be verified (HTTP %1$d). Check or copy a fresh download link.</string>
+    <string name="error_refresh_probe_failed">Could not reach the new link to verify resume compatibility. Check your connection and try again.</string>
+    <string name="msg_link_restarted_resuming">Link updated — restarting download from 0%</string>
+    <string name="dialog_refresh_open_source_browser">Open source page in Speed Browser</string>
+    <string name="dialog_refresh_verifying">Verifying…</string>
+    <string name="dialog_refresh_incompatible_title">Cannot safely resume existing progress</string>
+    <string name="dialog_refresh_size_mismatch_body">The new link has a different file size (%2$s vs previous %1$s). Resuming would corrupt the file. Restart from 0%% instead?</string>
+    <string name="dialog_refresh_range_unsupported_body">The new server does not support resumable range downloads. Restart from 0%% instead?</string>
+    <string name="action_restart_from_zero">Restart from 0%</string>
 </resources>

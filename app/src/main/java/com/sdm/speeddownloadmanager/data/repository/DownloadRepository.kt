@@ -432,6 +432,38 @@ class DownloadRepository(
         )
     }
 
+    /**
+     * Safely resets partial progress (chunks, HLS segments, temp staging file) and swaps in
+     * [newUrl] when the user explicitly confirms restarting from 0% after a probe mismatch.
+     */
+    suspend fun restartTaskWithNewUrl(taskId: Long, newUrl: String) {
+        val task = downloadDao.getTaskById(taskId) ?: return
+        val trimmedUrl = newUrl.trim()
+        val nextStatus = if (task.status == DownloadStatus.COMPLETED) {
+            DownloadStatus.COMPLETED
+        } else {
+            DownloadStatus.PAUSED
+        }
+        downloadDao.deleteChunksForTask(taskId)
+        downloadDao.deleteHlsSegmentsForTask(taskId)
+        task.tempFilePath?.takeIf { it.isNotBlank() }?.let { path ->
+            runCatching {
+                val file = java.io.File(path)
+                if (file.isDirectory) {
+                    file.deleteRecursively()
+                } else if (file.exists()) {
+                    file.delete()
+                }
+            }
+        }
+        downloadDao.resetTaskForNewUrl(
+            taskId = taskId,
+            newUrl = trimmedUrl,
+            newStatus = nextStatus
+        )
+        clearRuntimeMetrics(taskId)
+    }
+
     suspend fun refreshTaskUrlAndSession(
         taskId: Long,
         newUrl: String,
