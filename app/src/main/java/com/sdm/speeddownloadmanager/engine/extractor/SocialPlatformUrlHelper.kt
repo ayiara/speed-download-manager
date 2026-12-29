@@ -230,6 +230,36 @@ object SocialPlatformUrlHelper {
     }
 
     /**
+     * Builds the public FxTwitter JSON API URL for a public tweet ID (with optional handle).
+     * Used as fallback when X's unauthenticated syndication endpoint returns HTTP 403/404.
+     */
+    fun buildXFxTwitterApiUrl(tweetId: String, handle: String? = null): String {
+        val cleanId = tweetId.trim().filter(Char::isDigit)
+        val cleanHandle = sanitizeXHandle(handle)
+        return if (cleanHandle != null) {
+            "https://api.fxtwitter.com/$cleanHandle/status/$cleanId"
+        } else {
+            "https://api.fxtwitter.com/status/$cleanId"
+        }
+    }
+
+    /**
+     * Builds the public VxTwitter JSON API URL for a public tweet ID (with optional handle).
+     * Used as secondary JSON fallback when both syndication and FxTwitter fail.
+     */
+    fun buildXVxTwitterApiUrl(tweetId: String, handle: String? = null): String {
+        val cleanId = tweetId.trim().filter(Char::isDigit)
+        val cleanHandle = sanitizeXHandle(handle) ?: "Twitter"
+        return "https://api.vxtwitter.com/$cleanHandle/status/$cleanId"
+    }
+
+    private fun sanitizeXHandle(handle: String?): String? {
+        val trimmed = handle?.trim()?.removePrefix("@").orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > 30) return null
+        return trimmed.takeIf { s -> s.all { it.isLetterOrDigit() || it == '_' } }
+    }
+
+    /**
      * Deterministic token matching X's public embed syndication widget:
      * `((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, '')`.
      */

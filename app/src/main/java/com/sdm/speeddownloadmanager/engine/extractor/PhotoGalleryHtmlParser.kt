@@ -87,6 +87,8 @@ object PhotoGalleryHtmlParser {
     const val SOURCE_TIKTOK_PYTHON_JSON = "tiktok_python_json"
     const val SOURCE_PINTEREST_HTTP_HTML = "pinterest_http_html"
     const val SOURCE_X_SYNDICATION_JSON = "x_syndication_json"
+    const val SOURCE_X_FXTWITTER_JSON = "x_fxtwitter_json"
+    const val SOURCE_X_VXTWITTER_JSON = "x_vxtwitter_json"
     const val SOURCE_X_HTML = "x_html"
 
     private val TIKTOK_UNIVERSAL_SCRIPT_REGEX = Regex(
@@ -1188,7 +1190,7 @@ object PhotoGalleryHtmlParser {
     // Pinterest Image Pin & X (Twitter) Photo Tweet Parsers (Additive & Isolated)
     // =========================================================================
 
-    private const val MAX_X_TWEET_PHOTOS = 4
+    private const val MAX_X_TWEET_PHOTOS = 20
     private const val MAX_PINTEREST_CAROUSEL_PHOTOS = 10
 
     private val PINTEREST_ORIGINALS_URL_REGEX = Regex(
@@ -1538,8 +1540,8 @@ object PhotoGalleryHtmlParser {
     }
 
     /**
-     * Parses X (Twitter) photo-only tweets (1–4 photos) from public syndication JSON
-     * (`cdn.syndication.twimg.com/tweet-result`) or FxTwitter/VxTwitter JSON.
+     * Parses X (Twitter) photo-only tweets (multi-photo posts & carousels) from public syndication
+     * JSON (`cdn.syndication.twimg.com/tweet-result`), FxTwitter JSON, or VxTwitter JSON.
      *
      * Skips `video` and `animated_gif` entries so video/GIF tweets continue using `yt-dlp`.
      */
@@ -1554,12 +1556,14 @@ object PhotoGalleryHtmlParser {
 
         val tweetId = tweetObj.optString("id_str", "").trim()
             .ifEmpty { tweetObj.optString("id", "").trim() }
+            .ifEmpty { tweetObj.optString("tweetID", "").trim() }
             .ifEmpty { SocialPlatformUrlHelper.extractXTweetId(pageUrl).orEmpty() }
             .ifEmpty { "tweet" }
 
         val userObj = tweetObj.optJSONObject("user") ?: tweetObj.optJSONObject("author")
         val author = userObj?.optString("screen_name", "")?.trim()?.takeIf { it.isNotEmpty() }
             ?: userObj?.optString("screenName", "")?.trim()?.takeIf { it.isNotEmpty() }
+            ?: tweetObj.optString("user_screen_name", "").trim().takeIf { it.isNotEmpty() }
             ?: SocialPlatformUrlHelper.extractXHandle(pageUrl)
 
         val title = tweetObj.optString("text", "").trim().takeIf { it.isNotEmpty() }
@@ -1616,6 +1620,21 @@ object PhotoGalleryHtmlParser {
                 val url = photo.optString("url", "").trim()
                 val w = photo.optInt("width", 0).takeIf { it > 0 }
                 val h = photo.optInt("height", 0).takeIf { it > 0 }
+                addPhotoCandidate(url, w, h)
+            }
+        }
+
+        // 3. VxTwitter `media_extended[]` (only type == "image" or "photo")
+        val mediaExtended = tweetObj.optJSONArray("media_extended")
+        if (mediaExtended != null) {
+            for (i in 0 until mediaExtended.length()) {
+                val entry = mediaExtended.optJSONObject(i) ?: continue
+                val type = entry.optString("type", "").trim().lowercase(Locale.ROOT)
+                if (type != "image" && type != "photo") continue
+                val url = entry.optString("url", "").trim()
+                val sizeObj = entry.optJSONObject("size")
+                val w = sizeObj?.optInt("width", 0)?.takeIf { it > 0 }
+                val h = sizeObj?.optInt("height", 0)?.takeIf { it > 0 }
                 addPhotoCandidate(url, w, h)
             }
         }

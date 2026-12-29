@@ -298,8 +298,8 @@ class SocialPlatformExtractorPolishTest {
         assertEquals("1890000000000000001", gallery.id)
         assertEquals("pixel_artist", gallery.author)
         assertEquals("AMOLED wallpaper pack", gallery.title)
-        // Duplicate GWphoto001 collapsed + capped at 4 tweet photos
-        assertEquals(4, gallery.items.size)
+        // Duplicate GWphoto001 collapsed while preserving all 5 distinct tweet photos
+        assertEquals(5, gallery.items.size)
         assertEquals("https://pbs.twimg.com/media/GWphoto001?format=jpg&name=orig", gallery.items[0].imageUrl)
         assertEquals("jpg", gallery.items[0].extension)
         assertEquals("https://pbs.twimg.com/media/GWphoto002?format=png&name=orig", gallery.items[1].imageUrl)
@@ -308,6 +308,8 @@ class SocialPlatformExtractorPolishTest {
         assertEquals("jpg", gallery.items[2].extension)
         assertEquals("https://pbs.twimg.com/media/GWphoto004?format=webp&name=orig", gallery.items[3].imageUrl)
         assertEquals("webp", gallery.items[3].extension)
+        assertEquals("https://pbs.twimg.com/media/GWphoto005?format=jpg&name=orig", gallery.items[4].imageUrl)
+        assertEquals("jpg", gallery.items[4].extension)
 
         assertEquals(
             "pixel_artist_1890000000000000001_01.jpg",
@@ -373,6 +375,58 @@ class SocialPlatformExtractorPolishTest {
         assertEquals("https://pbs.twimg.com/media/GXhiking01?format=jpg&name=orig", gallery.items[0].imageUrl)
         assertEquals("https://pbs.twimg.com/media/GXhiking02.png?name=orig", gallery.items[1].imageUrl)
         assertEquals("hiker", gallery.author)
+    }
+
+    @Test
+    fun parseXPhotoTweetFromJson_parsesFxTwitterSevenPhotosAndVxTwitterMediaExtended() {
+        val fxPhotos = (1..7).joinToString(",") { idx ->
+            """{ "type": "photo", "url": "https://pbs.twimg.com/media/HY9roman00$idx.jpg?name=large", "width": 1080, "height": 1350 }"""
+        }
+        val fxJson = """
+            {
+              "code": 200,
+              "tweet": {
+                "id": "2130037478379663637",
+                "text": "Seven images. Take it all in.",
+                "author": { "screen_name": "NASA" },
+                "media": { "photos": [ $fxPhotos ] }
+              }
+            }
+        """.trimIndent()
+        val fxGallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromJson(
+            jsonText = fxJson,
+            pageUrl = "https://x.com/NASA/status/2130037478379663637",
+            extractionSource = PhotoGalleryHtmlParser.SOURCE_X_FXTWITTER_JSON
+        )
+        assertNotNull("Expected FxTwitter 7-photo tweet to parse", fxGallery)
+        fxGallery!!
+        assertEquals("NASA", fxGallery.author)
+        assertEquals(7, fxGallery.items.size)
+        assertEquals("https://pbs.twimg.com/media/HY9roman007.jpg?name=orig", fxGallery.items[6].imageUrl)
+
+        val vxJson = """
+            {
+              "tweetID": "2119846862286930036",
+              "text": "VxTwitter multi-photo",
+              "user_screen_name": "NASA",
+              "media_extended": [
+                { "type": "image", "url": "https://pbs.twimg.com/media/HWvx0001.jpg", "size": { "width": 2048, "height": 1366 } },
+                { "type": "video", "url": "https://video.twimg.com/ext_tw_video/123/pu/vid/clip.mp4" },
+                { "type": "image", "url": "https://pbs.twimg.com/media/HWvx0002.png", "size": { "width": 1920, "height": 1080 } }
+              ]
+            }
+        """.trimIndent()
+        val vxGallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromJson(
+            jsonText = vxJson,
+            pageUrl = "https://x.com/NASA/status/2119846862286930036",
+            extractionSource = PhotoGalleryHtmlParser.SOURCE_X_VXTWITTER_JSON
+        )
+        assertNotNull("Expected VxTwitter media_extended photos to parse", vxGallery)
+        vxGallery!!
+        assertEquals("NASA", vxGallery.author)
+        assertEquals(2, vxGallery.items.size)
+        assertEquals("https://pbs.twimg.com/media/HWvx0001.jpg?name=orig", vxGallery.items[0].imageUrl)
+        assertEquals("https://pbs.twimg.com/media/HWvx0002.png?name=orig", vxGallery.items[1].imageUrl)
     }
 
     // -------------------------------------------------------------------------
@@ -494,6 +548,164 @@ class SocialPlatformExtractorPolishTest {
         assertTrue(videoResult.isSuccess)
         assertTrue(videoResult.getOrThrow() is ExtractedPage.Single)
         assertEquals("Video tweet must stay on yt-dlp without invoking photo fallback", 0, videoFetcherCalls.get())
+    }
+
+    @Test
+    fun ytDlpExtractor_xPhotoFallsBackToFxTwitterAndVxTwitterWhenSyndicationFails() = runBlocking {
+        // Case A: Syndication returns null (HTTP 403) -> FxTwitter succeeds
+        val requestedUrlsA = mutableListOf<String>()
+        val fxExtractor = YtDlpExtractor(
+            processRunner = dummyProcessRunner(),
+            socialPhotoPageFetcher = SocialPhotoPageFetcher { url, _, _ ->
+                requestedUrlsA.add(url)
+                if (url.startsWith("https://api.fxtwitter.com/")) {
+                    url to """
+                        {
+                          "tweet": {
+                            "id": "2119846862286930036",
+                            "text": "Four NASA photos",
+                            "author": { "screen_name": "NASA" },
+                            "media": {
+                              "photos": [
+                                { "url": "https://pbs.twimg.com/media/HWs1ch3WUAAyaeo.jpg", "width": 6720, "height": 4480 },
+                                { "url": "https://pbs.twimg.com/media/HWs1dCeWsAAl3Fo.jpg", "width": 2048, "height": 1366 }
+                              ]
+                            }
+                          }
+                        }
+                    """.trimIndent()
+                } else {
+                    null
+                }
+            },
+            extractInfoJsonOverride = {
+                Result.failure(
+                    YtDlpExecutionException(
+                        exitCode = 1,
+                        stdout = "",
+                        stderr = "ERROR: [twitter] 2119846862286930036: No video could be found in this tweet",
+                        message = "No video could be found in this tweet"
+                    )
+                )
+            }
+        )
+        val fxResult = fxExtractor.extractSingleOrPlaylist("https://x.com/NASA/status/2119846862286930036")
+        assertTrue("Expected FxTwitter fallback success", fxResult.isSuccess)
+        val fxGallery = (fxResult.getOrThrow() as ExtractedPage.PhotoGallery).gallery
+        assertEquals(2, fxGallery.items.size)
+        assertEquals(PhotoGalleryHtmlParser.SOURCE_X_FXTWITTER_JSON, fxGallery.extractionSource)
+        assertTrue(requestedUrlsA[0].startsWith("https://cdn.syndication.twimg.com/"))
+        assertEquals("https://api.fxtwitter.com/NASA/status/2119846862286930036", requestedUrlsA[1])
+
+        // Case B: Syndication + FxTwitter fail -> VxTwitter succeeds
+        val requestedUrlsB = mutableListOf<String>()
+        val vxExtractor = YtDlpExtractor(
+            processRunner = dummyProcessRunner(),
+            socialPhotoPageFetcher = SocialPhotoPageFetcher { url, _, _ ->
+                requestedUrlsB.add(url)
+                if (url.startsWith("https://api.vxtwitter.com/")) {
+                    url to """
+                        {
+                          "tweetID": "2119846862286930036",
+                          "text": "Vx fallback",
+                          "user_screen_name": "NASA",
+                          "media_extended": [
+                            { "type": "image", "url": "https://pbs.twimg.com/media/HWs1ch3WUAAyaeo.jpg" }
+                          ]
+                        }
+                    """.trimIndent()
+                } else {
+                    null
+                }
+            },
+            extractInfoJsonOverride = {
+                Result.failure(
+                    YtDlpExecutionException(
+                        exitCode = 1,
+                        stdout = "",
+                        stderr = "ERROR: [twitter] 2119846862286930036: No video could be found in this tweet",
+                        message = "No video could be found in this tweet"
+                    )
+                )
+            }
+        )
+        val vxResult = vxExtractor.extractSingleOrPlaylist("https://x.com/NASA/status/2119846862286930036")
+        assertTrue("Expected VxTwitter fallback success", vxResult.isSuccess)
+        val vxGallery = (vxResult.getOrThrow() as ExtractedPage.PhotoGallery).gallery
+        assertEquals(1, vxGallery.items.size)
+        assertEquals(PhotoGalleryHtmlParser.SOURCE_X_VXTWITTER_JSON, vxGallery.extractionSource)
+        assertEquals("https://api.vxtwitter.com/NASA/status/2119846862286930036", requestedUrlsB[2])
+    }
+
+    @Test
+    fun ytDlpExtractor_xPhotoTweetWithExternalLinkedVideoPrefersNativePhotos() = runBlocking {
+        // yt-dlp followed https://www.nasa.gov/RomanFirstImages/ from the tweet text and returned a Generic video
+        val externalVideoJson = JSONObject(
+            """
+            {
+              "id": "roman-video-1",
+              "title": "Roman's First Images - NASA Science (1)",
+              "extractor": "generic",
+              "extractor_key": "Generic",
+              "webpage_url": "https://www.nasa.gov/RomanFirstImages/",
+              "formats": [
+                {
+                  "format_id": "mp4",
+                  "ext": "mp4",
+                  "url": "https://www.nasa.gov/video/roman.mp4"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+        val externalWorkerResult = Result.success(
+            YtDlpWorkerExtractResult(
+                infoJson = externalVideoJson,
+                pid = 1,
+                timing = YtDlpWorkerTiming(true, 0L, 1L, 1L)
+            )
+        )
+
+        // Tweet HAS native photos -> must return PhotoGallery instead of unrelated external webpage video
+        val photoTweetExtractor = YtDlpExtractor(
+            processRunner = dummyProcessRunner(),
+            socialPhotoPageFetcher = SocialPhotoPageFetcher { url, _, _ ->
+                if (url.startsWith("https://api.fxtwitter.com/")) {
+                    url to """
+                        {
+                          "tweet": {
+                            "id": "2130037478379663637",
+                            "text": "Seven images. Dive in: https://www.nasa.gov/RomanFirstImages/",
+                            "author": { "screen_name": "NASA" },
+                            "media": {
+                              "photos": [
+                                { "url": "https://pbs.twimg.com/media/HY9oPZjW8AA6ZJJ.jpg" },
+                                { "url": "https://pbs.twimg.com/media/HY9m9ZOXMAAfqak.jpg" }
+                              ]
+                            }
+                          }
+                        }
+                    """.trimIndent()
+                } else {
+                    null
+                }
+            },
+            extractInfoJsonOverride = { externalWorkerResult }
+        )
+        val photoOutcome = photoTweetExtractor.extractSingleOrPlaylist("https://x.com/NASA/status/2130037478379663637")
+        assertTrue("Expected native photo gallery to take precedence", photoOutcome.isSuccess)
+        val gallery = (photoOutcome.getOrThrow() as ExtractedPage.PhotoGallery).gallery
+        assertEquals(2, gallery.items.size)
+
+        // Text-only tweet with NO native photos -> must still preserve the external linked video
+        val textOnlyExtractor = YtDlpExtractor(
+            processRunner = dummyProcessRunner(),
+            socialPhotoPageFetcher = SocialPhotoPageFetcher { _, _, _ -> null },
+            extractInfoJsonOverride = { externalWorkerResult }
+        )
+        val linkedVideoOutcome = textOnlyExtractor.extractSingleOrPlaylist("https://x.com/NASA/status/2130037478379663637")
+        assertTrue("Expected external linked video to be preserved when tweet has no photos", linkedVideoOutcome.isSuccess)
+        assertTrue(linkedVideoOutcome.getOrThrow() is ExtractedPage.Single)
     }
 
     @Test

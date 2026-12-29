@@ -245,6 +245,23 @@ class YtDlpExtractor(
             return Result.success(ExtractedPage.PhotoGallery(upgraded))
         }
 
+        // When an X (Twitter) photo tweet also contains an external link in its text (e.g. a news
+        // article or nasa.gov page with an embedded video), yt-dlp's Twitter extractor follows that
+        // external link instead of failing. Prefer the tweet's native photo gallery if present;
+        // if the tweet itself has no native photos, keep the linked video result.
+        if (SocialPlatformUrlHelper.isXStatusUrl(ytDlpTargetUrl) &&
+            isExternalNonXExtractionResult(workerResult.infoJson)
+        ) {
+            extractXPhotoFallback(ytDlpTargetUrl)?.let { photoOutcome ->
+                logPhotoExtractor(
+                    "X photo fallback preferred over external linked media: " +
+                        "tweetUrl=$ytDlpTargetUrl " +
+                        "externalWebpageUrl=${workerResult.infoJson.optString("webpage_url")}"
+                )
+                return photoOutcome
+            }
+        }
+
         return Result.success(parsedPage)
     }
 
@@ -542,47 +559,61 @@ class YtDlpExtractor(
 
     private suspend fun extractXPhotoFallback(tweetUrl: String): Result<ExtractedPage>? {
         val tweetId = SocialPlatformUrlHelper.extractXTweetId(tweetUrl) ?: return null
+        val handle = SocialPlatformUrlHelper.extractXHandle(tweetUrl)
         val desktopUa = BrowserUserAgentProvider.getDesktopUserAgent()
         val mediaHeaders = linkedMapOf(
             "User-Agent" to desktopUa,
             "Referer" to "https://x.com/"
         )
 
-        // 1. Lightweight X syndication JSON (fast, public photo tweets without login)
+        // 1. Lightweight X syndication JSON (public embed widget endpoint)
         val syndicationUrl = SocialPlatformUrlHelper.buildXSyndicationTweetUrl(tweetId)
-        val jsonHeaders = linkedMapOf(
+        val syndicationHeaders = linkedMapOf(
             "User-Agent" to desktopUa,
             "Accept" to "application/json,*/*;q=0.8",
             "Accept-Language" to "en-US,en;q=0.9",
             "Referer" to "https://platform.twitter.com/"
         )
-        val syndicationFetched = try {
-            socialPhotoPageFetcher.fetchText(syndicationUrl, jsonHeaders, SOCIAL_HTTP_TIMEOUT_MS)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            logPhotoExtractor(
-                "X syndication fallback HTTP failed: tweetId=$tweetId " +
-                    "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
-            )
-            null
-        }
-        if (syndicationFetched != null) {
-            val gallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromJson(
-                jsonText = syndicationFetched.second,
-                pageUrl = tweetUrl,
-                headers = mediaHeaders
-            )
-            if (gallery != null && gallery.items.isNotEmpty()) {
-                logPhotoExtractor(
-                    "X photo syndication fallback succeeded: tweetId=$tweetId " +
-                        "slideCount=${gallery.items.size}"
-                )
-                return Result.success(ExtractedPage.PhotoGallery(gallery))
-            }
-        }
+        fetchAndParseXPhotoJson(
+            apiUrl = syndicationUrl,
+            headers = syndicationHeaders,
+            tweetUrl = tweetUrl,
+            mediaHeaders = mediaHeaders,
+            extractionSource = PhotoGalleryHtmlParser.SOURCE_X_SYNDICATION_JSON,
+            label = "syndication",
+            tweetId = tweetId
+        )?.let { return it }
 
-        // 2. Fallback HTML scrape (meta og:image / pbs.twimg.com/media/...)
+        // 2. FxTwitter JSON fallback (reliable when X syndication returns HTTP 403/404)
+        val apiClientHeaders = linkedMapOf(
+            "User-Agent" to SOCIAL_API_USER_AGENT,
+            "Accept" to "application/json",
+            "Accept-Language" to "en-US,en;q=0.9"
+        )
+        val fxUrl = SocialPlatformUrlHelper.buildXFxTwitterApiUrl(tweetId, handle)
+        fetchAndParseXPhotoJson(
+            apiUrl = fxUrl,
+            headers = apiClientHeaders,
+            tweetUrl = tweetUrl,
+            mediaHeaders = mediaHeaders,
+            extractionSource = PhotoGalleryHtmlParser.SOURCE_X_FXTWITTER_JSON,
+            label = "fxtwitter",
+            tweetId = tweetId
+        )?.let { return it }
+
+        // 3. VxTwitter JSON secondary fallback
+        val vxUrl = SocialPlatformUrlHelper.buildXVxTwitterApiUrl(tweetId, handle)
+        fetchAndParseXPhotoJson(
+            apiUrl = vxUrl,
+            headers = apiClientHeaders,
+            tweetUrl = tweetUrl,
+            mediaHeaders = mediaHeaders,
+            extractionSource = PhotoGalleryHtmlParser.SOURCE_X_VXTWITTER_JSON,
+            label = "vxtwitter",
+            tweetId = tweetId
+        )?.let { return it }
+
+        // 4. Fallback HTML scrape (meta og:image / pbs.twimg.com/media/...)
         val htmlHeaders = linkedMapOf(
             "User-Agent" to desktopUa,
             "Accept" to "text/html,application/xhtml+xml,*/*;q=0.8",
@@ -593,7 +624,11 @@ class YtDlpExtractor(
             socialPhotoPageFetcher.fetchText(tweetUrl, htmlHeaders, SOCIAL_HTTP_TIMEOUT_MS)
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            logPhotoExtractor(
+                "X HTML fallback HTTP failed: tweetId=$tweetId " +
+                    "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
+            )
             null
         } ?: return null
 
@@ -607,6 +642,43 @@ class YtDlpExtractor(
             "X photo HTML fallback succeeded: tweetId=$tweetId slideCount=${htmlGallery.items.size}"
         )
         return Result.success(ExtractedPage.PhotoGallery(htmlGallery))
+    }
+
+    private suspend fun fetchAndParseXPhotoJson(
+        apiUrl: String,
+        headers: Map<String, String>,
+        tweetUrl: String,
+        mediaHeaders: Map<String, String>,
+        extractionSource: String,
+        label: String,
+        tweetId: String
+    ): Result<ExtractedPage>? {
+        val fetched = try {
+            socialPhotoPageFetcher.fetchText(apiUrl, headers, SOCIAL_HTTP_TIMEOUT_MS)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            logPhotoExtractor(
+                "X $label fallback HTTP failed: tweetId=$tweetId " +
+                    "reason=${t.javaClass.simpleName}:${t.message.orEmpty()}"
+            )
+            null
+        } ?: return null
+
+        val gallery = PhotoGalleryHtmlParser.parseXPhotoTweetFromJson(
+            jsonText = fetched.second,
+            pageUrl = tweetUrl,
+            headers = mediaHeaders,
+            extractionSource = extractionSource
+        )
+        if (gallery != null && gallery.items.isNotEmpty()) {
+            logPhotoExtractor(
+                "X photo $label fallback succeeded: tweetId=$tweetId " +
+                    "slideCount=${gallery.items.size}"
+            )
+            return Result.success(ExtractedPage.PhotoGallery(gallery))
+        }
+        return null
     }
 
     /**
@@ -911,6 +983,35 @@ class YtDlpExtractor(
         internal const val SOCIAL_REDIRECT_TIMEOUT_MS = 4_000L
         internal const val SOCIAL_HTTP_TIMEOUT_MS = 6_000L
         private const val SOCIAL_PAGE_MAX_BYTES = 2 * 1024 * 1024
+        private const val SOCIAL_API_USER_AGENT = "SpeedDownloadManager/1.3"
+
+        /**
+         * Returns `true` when `yt-dlp` extracted media from an external non-X webpage (for
+         * example, by following a URL embedded in an X photo tweet's text) rather than extracting
+         * native X/Twitter video media.
+         */
+        internal fun isExternalNonXExtractionResult(infoJson: org.json.JSONObject): Boolean {
+            val extractor = infoJson.optString("extractor", "").trim().lowercase(Locale.ROOT)
+            val extractorKey = infoJson.optString("extractor_key", "").trim().lowercase(Locale.ROOT)
+            if (extractor.startsWith("twitter") || extractorKey.startsWith("twitter")) {
+                return false
+            }
+            val webpageUrl = infoJson.optString("webpage_url", "").trim()
+            if (webpageUrl.isNotEmpty()) {
+                return !SocialPlatformUrlHelper.isXUrl(webpageUrl)
+            }
+            val entries = infoJson.optJSONArray("entries")
+            if (entries != null && entries.length() > 0) {
+                val first = entries.optJSONObject(0)
+                val firstUrl = first?.optString("webpage_url", "")?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: first?.optString("url", "")?.trim().orEmpty()
+                if (firstUrl.isNotEmpty()) {
+                    return !SocialPlatformUrlHelper.isXUrl(firstUrl)
+                }
+            }
+            return false
+        }
 
         /**
          * Returns `true` when `yt-dlp` failed because the Pinterest Pin or X Tweet contains no
@@ -975,6 +1076,7 @@ class YtDlpExtractor(
                     var currentUrl = targetUrl.trim()
                     repeat(MAX_REDIRECT_HOPS + 1) {
                         if (!SocialPlatformUrlHelper.resolveAndValidatePublicUrl(currentUrl)) {
+                            logPhotoExtractor("Social photo HTTP blocked by SSRF check: url=$currentUrl")
                             return@withContext null
                         }
                         val conn = (URL(currentUrl).openConnection() as? HttpURLConnection)
@@ -1010,6 +1112,7 @@ class YtDlpExtractor(
                                 }
                                 return@withContext finalUrl to body
                             } else {
+                                logPhotoExtractor("Social photo HTTP non-2xx: code=$code url=$currentUrl")
                                 return@withContext null
                             }
                         } finally {
