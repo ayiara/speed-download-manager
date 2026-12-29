@@ -193,6 +193,32 @@ interface DownloadDao {
     @Query("SELECT * FROM download_tasks ORDER BY createdAt ASC")
     suspend fun getAllTasks(): List<DownloadTaskEntity>
 
+    @Query("SELECT * FROM download_tasks WHERE groupId = :groupId ORDER BY queueOrder ASC, createdAt ASC, id ASC")
+    suspend fun getTasksByGroupId(groupId: String): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_tasks WHERE groupId = :groupId ORDER BY queueOrder ASC, createdAt ASC, id ASC")
+    fun observeTasksByGroupId(groupId: String): Flow<List<DownloadTaskEntity>>
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET status = :newStatus,
+            errorMessage = :errorMessage,
+            updatedAt = :updatedAt
+        WHERE groupId = :groupId AND status IN (:targetStatuses)
+        """
+    )
+    suspend fun updateGroupTasksStatus(
+        groupId: String,
+        targetStatuses: List<DownloadStatus>,
+        newStatus: DownloadStatus,
+        errorMessage: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("DELETE FROM download_tasks WHERE groupId = :groupId")
+    suspend fun deleteTasksByGroupId(groupId: String): Int
+
     // Direct Chunks
     @Query("SELECT * FROM download_chunks WHERE taskId = :taskId ORDER BY chunkIndex ASC")
     suspend fun getChunksForTask(taskId: Long): List<DownloadChunkEntity>

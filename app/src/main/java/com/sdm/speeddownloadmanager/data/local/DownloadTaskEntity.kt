@@ -1,11 +1,15 @@
 package com.sdm.speeddownloadmanager.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 
-@Entity(tableName = "download_tasks")
+@Entity(
+    tableName = "download_tasks",
+    indices = [Index(value = ["groupId"])]
+)
 data class DownloadTaskEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0L,
@@ -42,6 +46,12 @@ data class DownloadTaskEntity(
     val remoteZipCrc32: Long? = null,
     val etag: String? = null,
     val lastModified: String? = null,
+    val groupId: String? = null,
+    val groupTitle: String? = null,
+    val queueOrder: Int = 0,
+    val scheduledAt: Long? = null,
+    val scheduleEndAt: Long? = null,
+    val scheduleConstraints: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

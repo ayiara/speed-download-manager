@@ -724,6 +724,28 @@
     <string name="msg_share_permission_denied">Izin ditolak saat menyiapkan file untuk dibagikan</string>
     <string name="msg_share_files_failed">Gagal membagikan file terpilih</string>
 
+    <!-- Collapsible Download Groups (v1.4.0 Phase 1) -->
+    <plurals name="group_item_count_plural">
+        <item quantity="other">%1$d item</item>
+    </plurals>
+    <string name="group_status_completed_ratio">%1$d/%2$d selesai</string>
+    <string name="group_status_active_count">%1$d aktif</string>
+    <string name="group_status_failed_count">%1$d gagal</string>
+    <string name="group_status_paused_count">%1$d dijeda</string>
+    <string name="cd_expand_group">Buka grup</string>
+    <string name="cd_collapse_group">Tutup grup</string>
+    <string name="cd_group_more_actions">Aksi grup</string>
+    <string name="action_group_pause_all">Jeda semua</string>
+    <string name="action_group_resume_all">Lanjutkan semua</string>
+    <string name="action_group_retry_failed">Coba lagi yang gagal</string>
+    <string name="action_group_select_all">Pilih grup</string>
+    <string name="action_group_delete">Hapus grup</string>
+    <plurals name="dialog_delete_group_title_plural">
+        <item quantity="other">Hapus grup (%1$d item)?</item>
+    </plurals>
+    <string name="dialog_delete_group_body">Semua unduhan di \"%1$s\" akan dihapus dari daftar. Unduhan aktif akan dihentikan dan file sementara dibersihkan. File selesai tetap aman di Downloads.</string>
+    <string name="dialog_delete_group_body_with_files">Semua unduhan di \"%1$s\" akan dihapus dari daftar, unduhan aktif akan dihentikan, dan file selesai akan dihapus permanen dari penyimpanan.</string>
+
     <string name="telemetry_active_only">%1$d aktif</string>
     <string name="telemetry_active_and_queued">%1$d aktif • %2$d antre</string>
     <string name="telemetry_queued_only">%1$d dalam antrean</string>

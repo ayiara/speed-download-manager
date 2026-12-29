@@ -53,6 +53,12 @@ data class BatchDeleteSummary(
     val deletedStorageFileCount: Int
 )
 
+enum class GroupSelectionState {
+    NONE,
+    PARTIAL,
+    ALL
+}
+
 /**
  * Pure state-transition and eligibility rules for Downloads multi-select mode.
  */
@@ -63,6 +69,41 @@ object DownloadMultiSelectPolicy {
             selectedIds - taskId
         } else {
             selectedIds + taskId
+        }
+    }
+
+    /**
+     * Toggles selection for an entire group of tasks:
+     * - If all items in [groupItemIds] are already selected -> removes all of them from selection.
+     * - Otherwise -> adds all items in [groupItemIds] to selection.
+     */
+    fun toggleGroupSelection(
+        selectedIds: Set<Long>,
+        groupItemIds: Collection<Long>
+    ): Set<Long> {
+        if (groupItemIds.isEmpty()) return selectedIds
+        val groupSet = groupItemIds.toCollection(LinkedHashSet())
+        val allGroupSelected = groupSet.all { it in selectedIds }
+        return if (allGroupSelected) {
+            selectedIds - groupSet
+        } else {
+            selectedIds + groupSet
+        }
+    }
+
+    fun resolveGroupSelectionState(
+        selectedIds: Set<Long>,
+        groupItemIds: Collection<Long>
+    ): GroupSelectionState {
+        if (groupItemIds.isEmpty() || selectedIds.isEmpty()) return GroupSelectionState.NONE
+        var selectedCount = 0
+        for (id in groupItemIds) {
+            if (id in selectedIds) selectedCount++
+        }
+        return when {
+            selectedCount == 0 -> GroupSelectionState.NONE
+            selectedCount == groupItemIds.size -> GroupSelectionState.ALL
+            else -> GroupSelectionState.PARTIAL
         }
     }
 

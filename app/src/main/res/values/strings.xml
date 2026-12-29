@@ -731,6 +731,30 @@
     <string name="msg_share_permission_denied">Permission denied while preparing files to share</string>
     <string name="msg_share_files_failed">Unable to share selected files</string>
 
+    <!-- Collapsible Download Groups (v1.4.0 Phase 1) -->
+    <plurals name="group_item_count_plural">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="group_status_completed_ratio">%1$d/%2$d completed</string>
+    <string name="group_status_active_count">%1$d active</string>
+    <string name="group_status_failed_count">%1$d failed</string>
+    <string name="group_status_paused_count">%1$d paused</string>
+    <string name="cd_expand_group">Expand group</string>
+    <string name="cd_collapse_group">Collapse group</string>
+    <string name="cd_group_more_actions">Group actions</string>
+    <string name="action_group_pause_all">Pause all</string>
+    <string name="action_group_resume_all">Resume all</string>
+    <string name="action_group_retry_failed">Retry failed</string>
+    <string name="action_group_select_all">Select group</string>
+    <string name="action_group_delete">Delete group</string>
+    <plurals name="dialog_delete_group_title_plural">
+        <item quantity="one">Delete group (%1$d item)?</item>
+        <item quantity="other">Delete group (%1$d items)?</item>
+    </plurals>
+    <string name="dialog_delete_group_body">All downloads in \"%1$s\" will be removed from the list. Active downloads will be stopped and temporary files cleared. Completed files remain safe in Downloads.</string>
+    <string name="dialog_delete_group_body_with_files">All downloads in \"%1$s\" will be removed from the list, active downloads will be stopped, and completed files will be permanently deleted from storage.</string>
+
     <string name="telemetry_active_only">%1$d active</string>
     <string name="telemetry_active_and_queued">%1$d active • %2$d queued</string>
     <string name="telemetry_queued_only">%1$d queued</string>

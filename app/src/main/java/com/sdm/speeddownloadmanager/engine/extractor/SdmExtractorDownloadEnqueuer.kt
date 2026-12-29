@@ -170,17 +170,25 @@ class SdmExtractorDownloadEnqueuer(
         selectedItems: List<ExtractedPhotoItem>,
         startImmediately: Boolean
     ): Result<Int> = runCatching {
-        if (selectedItems.isEmpty()) return@runCatching 0
+        val validItems = selectedItems.filter { it.imageUrl.trim().isNotEmpty() }
+        if (validItems.isEmpty()) return@runCatching 0
 
         val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
             .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         val split = PairedStreamTaskEngine.splitHeaders(gallery.httpHeaders)
         val sourcePage = gallery.webpageUrl.takeIf { it.isNotBlank() }
 
+        val shouldGroup = validItems.size >= 2
+        val sharedGroupId = if (shouldGroup) java.util.UUID.randomUUID().toString() else null
+        val sharedGroupTitle = if (shouldGroup) {
+            com.sdm.speeddownloadmanager.ui.DownloadGroupingPolicy.resolveGalleryGroupTitle(gallery)
+        } else {
+            null
+        }
+
         var created = 0
-        selectedItems.forEachIndexed { idx, item ->
+        validItems.forEachIndexed { idx, item ->
             val cleanUrl = item.imageUrl.trim()
-            if (cleanUrl.isEmpty()) return@forEachIndexed
             val fileName = PhotoGalleryHtmlParser.buildGalleryItemFileName(
                 gallery = gallery,
                 item = item,
@@ -201,7 +209,10 @@ class SdmExtractorDownloadEnqueuer(
                 customHeadersJson = split.customHeadersJson,
                 downloadType = DownloadType.DIRECT,
                 sourcePageUrl = sourcePage,
-                category = category
+                category = category,
+                groupId = sharedGroupId,
+                groupTitle = sharedGroupTitle,
+                queueOrder = idx
             )
             if (!startImmediately) {
                 repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)

@@ -45,6 +45,9 @@ class DownloadRepository(
     suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity> =
         downloadDao.getTasksByStatuses(statuses)
 
+    suspend fun getTasksByGroupId(groupId: String): List<DownloadTaskEntity> =
+        downloadDao.getTasksByGroupId(groupId)
+
     suspend fun getChunks(taskId: Long): List<DownloadChunkEntity> = downloadDao.getChunksForTask(taskId)
 
     suspend fun getHlsSegments(taskId: Long): List<HlsSegmentEntity> =
@@ -71,7 +74,13 @@ class DownloadRepository(
         remoteZipMethod: Int? = null,
         remoteZipCrc32: Long? = null,
         category: String? = null,
-        targetSubdir: String? = null
+        targetSubdir: String? = null,
+        groupId: String? = null,
+        groupTitle: String? = null,
+        queueOrder: Int = 0,
+        scheduledAt: Long? = null,
+        scheduleEndAt: Long? = null,
+        scheduleConstraints: Int = 0
     ): Long {
         val cleanUrl = url.trim()
         val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
@@ -187,7 +196,13 @@ class DownloadRepository(
             remoteZipCompressedSize = remoteZipCompressedSize,
             remoteZipUncompressedSize = remoteZipUncompressedSize,
             remoteZipMethod = remoteZipMethod,
-            remoteZipCrc32 = remoteZipCrc32
+            remoteZipCrc32 = remoteZipCrc32,
+            groupId = groupId?.trim()?.takeIf { it.isNotEmpty() },
+            groupTitle = groupTitle?.trim()?.takeIf { it.isNotEmpty() },
+            queueOrder = queueOrder,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
         )
         return downloadDao.insertTask(entity)
     }
