@@ -117,8 +117,23 @@ class SdmExtractorDownloadEnqueuer(
         preset: MediaQualityPreset,
         headers: Map<String, String>,
         startImmediately: Boolean
+    ): Result<Int> = enqueuePlaylistItems(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately,
+        playlistTitle = null
+    )
+
+    override suspend fun enqueuePlaylistItems(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean,
+        playlistTitle: String?
     ): Result<Int> = runCatching {
-        if (items.isEmpty()) return@runCatching 0
+        val validItems = items.filter { it.url.trim().isNotEmpty() }
+        if (validItems.isEmpty()) return@runCatching 0
 
         val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
             .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -130,10 +145,17 @@ class SdmExtractorDownloadEnqueuer(
             FileCategory.VIDEO.folderName
         }
 
+        val shouldGroup = validItems.size >= 2
+        val sharedGroupId = if (shouldGroup) java.util.UUID.randomUUID().toString() else null
+        val sharedGroupTitle = if (shouldGroup) {
+            playlistTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Playlist"
+        } else {
+            null
+        }
+
         var created = 0
-        for (item in items) {
+        validItems.forEachIndexed { idx, item ->
             val cleanUrl = item.url.trim()
-            if (cleanUrl.isEmpty()) continue
             val descriptor = PairedStreamTaskDescriptor.LazyPlaylistExtract(
                 pageUrl = cleanUrl,
                 preset = preset,
@@ -151,7 +173,10 @@ class SdmExtractorDownloadEnqueuer(
                 downloadType = DownloadType.PAIRED_STREAM,
                 audioPlaylistUrl = descriptor.encode(),
                 sourcePageUrl = cleanUrl,
-                category = category
+                category = category,
+                groupId = sharedGroupId,
+                groupTitle = sharedGroupTitle,
+                queueOrder = idx
             )
             if (!startImmediately) {
                 repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)

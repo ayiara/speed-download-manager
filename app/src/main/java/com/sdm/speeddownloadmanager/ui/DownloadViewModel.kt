@@ -23,6 +23,8 @@ import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
+import com.sdm.speeddownloadmanager.engine.extractor.PairedStreamTaskDescriptor
 import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
 import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
@@ -35,6 +37,8 @@ import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.BatchUrlParser
+import com.sdm.speeddownloadmanager.util.BatchUrlRouteKind
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -1410,14 +1414,17 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     fun addBatchDownloads(
         urls: List<String>,
         threadCount: Int,
-        startImmediately: Boolean = true
+        startImmediately: Boolean = true,
+        groupTitle: String? = null
     ) {
-        val validUrls = urls
-            .map { it.trim() }
-            .filter { FormatUtils.isValidHttpUrl(it) }
-            .distinct()
+        val defaultGroupTitle = app.getString(R.string.batch_group_name_default)
+        val plan = BatchUrlParser.planBatchQueue(
+            urls = urls,
+            requestedGroupTitle = groupTitle,
+            defaultGroupTitle = defaultGroupTitle
+        )
 
-        if (validUrls.isEmpty()) {
+        if (plan.tasks.isEmpty()) {
             showSnackbar(app.getString(R.string.msg_batch_none_valid))
             return
         }
@@ -1425,20 +1432,50 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val clampedThreads = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
             val createdIds = mutableListOf<Long>()
-            validUrls.forEach { url ->
+            for (planned in plan.tasks) {
+                val url = planned.url
                 sessionAddedUrls.add(url)
                 dismissedClipboardUrls.add(url)
-                val type = when {
-                    HlsPlaylistParser.isHlsUrl(url) -> DownloadType.HLS
-                    DashManifestParser.isDashUrl(url) -> DownloadType.DASH
-                    else -> DownloadType.DIRECT
+                val id = when (planned.routeKind) {
+                    BatchUrlRouteKind.EXTRACTOR_PLATFORM -> {
+                        val descriptor = PairedStreamTaskDescriptor.LazyPlaylistExtract(
+                            pageUrl = url,
+                            preset = MediaQualityPreset.BEST_QUALITY,
+                            headers = emptyMap()
+                        )
+                        repository.createTask(
+                            url = url,
+                            customFileName = null,
+                            threadCount = clampedThreads,
+                            downloadType = DownloadType.PAIRED_STREAM,
+                            audioPlaylistUrl = descriptor.encode(),
+                            sourcePageUrl = url,
+                            category = FileCategory.VIDEO.folderName,
+                            groupId = plan.groupId,
+                            groupTitle = plan.groupTitle,
+                            queueOrder = planned.queueOrder
+                        )
+                    }
+
+                    BatchUrlRouteKind.HLS,
+                    BatchUrlRouteKind.DASH,
+                    BatchUrlRouteKind.DIRECT -> {
+                        val type = when (planned.routeKind) {
+                            BatchUrlRouteKind.HLS -> DownloadType.HLS
+                            BatchUrlRouteKind.DASH -> DownloadType.DASH
+                            else -> DownloadType.DIRECT
+                        }
+                        repository.createTask(
+                            url = url,
+                            customFileName = null,
+                            threadCount = clampedThreads,
+                            downloadType = type,
+                            groupId = plan.groupId,
+                            groupTitle = plan.groupTitle,
+                            queueOrder = planned.queueOrder
+                        )
+                    }
                 }
-                val id = repository.createTask(
-                    url = url,
-                    customFileName = null,
-                    threadCount = clampedThreads,
-                    downloadType = type
-                )
                 if (!startImmediately) {
                     repository.updateTaskStatus(id, DownloadStatus.PAUSED, errorMessage = null)
                 }

@@ -238,7 +238,14 @@ fun DownloadListRoute(
         onPauseAllClick = viewModel::pauseAllDownloads,
         onOpenBatchDialog = viewModel::openBatchDialog,
         onDismissBatchDialog = viewModel::closeBatchDialog,
-        onConfirmBatchDownload = viewModel::addBatchDownloads,
+        onConfirmBatchDownload = { urls, threads, startImmediately, groupTitle ->
+            viewModel.addBatchDownloads(
+                urls = urls,
+                threadCount = threads,
+                startImmediately = startImmediately,
+                groupTitle = groupTitle
+            )
+        },
         onOpenScheduleDialog = viewModel::openScheduleDialog,
         onDismissScheduleDialog = viewModel::closeScheduleDialog,
         onConfirmSchedule = viewModel::scheduleDownloads,
@@ -342,7 +349,12 @@ fun DownloadListScreen(
     onPauseAllClick: () -> Unit = {},
     onOpenBatchDialog: () -> Unit = {},
     onDismissBatchDialog: () -> Unit = {},
-    onConfirmBatchDownload: (urls: List<String>, threadCount: Int, startImmediately: Boolean) -> Unit = { _, _, _ -> },
+    onConfirmBatchDownload: (
+        urls: List<String>,
+        threadCount: Int,
+        startImmediately: Boolean,
+        groupTitle: String?
+    ) -> Unit = { _, _, _, _ -> },
     onOpenScheduleDialog: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onConfirmSchedule: (hourOfDay: Int, minute: Int) -> Unit = { _, _ -> },
@@ -1164,7 +1176,11 @@ fun DownloadListScreen(
                 autoCategorizeEnabled = uiState.autoCategorizeFolders,
                 onDismiss = onDismissAddDialog,
                 onConfirm = onConfirmAddDownload,
-                onPeekZip = onPeekZip
+                onPeekZip = onPeekZip,
+                onOpenBatchQueue = {
+                    onDismissAddDialog()
+                    onOpenBatchDialog()
+                }
             )
         }
 
@@ -1172,8 +1188,8 @@ fun DownloadListScreen(
             BatchImportSheet(
                 defaultThreadCount = uiState.defaultThreadCount,
                 onDismiss = onDismissBatchDialog,
-                onQueueDownloads = { urls, threads ->
-                    onConfirmBatchDownload(urls, threads, true)
+                onQueueDownloads = { urls, threads, groupTitle ->
+                    onConfirmBatchDownload(urls, threads, true, groupTitle)
                 }
             )
         }

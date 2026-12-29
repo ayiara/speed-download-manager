@@ -127,7 +127,10 @@ object VideoExtractorTestTags {
     const val QUALITY_SELECTOR_ROW = "extractor_quality_selector_row"
     const val QUALITY_DIALOG = "extractor_quality_dialog"
     const val DOWNLOAD_NOW_BUTTON = "extractor_download_now_button"
+    const val DOWNLOAD_AUDIO_ONLY_BUTTON = "extractor_download_audio_only_button"
     const val SAVE_FOR_LATER_BUTTON = "extractor_save_for_later_button"
+    const val PLAYLIST_SCOPE_SINGLE_BUTTON = "extractor_playlist_scope_single"
+    const val PLAYLIST_SCOPE_FULL_BUTTON = "extractor_playlist_scope_full"
     const val PLAYLIST_SELECT_ALL = "extractor_playlist_select_all"
     const val PLAYLIST_LOAD_MORE = "extractor_playlist_load_more"
     const val PLAYLIST_DOWNLOAD_SELECTED = "extractor_playlist_download_selected"
@@ -162,7 +165,10 @@ fun VideoExtractorSheet(
     onSelectAllPhotos: () -> Unit = {},
     onClearPhotoSelection: () -> Unit = {},
     onDownloadSelectedPhotos: () -> Unit = {},
-    onDownloadGalleryAudio: () -> Unit = {}
+    onDownloadGalleryAudio: () -> Unit = {},
+    onChooseSingleVideoFromPlaylist: () -> Unit = {},
+    onChooseFullPlaylist: () -> Unit = {},
+    onDownloadAudioOnlyNow: () -> Unit = {}
 ) {
     if (!uiState.isVisible) return
 
@@ -196,7 +202,10 @@ fun VideoExtractorSheet(
             onSelectAllPhotos = onSelectAllPhotos,
             onClearPhotoSelection = onClearPhotoSelection,
             onDownloadSelectedPhotos = onDownloadSelectedPhotos,
-            onDownloadGalleryAudio = onDownloadGalleryAudio
+            onDownloadGalleryAudio = onDownloadGalleryAudio,
+            onChooseSingleVideoFromPlaylist = onChooseSingleVideoFromPlaylist,
+            onChooseFullPlaylist = onChooseFullPlaylist,
+            onDownloadAudioOnlyNow = onDownloadAudioOnlyNow
         )
     }
 }
@@ -229,7 +238,10 @@ fun VideoExtractorSheetContent(
     onSelectAllPhotos: () -> Unit = {},
     onClearPhotoSelection: () -> Unit = {},
     onDownloadSelectedPhotos: () -> Unit = {},
-    onDownloadGalleryAudio: () -> Unit = {}
+    onDownloadGalleryAudio: () -> Unit = {},
+    onChooseSingleVideoFromPlaylist: () -> Unit = {},
+    onChooseFullPlaylist: () -> Unit = {},
+    onDownloadAudioOnlyNow: () -> Unit = {}
 ) {
     var showQualityDialog by remember { mutableStateOf(false) }
     val photoPhase = uiState.phase as? ExtractorPhase.PhotoGalleryReady
@@ -346,6 +358,14 @@ fun VideoExtractorSheetContent(
                     )
                 }
 
+                is ExtractorPhase.PlaylistScopeChoice -> {
+                    PlaylistScopeChoiceSection(
+                        phase = phase,
+                        onChooseSingleVideo = onChooseSingleVideoFromPlaylist,
+                        onChooseFullPlaylist = onChooseFullPlaylist
+                    )
+                }
+
                 is ExtractorPhase.LookingUp -> {
                     LookingUpSection(
                         url = phase.url,
@@ -361,7 +381,9 @@ fun VideoExtractorSheetContent(
                         onFileNameChange = onFileNameChange,
                         onOpenQualityPicker = { showQualityDialog = true },
                         onDownloadNow = onDownloadSingleNow,
-                        onSaveForLater = onSaveSingleForLater
+                        onSaveForLater = onSaveSingleForLater,
+                        onDownloadAudioOnlyNow = onDownloadAudioOnlyNow,
+                        onOpenFullPlaylist = onChooseFullPlaylist
                     )
                 }
 
@@ -683,6 +705,105 @@ private fun InstallYtDlpSection(
 }
 
 @Composable
+private fun PlaylistScopeChoiceSection(
+    phase: ExtractorPhase.PlaylistScopeChoice,
+    onChooseSingleVideo: () -> Unit,
+    onChooseFullPlaylist: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = SdmTheme.cardBorder
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.size(40.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.extractor_playlist_scope_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = stringResource(
+                            if (phase.isAutoMix) {
+                                R.string.extractor_playlist_scope_desc_mix
+                            } else {
+                                R.string.extractor_playlist_scope_desc
+                            }
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Button(
+                onClick = onChooseSingleVideo,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(VideoExtractorTestTags.PLAYLIST_SCOPE_SINGLE_BUTTON),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SmartDisplay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.extractor_playlist_scope_single_video),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            FilledTonalButton(
+                onClick = onChooseFullPlaylist,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(VideoExtractorTestTags.PLAYLIST_SCOPE_FULL_BUTTON),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.extractor_playlist_scope_full_playlist),
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LookingUpSection(
     url: String,
     mediaHint: ExtractorMediaHint,
@@ -842,10 +963,13 @@ private fun SingleVideoReadySection(
     onFileNameChange: (String) -> Unit,
     onOpenQualityPicker: () -> Unit,
     onDownloadNow: () -> Unit,
-    onSaveForLater: () -> Unit
+    onSaveForLater: () -> Unit,
+    onDownloadAudioOnlyNow: () -> Unit,
+    onOpenFullPlaylist: () -> Unit
 ) {
     val scrollState = rememberScrollState()
     val selectedOption = phase.selectedOption
+    val nativeAudioOption = phase.nativeAudioOption
 
     Column(
         modifier = Modifier
@@ -952,6 +1076,48 @@ private fun SingleVideoReadySection(
             }
         }
 
+        if (!phase.associatedPlaylistUrl.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = !phase.isEnqueuing, onClick = onOpenFullPlaylist),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                border = SdmTheme.cardBorder
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(R.string.extractor_playlist_scope_switch_full),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
         // Editable Filename Field
         OutlinedTextField(
             value = phase.editableFileName,
@@ -1011,7 +1177,9 @@ private fun SingleVideoReadySection(
                     selectedOption?.let { opt ->
                         val detailParts = buildList {
                             add(opt.summaryBadge)
-                            opt.codecSummary?.let { add(it) }
+                            if (opt.preset != MediaQualityPreset.AUDIO_ONLY) {
+                                opt.codecSummary?.let { add(it) }
+                            }
                             opt.estimatedBytes?.takeIf { it > 0L }?.let {
                                 add(FormatUtils.formatBytes(it))
                             }
@@ -1030,6 +1198,83 @@ private fun SingleVideoReadySection(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        // 1-Click Native Audio Only Quick Action (M4A / Opus — zero FFmpeg)
+        if (nativeAudioOption != null && phase.selectedPreset != MediaQualityPreset.AUDIO_ONLY) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = SdmTheme.cardBorder
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier.size(34.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.AudioFile,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.extractor_quick_audio_only_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val audioMeta = buildList {
+                            add(nativeAudioOption.audioFormatLabel)
+                            nativeAudioOption.estimatedBytes?.takeIf { it > 0L }?.let {
+                                add(FormatUtils.formatBytes(it))
+                            }
+                        }.joinToString(" • ")
+                        Text(
+                            text = audioMeta,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onDownloadAudioOnlyNow,
+                        enabled = !phase.isEnqueuing,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag(VideoExtractorTestTags.DOWNLOAD_AUDIO_ONLY_BUTTON)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.extractor_quick_audio_only_cta),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
         }
 
@@ -1297,6 +1542,23 @@ private fun PlaylistReadySection(
                             }
                         }
                     }
+                }
+            } else if (phase.reachedItemCap) {
+                item(
+                    key = "playlist_cap_notice",
+                    contentType = "playlist_cap_notice"
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.extractor_playlist_cap_reached,
+                            VideoExtractorViewModel.MAX_PLAYLIST_ITEMS_LOADED
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -1938,7 +2200,9 @@ private fun SingleVideoQualityDialog(
                             )
                             val metaParts = buildList {
                                 add(option.summaryBadge)
-                                option.codecSummary?.let { add(it) }
+                                if (option.preset != MediaQualityPreset.AUDIO_ONLY) {
+                                    option.codecSummary?.let { add(it) }
+                                }
                                 option.estimatedBytes?.takeIf { it > 0L }?.let {
                                     add(FormatUtils.formatBytes(it))
                                 }
@@ -2013,7 +2277,11 @@ private fun PlaylistQualityDialog(
                             onClick = { onSelect(preset) }
                         )
                         Text(
-                            text = presetDisplayName(preset),
+                            text = if (preset == MediaQualityPreset.AUDIO_ONLY) {
+                                stringResource(R.string.extractor_quality_audio_only_native)
+                            } else {
+                                presetDisplayName(preset)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                             modifier = Modifier.weight(1f)
@@ -2053,6 +2321,7 @@ internal fun resolveEffectiveMediaHint(uiState: VideoExtractorUiState): Extracto
     return when (val phase = uiState.phase) {
         is ExtractorPhase.PhotoGalleryReady ->
             if (phase.includesVideoSlides) ExtractorMediaHint.MEDIA else ExtractorMediaHint.PHOTO
+        is ExtractorPhase.PlaylistScopeChoice,
         is ExtractorPhase.SingleVideoReady,
         is ExtractorPhase.PlaylistReady -> ExtractorMediaHint.VIDEO
         is ExtractorPhase.Error ->

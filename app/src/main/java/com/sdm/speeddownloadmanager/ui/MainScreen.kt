@@ -577,6 +577,11 @@ fun MainScreen(
             },
             onDownloadGalleryAudio = {
                 videoExtractorViewModel.downloadGalleryBackgroundAudio(startImmediately = true)
+            },
+            onChooseSingleVideoFromPlaylist = videoExtractorViewModel::chooseSingleVideoFromPlaylistUrl,
+            onChooseFullPlaylist = videoExtractorViewModel::chooseFullPlaylistFromUrl,
+            onDownloadAudioOnlyNow = {
+                videoExtractorViewModel.downloadAudioOnlyNow(startImmediately = true)
             }
         )
     }
@@ -968,7 +973,11 @@ private fun MainDialogsHost(
             onConfirm = downloadViewModel::addDownload,
             onPeekZip = downloadViewModel::peekZipArchive,
             onOpenVideoExtractor = onOpenVideoExtractor,
-            onOpenInSpeedBrowser = onOpenInSpeedBrowser
+            onOpenInSpeedBrowser = onOpenInSpeedBrowser,
+            onOpenBatchQueue = {
+                downloadViewModel.closeAddDialog()
+                downloadViewModel.openBatchDialog()
+            }
         )
     }
 
@@ -976,11 +985,12 @@ private fun MainDialogsHost(
         BatchImportSheet(
             defaultThreadCount = dialogsState.defaultThreadCount,
             onDismiss = downloadViewModel::closeBatchDialog,
-            onQueueDownloads = { urls, threads ->
+            onQueueDownloads = { urls, threads, groupTitle ->
                 downloadViewModel.addBatchDownloads(
                     urls = urls,
                     threadCount = threads,
-                    startImmediately = true
+                    startImmediately = true,
+                    groupTitle = groupTitle
                 )
             }
         )

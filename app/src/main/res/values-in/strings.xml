@@ -1292,4 +1292,24 @@
     <string name="settings_extractor_uninstalled_snackbar">Pengunduh Video dihapus</string>
     <string name="settings_extractor_error_snackbar">Gagal memproses Pengunduh Video: %1$s</string>
     <string name="settings_extractor_abi_unsupported">Tidak tersedia di perangkat ini (memerlukan perangkat 64-bit)</string>
+
+    <!-- v1.4.0 Phase 2: Batch URL Queue, YouTube Playlist Picker & Native Audio Only -->
+    <string name="dialog_add_batch_queue_title">Antrean Batch &amp; Impor .txt</string>
+    <string name="dialog_add_batch_queue_subtitle">Tempel banyak URL atau impor daftar .txt ke dalam satu grup</string>
+    <string name="batch_group_name_label">Nama grup (opsional)</string>
+    <string name="batch_group_name_default">Batch Queue</string>
+    <string name="batch_summary_valid_with_skipped">%1$d URL valid · %2$d duplikat/tidak valid dilewati</string>
+    <string name="batch_summary_extractor_links">%1$d tautan platform media diekstrak otomatis</string>
+
+    <string name="extractor_playlist_scope_title">Playlist YouTube terdeteksi</string>
+    <string name="extractor_playlist_scope_desc">Tautan video ini terhubung ke sebuah playlist. Pilih yang ingin diunduh.</string>
+    <string name="extractor_playlist_scope_desc_mix">Tautan video ini memuat parameter playlist Mix YouTube. Pilih yang ingin diunduh.</string>
+    <string name="extractor_playlist_scope_single_video">Video ini saja</string>
+    <string name="extractor_playlist_scope_full_playlist">Buka seluruh Playlist</string>
+    <string name="extractor_playlist_scope_switch_full">Bagian dari playlist • Buka seluruh Playlist</string>
+    <string name="extractor_playlist_cap_reached">Menampilkan hingga %1$d item playlist agar performa tetap ringan.</string>
+
+    <string name="extractor_quick_audio_only_title">Audio Saja (1 klik)</string>
+    <string name="extractor_quick_audio_only_cta">Unduh</string>
+    <string name="extractor_quality_audio_only_native">Audio Saja (M4A / Opus)</string>
 </resources>

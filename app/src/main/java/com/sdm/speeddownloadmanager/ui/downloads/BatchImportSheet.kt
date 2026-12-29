@@ -67,7 +67,7 @@ import kotlinx.coroutines.withContext
 fun BatchImportSheet(
     defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
     onDismiss: () -> Unit,
-    onQueueDownloads: (urls: List<String>, threadCount: Int) -> Unit
+    onQueueDownloads: (urls: List<String>, threadCount: Int, groupTitle: String?) -> Unit
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -75,6 +75,8 @@ fun BatchImportSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var rawUrlsText by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+    var userEditedGroupName by remember { mutableStateOf(false) }
     var threadCount by remember(defaultThreadCount) {
         mutableIntStateOf(
             defaultThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -107,6 +109,11 @@ fun BatchImportSheet(
                     textContent
                 } else {
                     "${rawUrlsText.trimEnd()}\n$textContent"
+                }
+                if (!userEditedGroupName && groupName.isBlank()) {
+                    BatchUrlParser.deriveGroupTitleFromFileName(fileName)?.let { derived ->
+                        groupName = derived
+                    }
                 }
                 statusIsError = false
                 statusNotice = resources.getString(
@@ -213,6 +220,9 @@ fun BatchImportSheet(
                     TextButton(
                         onClick = {
                             rawUrlsText = ""
+                            if (!userEditedGroupName) {
+                                groupName = ""
+                            }
                             statusNotice = null
                             statusIsError = false
                         }
@@ -248,10 +258,23 @@ fun BatchImportSheet(
                 },
                 label = { Text(stringResource(R.string.dialog_batch_urls_label)) },
                 placeholder = {
-                    Text("https://example.com/file1.zip\nhttps://example.com/file2.mp4")
+                    Text("# Comments start with #\nhttps://example.com/file1.zip\nhttps://example.com/file2.mp4")
                 },
                 minLines = 5,
                 maxLines = 9,
+                colors = SdmTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = groupName,
+                onValueChange = {
+                    groupName = it
+                    userEditedGroupName = it.isNotBlank()
+                },
+                label = { Text(stringResource(R.string.batch_group_name_label)) },
+                placeholder = { Text(stringResource(R.string.batch_group_name_default)) },
+                singleLine = true,
                 colors = SdmTheme.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -274,10 +297,14 @@ fun BatchImportSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (validCount > 0) {
-                            stringResource(R.string.batch_summary_valid, validCount)
-                        } else {
-                            stringResource(R.string.batch_summary_empty)
+                        text = when {
+                            validCount > 0 && parseResult.skippedCount > 0 -> stringResource(
+                                R.string.batch_summary_valid_with_skipped,
+                                validCount,
+                                parseResult.skippedCount
+                            )
+                            validCount > 0 -> stringResource(R.string.batch_summary_valid, validCount)
+                            else -> stringResource(R.string.batch_summary_empty)
                         },
                         style = MaterialTheme.typography.labelLarge.tabular(),
                         fontWeight = FontWeight.SemiBold,
@@ -288,11 +315,30 @@ fun BatchImportSheet(
                         }
                     )
 
-                    if (parseResult.duplicateCount > 0 || parseResult.invalidCount > 0) {
+                    if (parseResult.duplicateCount > 0 ||
+                        parseResult.invalidCount > 0 ||
+                        parseResult.extractorUrlCount > 0
+                    ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (parseResult.extractorUrlCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.batch_summary_extractor_links,
+                                            parseResult.extractorUrlCount
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             if (parseResult.duplicateCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -353,7 +399,8 @@ fun BatchImportSheet(
                 Button(
                     enabled = validCount > 0,
                     onClick = {
-                        onQueueDownloads(parseResult.validUrls, threadCount)
+                        val trimmedGroup = groupName.trim().takeIf { it.isNotEmpty() }
+                        onQueueDownloads(parseResult.validUrls, threadCount, trimmedGroup)
                     },
                     modifier = Modifier.weight(2f)
                 ) {

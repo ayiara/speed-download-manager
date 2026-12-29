@@ -60,6 +60,19 @@ interface ExtractorDownloadEnqueuer {
         startImmediately: Boolean = true
     ): Result<Int>
 
+    suspend fun enqueuePlaylistItems(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean = true,
+        playlistTitle: String? = null
+    ): Result<Int> = enqueuePlaylistItems(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately
+    )
+
     suspend fun enqueuePhotoGalleryItems(
         gallery: PhotoGalleryResult,
         selectedItems: List<ExtractedPhotoItem>,

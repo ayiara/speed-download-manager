@@ -1301,4 +1301,24 @@
     <string name="settings_extractor_uninstalled_snackbar">Video Downloader removed</string>
     <string name="settings_extractor_error_snackbar">Video Downloader error: %1$s</string>
     <string name="settings_extractor_abi_unsupported">Unavailable on this device (requires a 64-bit device)</string>
+
+    <!-- v1.4.0 Phase 2: Batch URL Queue, YouTube Playlist Picker & Native Audio Only -->
+    <string name="dialog_add_batch_queue_title">Batch Queue &amp; Import .txt</string>
+    <string name="dialog_add_batch_queue_subtitle">Paste multiple URLs or import a .txt list into one group</string>
+    <string name="batch_group_name_label">Group name (optional)</string>
+    <string name="batch_group_name_default">Batch Queue</string>
+    <string name="batch_summary_valid_with_skipped">%1$d valid URLs · %2$d duplicates/invalid skipped</string>
+    <string name="batch_summary_extractor_links">%1$d media platform link(s) auto-extracted</string>
+
+    <string name="extractor_playlist_scope_title">YouTube playlist detected</string>
+    <string name="extractor_playlist_scope_desc">This video link also belongs to a playlist. Choose what to download.</string>
+    <string name="extractor_playlist_scope_desc_mix">This video link includes a YouTube Mix playlist parameter. Choose what to download.</string>
+    <string name="extractor_playlist_scope_single_video">This video only</string>
+    <string name="extractor_playlist_scope_full_playlist">Open full Playlist</string>
+    <string name="extractor_playlist_scope_switch_full">Part of a playlist • Open full Playlist</string>
+    <string name="extractor_playlist_cap_reached">Showing up to %1$d playlist items for smooth performance.</string>
+
+    <string name="extractor_quick_audio_only_title">Audio Only (1-tap)</string>
+    <string name="extractor_quick_audio_only_cta">Download</string>
+    <string name="extractor_quality_audio_only_native">Audio Only (M4A / Opus)</string>
 </resources>
