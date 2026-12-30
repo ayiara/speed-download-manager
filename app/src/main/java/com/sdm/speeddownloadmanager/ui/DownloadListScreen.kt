@@ -1238,6 +1238,7 @@ fun DownloadListScreen(
                 prefilledRequest = uiState.prefilledAddRequest,
                 defaultThreadCount = uiState.defaultThreadCount,
                 autoCategorizeEnabled = uiState.autoCategorizeFolders,
+                autoOrganizeByFileType = uiState.autoOrganizeByFileType,
                 defaultWifiOnly = uiState.wifiOnly,
                 onDismiss = onDismissAddDialog,
                 onConfirm = onConfirmAddDownload,

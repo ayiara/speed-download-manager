@@ -77,6 +77,7 @@ import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
+import com.sdm.speeddownloadmanager.util.AutoOrganizeFolderHelper
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -117,6 +118,7 @@ fun AddDownloadDialog(
     prefilledRequest: PrefilledDownloadRequest? = null,
     defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
     autoCategorizeEnabled: Boolean = true,
+    autoOrganizeByFileType: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (
         url: String,
@@ -224,12 +226,27 @@ fun AddDownloadDialog(
             )
         }
     }
-    val resolvedDisplayPath = remember(destinationChoice, autoDetectedCategory, autoCategorizeEnabled) {
+    val autoOrganizeCategory = remember(autoDetectedCategory) {
+        AutoOrganizeFolderHelper.resolveCategory(autoDetectedCategory)
+    }
+    val resolvedDisplayPath = remember(
+        destinationChoice,
+        autoDetectedCategory,
+        autoOrganizeCategory,
+        autoCategorizeEnabled,
+        autoOrganizeByFileType
+    ) {
         val rawRelativePath = when (val choice = destinationChoice) {
-            DestinationFolderChoice.Auto -> FileCategoryMapper.buildRelativePath(
-                category = autoDetectedCategory,
-                autoCategorizeEnabled = autoCategorizeEnabled
-            )
+            DestinationFolderChoice.Auto -> {
+                if (autoOrganizeByFileType) {
+                    "${FileCategoryMapper.ROOT_DOWNLOADS_DIR}/${FileExporter.APP_FOLDER_NAME}/${autoOrganizeCategory.folderName}"
+                } else {
+                    FileCategoryMapper.buildRelativePath(
+                        category = autoDetectedCategory,
+                        autoCategorizeEnabled = autoCategorizeEnabled
+                    )
+                }
+            }
             DestinationFolderChoice.RootDownloads -> FileCategoryMapper.ROOT_DOWNLOADS_DIR
             is DestinationFolderChoice.Category -> FileCategoryMapper.buildRelativePath(
                 category = choice.category,
@@ -558,10 +575,10 @@ fun AddDownloadDialog(
                         expanded = showDestinationMenu,
                         onDismissRequest = { showDestinationMenu = false }
                     ) {
-                        val autoSummaryTarget = if (autoCategorizeEnabled) {
-                            stringResource(autoDetectedCategory.labelRes())
-                        } else {
-                            stringResource(R.string.card_folder_downloads)
+                        val autoSummaryTarget = when {
+                            autoOrganizeByFileType -> autoOrganizeCategory.folderName
+                            autoCategorizeEnabled -> stringResource(autoDetectedCategory.labelRes())
+                            else -> stringResource(R.string.card_folder_downloads)
                         }
                         DropdownMenuItem(
                             text = {
@@ -972,7 +989,7 @@ fun AddDownloadDialog(
                     }
                     val resolvedTargetSubdir = when (val choice = destinationChoice) {
                         DestinationFolderChoice.Auto -> {
-                            if (!autoCategorizeEnabled) {
+                            if (autoOrganizeByFileType || !autoCategorizeEnabled) {
                                 ""
                             } else if (isHlsLink || FileCategoryMapper.hasKnownExtension(trimmedName ?: trimmed)) {
                                 FileCategoryMapper.buildTargetSubdir(autoDetectedCategory)

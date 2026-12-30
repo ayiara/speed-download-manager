@@ -41,7 +41,14 @@ object AutoOrganizeFolderHelper {
      * `Videos`, `Photos`, `Audio`, `Documents`, `Archives`, or `Others`.
      */
     fun resolveCategory(fileName: String, mimeType: String?): AutoOrganizeCategory {
-        return when (FileCategoryMapper.resolveCategory(fileName, mimeType)) {
+        return resolveCategory(FileCategoryMapper.resolveCategory(fileName, mimeType))
+    }
+
+    /**
+     * Maps a legacy [FileCategory] to its v1.4.0 Auto-Organize subfolder category.
+     */
+    fun resolveCategory(category: FileCategory): AutoOrganizeCategory {
+        return when (category) {
             FileCategory.VIDEO -> AutoOrganizeCategory.VIDEOS
             FileCategory.IMAGES -> AutoOrganizeCategory.PHOTOS
             FileCategory.AUDIO -> AutoOrganizeCategory.AUDIO

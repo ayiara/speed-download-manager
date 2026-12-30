@@ -18,6 +18,7 @@ import androidx.test.espresso.Espresso
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
+import com.sdm.speeddownloadmanager.util.BatchUrlParser
 import com.sdm.speeddownloadmanager.util.LocaleHelper
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -79,6 +80,7 @@ class BatchImportAndQueueInstrumentedTest {
         val server = LocalLoopbackStubServer(chunkDelayMs = 140L)
 
         try {
+            BatchUrlParser.allowLoopbackForTests = true
             server.start()
             val port = server.port
 
@@ -107,7 +109,7 @@ class BatchImportAndQueueInstrumentedTest {
             val moreActionsDesc = localizedContext.getString(R.string.cd_more_actions)
             val batchSheetTitle = localizedContext.getString(R.string.batch_sheet_title)
             val batchInputLabel = localizedContext.getString(R.string.dialog_batch_urls_label)
-            val validSummaryText = localizedContext.getString(R.string.batch_summary_valid, 4)
+            val validSummaryText = localizedContext.getString(R.string.batch_summary_valid_with_skipped, 4, 2)
             val dupSummaryText = localizedContext.getString(R.string.batch_summary_duplicates, 1)
             val invalidSummaryText = localizedContext.getString(R.string.batch_summary_invalid, 1)
             val queueButtonText = localizedContext.getString(R.string.batch_action_queue_downloads, 4)
@@ -215,6 +217,7 @@ class BatchImportAndQueueInstrumentedTest {
                 }
             }
         } finally {
+            BatchUrlParser.allowLoopbackForTests = false
             server.stop()
             runBlocking {
                 // Clean up all test Room rows and exported MediaStore files

@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.util
 
+import androidx.annotation.VisibleForTesting
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
 import com.sdm.speeddownloadmanager.engine.extractor.SocialPlatformUrlHelper
@@ -107,14 +108,21 @@ object BatchUrlParser {
         )
     }
 
+    @VisibleForTesting
+    @Volatile
+    internal var allowLoopbackForTests: Boolean = false
+
     /**
      * Validates that [url] is a well-formed, SSRF-safe external `http://` or `https://` URL.
      */
     fun isSafeBatchUrl(url: String): Boolean {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
-        return ShareIntentParser.isValidHttpUrl(trimmed) &&
-            SocialPlatformUrlHelper.isSafeExternalHttpUrl(trimmed)
+        if (!ShareIntentParser.isValidHttpUrl(trimmed)) return false
+        if (allowLoopbackForTests && trimmed.startsWith("http://127.0.0.1:", ignoreCase = true)) {
+            return true
+        }
+        return SocialPlatformUrlHelper.isSafeExternalHttpUrl(trimmed)
     }
 
     /**
