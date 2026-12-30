@@ -1,6 +1,7 @@
 package com.sdm.speeddownloadmanager.util
 
 import androidx.annotation.VisibleForTesting
+import com.sdm.speeddownloadmanager.BuildConfig
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
 import com.sdm.speeddownloadmanager.engine.extractor.SocialPlatformUrlHelper
@@ -119,7 +120,7 @@ object BatchUrlParser {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return false
         if (!ShareIntentParser.isValidHttpUrl(trimmed)) return false
-        if (allowLoopbackForTests && trimmed.startsWith("http://127.0.0.1:", ignoreCase = true)) {
+        if (BuildConfig.DEBUG && allowLoopbackForTests && trimmed.startsWith("http://127.0.0.1:", ignoreCase = true)) {
             return true
         }
         return SocialPlatformUrlHelper.isSafeExternalHttpUrl(trimmed)
