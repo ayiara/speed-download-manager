@@ -1439,4 +1439,13 @@
     <string name="qs_tile_subtitle_active">%1$d active • %2$s</string>
     <string name="qs_tile_subtitle_paused">%1$d paused</string>
     <string name="qs_tile_subtitle_idle">Idle</string>
+
+    <!-- v1.5.0 Phase 4: Bookmark Folders & Smart Clipboard -->
+    <string name="browser_bh_bookmarks_search_hint">Search bookmarks or folders…</string>
+    <string name="browser_bookmark_folder_all">All</string>
+    <string name="browser_bookmark_folder_unfiled">Unfiled</string>
+    <string name="browser_bookmark_move_folder_title">Move bookmark to folder</string>
+    <string name="browser_bookmark_folder_input_label">Folder name (leave blank for Unfiled)</string>
+    <string name="browser_bookmark_folder_updated">Bookmark folder updated</string>
+    <string name="cd_move_bookmark_folder">Move bookmark to folder</string>
 </resources>

@@ -116,7 +116,8 @@ data class BackupSettings(
 data class BackupBookmark(
     val title: String,
     val url: String,
-    val createdAt: Long
+    val createdAt: Long,
+    val folder: String = ""
 )
 
 data class BackupPayload(
@@ -190,6 +191,7 @@ object BackupManager {
     private const val KEY_BOOKMARK_TITLE = "title"
     private const val KEY_BOOKMARK_URL = "url"
     private const val KEY_BOOKMARK_CREATED_AT = "createdAt"
+    private const val KEY_BOOKMARK_FOLDER = "folder"
 
     fun defaultBackupFileName(epochMs: Long = System.currentTimeMillis()): String {
         val formatter = SimpleDateFormat("yyyyMMdd", Locale.US)
@@ -215,7 +217,8 @@ object BackupManager {
                 BackupBookmark(
                     title = entity.title.trim().ifEmpty { entity.url.trim() },
                     url = entity.url.trim(),
-                    createdAt = entity.createdAt.coerceAtLeast(0L)
+                    createdAt = entity.createdAt.coerceAtLeast(0L),
+                    folder = entity.folder.trim()
                 )
             }
         )
@@ -291,6 +294,9 @@ object BackupManager {
                         put(KEY_BOOKMARK_TITLE, bookmark.title)
                         put(KEY_BOOKMARK_URL, bookmark.url)
                         put(KEY_BOOKMARK_CREATED_AT, bookmark.createdAt)
+                        if (bookmark.folder.isNotBlank()) {
+                            put(KEY_BOOKMARK_FOLDER, bookmark.folder)
+                        }
                     }
                 )
             }
@@ -389,6 +395,7 @@ object BackupManager {
                     BookmarkEntity(
                         title = bookmark.title.ifBlank { bookmark.url },
                         url = bookmark.url,
+                        folder = bookmark.folder.trim(),
                         createdAt = bookmark.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
                     )
                 )
@@ -665,7 +672,8 @@ object BackupManager {
                 is Number -> rawTs.toLong().coerceAtLeast(0L)
                 else -> 0L
             }
-            parsed.add(BackupBookmark(title = title, url = url, createdAt = createdAt))
+            val folder = (item.opt(KEY_BOOKMARK_FOLDER) as? String)?.trim().orEmpty().take(48)
+            parsed.add(BackupBookmark(title = title, url = url, createdAt = createdAt, folder = folder))
         }
         return deduplicateBookmarks(parsed)
     }

@@ -1344,7 +1344,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (!settingsRepository.currentSettings.clipboardMonitorEnabled) {
             return
         }
-        val cleanUrl = url?.trim()?.takeIf { FormatUtils.isValidHttpUrl(it) } ?: return
+        val cleanUrl = com.sdm.speeddownloadmanager.util.ClipboardLinkHelper.extractSupportedUrl(url) ?: return
         if (cleanUrl in dismissedClipboardUrls || cleanUrl in sessionAddedUrls) {
             return
         }

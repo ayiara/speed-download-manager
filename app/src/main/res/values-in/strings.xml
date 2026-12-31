@@ -1430,4 +1430,13 @@
     <string name="qs_tile_subtitle_active">%1$d aktif • %2$s</string>
     <string name="qs_tile_subtitle_paused">%1$d dijeda</string>
     <string name="qs_tile_subtitle_idle">Siaga</string>
+
+    <!-- v1.5.0 Phase 4: Bookmark Folders & Smart Clipboard -->
+    <string name="browser_bh_bookmarks_search_hint">Cari markah atau folder…</string>
+    <string name="browser_bookmark_folder_all">Semua</string>
+    <string name="browser_bookmark_folder_unfiled">Tanpa folder</string>
+    <string name="browser_bookmark_move_folder_title">Pindahkan markah ke folder</string>
+    <string name="browser_bookmark_folder_input_label">Nama folder (kosongkan untuk Tanpa folder)</string>
+    <string name="browser_bookmark_folder_updated">Folder markah diperbarui</string>
+    <string name="cd_move_bookmark_folder">Pindahkan markah ke folder</string>
 </resources>
