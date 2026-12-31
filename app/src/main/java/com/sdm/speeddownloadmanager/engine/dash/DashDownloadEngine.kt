@@ -412,6 +412,7 @@ class DashDownloadEngine(
                 fileExporter = fileExporter,
                 rawFileName = initialTask.fileName,
                 targetSubdir = initialTask.targetSubdir,
+                groupTitle = initialTask.groupTitle,
                 resolveFileName = ::resolveExportFileName
             )
 
@@ -475,7 +476,8 @@ class DashDownloadEngine(
                 tempFile = muxResult.outputFile,
                 fileName = finalFileName,
                 mimeType = muxResult.mimeType,
-                targetSubdir = initialTask.targetSubdir
+                targetSubdir = initialTask.targetSubdir,
+                groupTitle = initialTask.groupTitle
             )
 
             repository.markTaskCompleted(

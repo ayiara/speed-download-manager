@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -53,12 +54,49 @@ interface ExtractorDownloadEnqueuer {
         startImmediately: Boolean = true
     ): Result<Long>
 
+    suspend fun enqueueSingleVideoScheduled(
+        plan: ResolvedDownloadPlan,
+        sourcePageUrl: String,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Long> = enqueueSingleVideo(
+        plan = plan,
+        sourcePageUrl = sourcePageUrl,
+        startImmediately = false
+    )
+
     suspend fun enqueuePlaylistItems(
         items: List<ExtractedPlaylistItem>,
         preset: MediaQualityPreset,
         headers: Map<String, String>,
         startImmediately: Boolean = true
     ): Result<Int>
+
+    suspend fun enqueuePlaylistItems(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean = true,
+        playlistTitle: String? = null
+    ): Result<Int> = enqueuePlaylistItems(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately
+    )
+
+    suspend fun enqueuePlaylistItemsScheduled(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        playlistTitle: String? = null,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Int> = enqueuePlaylistItems(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = false,
+        playlistTitle = playlistTitle
+    )
 
     suspend fun enqueuePhotoGalleryItems(
         gallery: PhotoGalleryResult,

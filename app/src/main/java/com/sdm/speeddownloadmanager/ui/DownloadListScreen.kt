@@ -15,6 +15,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -68,10 +69,13 @@ import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BatteryStd
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -80,6 +84,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -96,6 +101,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -129,6 +135,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
@@ -156,6 +163,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -166,9 +174,11 @@ import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.ScheduleConstraintsSpec
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
@@ -201,7 +211,9 @@ fun DownloadListRoute(
         uiState = uiState,
         onSelectTab = viewModel::selectTab,
         onSelectCategory = viewModel::selectCategory,
+        onToggleGroupExpanded = viewModel::toggleGroupExpanded,
         onToggleTaskSelection = viewModel::toggleTaskSelection,
+        onToggleGroupSelection = viewModel::toggleGroupSelection,
         onSelectAllVisible = viewModel::selectAllVisible,
         onClearSelection = viewModel::clearSelection,
         onPauseSelected = viewModel::pauseSelected,
@@ -218,6 +230,16 @@ fun DownloadListRoute(
             }
         },
         onDeleteSelected = viewModel::deleteSelected,
+        onPauseGroup = viewModel::pauseGroup,
+        onResumeGroup = viewModel::resumeGroup,
+        onRetryGroup = viewModel::retryGroup,
+        onDeleteGroup = viewModel::deleteGroup,
+        onScheduleTaskClick = viewModel::openScheduleDialogForTask,
+        onCancelTaskScheduleClick = viewModel::cancelTaskSchedule,
+        onStartScheduledTaskNowClick = viewModel::startScheduledTaskNow,
+        onScheduleGroupClick = viewModel::openScheduleDialogForGroup,
+        onCancelGroupScheduleClick = viewModel::cancelGroupSchedule,
+        onStartScheduledGroupNowClick = viewModel::startScheduledGroupNow,
         onToggleQuickSpeedLimit = viewModel::toggleQuickSpeedLimit,
         onOpenSearch = viewModel::openSearch,
         onUpdateSearchQuery = viewModel::updateSearchQuery,
@@ -227,15 +249,33 @@ fun DownloadListRoute(
         onPauseAllClick = viewModel::pauseAllDownloads,
         onOpenBatchDialog = viewModel::openBatchDialog,
         onDismissBatchDialog = viewModel::closeBatchDialog,
-        onConfirmBatchDownload = viewModel::addBatchDownloads,
+        onConfirmBatchDownload = { urls, threads, startImmediately, groupTitle ->
+            viewModel.addBatchDownloads(
+                urls = urls,
+                threadCount = threads,
+                startImmediately = startImmediately,
+                groupTitle = groupTitle
+            )
+        },
+        onConfirmScheduledBatchDownload = { urls, threads, groupTitle, scheduleConfig ->
+            viewModel.addBatchDownloads(
+                urls = urls,
+                threadCount = threads,
+                startImmediately = false,
+                groupTitle = groupTitle,
+                scheduleConfig = scheduleConfig
+            )
+        },
         onOpenScheduleDialog = viewModel::openScheduleDialog,
         onDismissScheduleDialog = viewModel::closeScheduleDialog,
         onConfirmSchedule = viewModel::scheduleDownloads,
+        onConfirmScheduleConfig = viewModel::confirmScheduleWithConfig,
         onCancelSchedule = viewModel::cancelScheduledDownloads,
         onClearCompletedClick = viewModel::clearCompletedDownloads,
         onOpenAddDialog = { viewModel.openAddDialog() },
         onDismissAddDialog = viewModel::closeAddDialog,
         onConfirmAddDownload = viewModel::addDownload,
+        onConfirmAddScheduledDownload = viewModel::addScheduledDownload,
         onPeekZip = viewModel::peekZipArchive,
         onOpenBrowser = onOpenBrowser,
         onClipboardDownloadClick = { viewModel.downloadFromClipboardBanner(onOpenVideoExtractor) },
@@ -245,6 +285,8 @@ fun DownloadListRoute(
         onOpenRefreshUrl = viewModel::openRefreshUrlDialog,
         onDismissRefreshUrl = viewModel::closeRefreshUrlDialog,
         onConfirmRefreshUrl = viewModel::refreshUrl,
+        onConfirmRestartWithNewUrl = viewModel::confirmRestartWithNewUrl,
+        onClearRefreshUrlFeedback = viewModel::clearRefreshUrlFeedback,
         onSmartReAuthClick = viewModel::startSmartReAuth,
         onOpenCompletedClick = { item ->
             openDownloadedFile(
@@ -299,7 +341,9 @@ fun DownloadListScreen(
     onSnackbarShown: (Long) -> Unit,
     modifier: Modifier = Modifier,
     onSelectCategory: (DownloadCategoryFilter) -> Unit = {},
+    onToggleGroupExpanded: (String) -> Unit = {},
     onToggleTaskSelection: (Long) -> Unit = {},
+    onToggleGroupSelection: (Collection<Long>) -> Unit = {},
     onSelectAllVisible: () -> Unit = {},
     onClearSelection: () -> Unit = {},
     onPauseSelected: () -> Unit = {},
@@ -307,6 +351,16 @@ fun DownloadListScreen(
     onRetrySelected: () -> Unit = {},
     onShareSelected: () -> Unit = {},
     onDeleteSelected: (deleteFilesFromStorage: Boolean) -> Unit = {},
+    onPauseGroup: (String) -> Unit = {},
+    onResumeGroup: (String) -> Unit = {},
+    onRetryGroup: (String) -> Unit = {},
+    onDeleteGroup: (groupId: String, deleteFilesFromStorage: Boolean) -> Unit = { _, _ -> },
+    onScheduleTaskClick: (Long) -> Unit = {},
+    onCancelTaskScheduleClick: (Long) -> Unit = {},
+    onStartScheduledTaskNowClick: (Long) -> Unit = {},
+    onScheduleGroupClick: (String) -> Unit = {},
+    onCancelGroupScheduleClick: (String) -> Unit = {},
+    onStartScheduledGroupNowClick: (String) -> Unit = {},
     onToggleQuickSpeedLimit: () -> Unit = {},
     onPeekZip: (
         url: String,
@@ -325,11 +379,38 @@ fun DownloadListScreen(
     onPauseAllClick: () -> Unit = {},
     onOpenBatchDialog: () -> Unit = {},
     onDismissBatchDialog: () -> Unit = {},
-    onConfirmBatchDownload: (urls: List<String>, threadCount: Int, startImmediately: Boolean) -> Unit = { _, _, _ -> },
+    onConfirmBatchDownload: (
+        urls: List<String>,
+        threadCount: Int,
+        startImmediately: Boolean,
+        groupTitle: String?
+    ) -> Unit = { _, _, _, _ -> },
+    onConfirmScheduledBatchDownload: (
+        urls: List<String>,
+        threadCount: Int,
+        groupTitle: String?,
+        scheduleConfig: DownloadScheduleConfig
+    ) -> Unit = { _, _, _, _ -> },
+    onConfirmAddScheduledDownload: (
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String?,
+        category: String?,
+        targetSubdir: String?,
+        customHeadersJson: String,
+        scheduleConfig: DownloadScheduleConfig
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
     onOpenScheduleDialog: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onConfirmSchedule: (hourOfDay: Int, minute: Int) -> Unit = { _, _ -> },
+    onConfirmScheduleConfig: (DownloadScheduleConfig) -> Unit = {},
     onCancelSchedule: () -> Unit = {},
+    onConfirmRestartWithNewUrl: (taskId: Long, newUrl: String, autoResume: Boolean) -> Unit = { _, _, _ -> },
+    onClearRefreshUrlFeedback: () -> Unit = {},
     onClearCompletedClick: () -> Unit = {},
     onDismissHlsDialog: () -> Unit = {},
     onConfirmHlsDownload: (
@@ -368,6 +449,7 @@ fun DownloadListScreen(
     val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var selectedDetailItemId by remember { mutableStateOf<Long?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<DownloadItemUiModel?>(null) }
+    var pendingDeleteGroup by remember { mutableStateOf<DownloadListEntry.Group?>(null) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -814,6 +896,13 @@ fun DownloadListScreen(
                         .padding(bottom = resolvedBottomInset)
                 )
             } else {
+                val entries = remember(uiState.displayEntries, uiState.items) {
+                    if (uiState.displayEntries.isNotEmpty() || uiState.items.isEmpty()) {
+                        uiState.displayEntries
+                    } else {
+                        DownloadGroupingPolicy.buildEntries(uiState.items, emptySet())
+                    }
+                }
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -826,32 +915,86 @@ fun DownloadListScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(
-                        items = uiState.items,
-                        key = { it.id },
-                        contentType = { it.status }
-                    ) { item ->
-                        val isSelected = item.id in uiState.selectedTaskIds
-                        SwipeableDownloadCard(
-                            item = item,
-                            autoCategorizeFolders = uiState.autoCategorizeFolders,
-                            isMultiSelectMode = uiState.isMultiSelectMode,
-                            isSelected = isSelected,
-                            isTabActive = isTabActive,
-                            onCardClick = {
-                                if (uiState.isMultiSelectMode) {
-                                    onToggleTaskSelection(item.id)
-                                } else {
-                                    selectedDetailItemId = item.id
-                                }
-                            },
-                            onCardLongClick = { onToggleTaskSelection(item.id) },
-                            onPauseClick = { onPauseClick(item.id) },
-                            onResumeClick = { onResumeClick(item.id) },
-                            onRefreshUrlClick = { onOpenRefreshUrl(item.id) },
-                            onSmartReAuthClick = { onSmartReAuthClick(item.id) },
-                            onOpenClick = { onOpenCompletedClick(item) },
-                            onDeleteClick = { pendingDeleteItem = item }
-                        )
+                        items = entries,
+                        key = { it.listKey },
+                        contentType = { entry ->
+                            when (entry) {
+                                is DownloadListEntry.SingleItem -> entry.item.status
+                                is DownloadListEntry.Group -> "download_group"
+                            }
+                        }
+                    ) { entry ->
+                        when (entry) {
+                            is DownloadListEntry.SingleItem -> {
+                                val item = entry.item
+                                val isSelected = item.id in uiState.selectedTaskIds
+                                SwipeableDownloadCard(
+                                    item = item,
+                                    autoCategorizeFolders = uiState.autoCategorizeFolders,
+                                    isMultiSelectMode = uiState.isMultiSelectMode,
+                                    isSelected = isSelected,
+                                    isTabActive = isTabActive,
+                                    onCardClick = {
+                                        if (uiState.isMultiSelectMode) {
+                                            onToggleTaskSelection(item.id)
+                                        } else {
+                                            selectedDetailItemId = item.id
+                                        }
+                                    },
+                                    onCardLongClick = { onToggleTaskSelection(item.id) },
+                                    onPauseClick = { onPauseClick(item.id) },
+                                    onResumeClick = { onResumeClick(item.id) },
+                                    onRefreshUrlClick = { onOpenRefreshUrl(item.id) },
+                                    onSmartReAuthClick = { onSmartReAuthClick(item.id) },
+                                    onOpenClick = { onOpenCompletedClick(item) },
+                                    onDeleteClick = { pendingDeleteItem = item },
+                                    onScheduleClick = { onScheduleTaskClick(item.id) },
+                                    onCancelScheduleClick = { onCancelTaskScheduleClick(item.id) },
+                                    onStartScheduledNowClick = { onStartScheduledTaskNowClick(item.id) }
+                                )
+                            }
+
+                            is DownloadListEntry.Group -> {
+                                val groupSelectionState = DownloadMultiSelectPolicy.resolveGroupSelectionState(
+                                    selectedIds = uiState.selectedTaskIds,
+                                    groupItemIds = entry.itemIds
+                                )
+                                CollapsibleDownloadGroupCard(
+                                    group = entry,
+                                    selectedTaskIds = uiState.selectedTaskIds,
+                                    groupSelectionState = groupSelectionState,
+                                    autoCategorizeFolders = uiState.autoCategorizeFolders,
+                                    isMultiSelectMode = uiState.isMultiSelectMode,
+                                    isTabActive = isTabActive,
+                                    onToggleExpand = { onToggleGroupExpanded(entry.groupId) },
+                                    onToggleGroupSelection = { onToggleGroupSelection(entry.itemIds) },
+                                    onPauseGroupClick = { onPauseGroup(entry.groupId) },
+                                    onResumeGroupClick = { onResumeGroup(entry.groupId) },
+                                    onRetryGroupClick = { onRetryGroup(entry.groupId) },
+                                    onDeleteGroupClick = { pendingDeleteGroup = entry },
+                                    onScheduleGroupClick = { onScheduleGroupClick(entry.groupId) },
+                                    onCancelGroupScheduleClick = { onCancelGroupScheduleClick(entry.groupId) },
+                                    onStartScheduledGroupNowClick = { onStartScheduledGroupNowClick(entry.groupId) },
+                                    onChildClick = { child ->
+                                        if (uiState.isMultiSelectMode) {
+                                            onToggleTaskSelection(child.id)
+                                        } else {
+                                            selectedDetailItemId = child.id
+                                        }
+                                    },
+                                    onChildLongClick = { child -> onToggleTaskSelection(child.id) },
+                                    onChildPauseClick = { child -> onPauseClick(child.id) },
+                                    onChildResumeClick = { child -> onResumeClick(child.id) },
+                                    onChildRefreshUrlClick = { child -> onOpenRefreshUrl(child.id) },
+                                    onChildSmartReAuthClick = { child -> onSmartReAuthClick(child.id) },
+                                    onChildOpenClick = onOpenCompletedClick,
+                                    onChildDeleteClick = { child -> pendingDeleteItem = child },
+                                    onChildScheduleClick = { child -> onScheduleTaskClick(child.id) },
+                                    onChildCancelScheduleClick = { child -> onCancelTaskScheduleClick(child.id) },
+                                    onChildStartScheduledNowClick = { child -> onStartScheduledTaskNowClick(child.id) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -898,7 +1041,10 @@ fun DownloadListScreen(
                 onOpenCompletedClick = onOpenCompletedClick,
                 onRetryClick = onResumeClick,
                 onRefreshUrlClick = onOpenRefreshUrl,
-                onSmartReAuthClick = onSmartReAuthClick
+                onSmartReAuthClick = onSmartReAuthClick,
+                onScheduleClick = onScheduleTaskClick,
+                onCancelScheduleClick = onCancelTaskScheduleClick,
+                onStartScheduledNowClick = onStartScheduledTaskNowClick
             )
         }
     }
@@ -913,6 +1059,20 @@ fun DownloadListScreen(
                 }
                 pendingDeleteItem = null
                 onDeleteClick(targetItem.id)
+            }
+        )
+    }
+
+    pendingDeleteGroup?.let { targetGroup ->
+        DeleteGroupConfirmDialog(
+            group = targetGroup,
+            onDismiss = { pendingDeleteGroup = null },
+            onConfirmDelete = { deleteFilesFromStorage ->
+                if (selectedDetailItemId != null && targetGroup.itemIds.any { it == selectedDetailItemId }) {
+                    selectedDetailItemId = null
+                }
+                pendingDeleteGroup = null
+                onDeleteGroup(targetGroup.groupId, deleteFilesFromStorage)
             }
         )
     }
@@ -1078,29 +1238,59 @@ fun DownloadListScreen(
                 prefilledRequest = uiState.prefilledAddRequest,
                 defaultThreadCount = uiState.defaultThreadCount,
                 autoCategorizeEnabled = uiState.autoCategorizeFolders,
+                autoOrganizeByFileType = uiState.autoOrganizeByFileType,
+                defaultWifiOnly = uiState.wifiOnly,
                 onDismiss = onDismissAddDialog,
                 onConfirm = onConfirmAddDownload,
-                onPeekZip = onPeekZip
+                onScheduleConfirm = onConfirmAddScheduledDownload,
+                onPeekZip = onPeekZip,
+                onOpenBatchQueue = {
+                    onDismissAddDialog()
+                    onOpenBatchDialog()
+                }
             )
         }
 
         if (uiState.isBatchDialogVisible) {
             BatchImportSheet(
                 defaultThreadCount = uiState.defaultThreadCount,
+                defaultWifiOnly = uiState.wifiOnly,
                 onDismiss = onDismissBatchDialog,
-                onQueueDownloads = { urls, threads ->
-                    onConfirmBatchDownload(urls, threads, true)
+                onQueueDownloads = { urls, threads, groupTitle ->
+                    onConfirmBatchDownload(urls, threads, true, groupTitle)
+                },
+                onScheduleDownloads = { urls, threads, groupTitle, scheduleConfig ->
+                    onConfirmScheduledBatchDownload(urls, threads, groupTitle, scheduleConfig)
                 }
             )
         }
 
         if (uiState.isScheduleDialogVisible) {
+            val target = uiState.scheduleDialogTarget
+            val activeScheduledStart = when (target) {
+                is ScheduleDialogTarget.GlobalQueue -> uiState.scheduledStartTimeMs
+                is ScheduleDialogTarget.SingleTask -> target.scheduledAt
+                is ScheduleDialogTarget.Group -> target.scheduledAt
+            }
+            val activeScheduledEnd = when (target) {
+                is ScheduleDialogTarget.GlobalQueue -> null
+                is ScheduleDialogTarget.SingleTask -> target.scheduleEndAt
+                is ScheduleDialogTarget.Group -> target.scheduleEndAt
+            }
+            val activeConstraintsMask = when (target) {
+                is ScheduleDialogTarget.GlobalQueue -> 0
+                is ScheduleDialogTarget.SingleTask -> target.scheduleConstraints
+                is ScheduleDialogTarget.Group -> target.scheduleConstraints
+            }
             ScheduleDownloadDialog(
-                activeScheduledTimeMs = uiState.scheduledStartTimeMs,
+                activeScheduledTimeMs = activeScheduledStart,
                 wifiOnly = uiState.wifiOnly,
                 onDismiss = onDismissScheduleDialog,
                 onConfirmSchedule = onConfirmSchedule,
-                onCancelSchedule = onCancelSchedule
+                onCancelSchedule = onCancelSchedule,
+                initialEndAtMs = activeScheduledEnd,
+                initialConstraintsMask = activeConstraintsMask,
+                onConfirmScheduleConfig = onConfirmScheduleConfig
             )
         }
 
@@ -1125,7 +1315,10 @@ fun DownloadListScreen(
                 target = target,
                 onDismiss = onDismissRefreshUrl,
                 onConfirm = onConfirmRefreshUrl,
-                onSmartReAuth = { item -> onSmartReAuthClick(item.id) }
+                onSmartReAuth = { item -> onSmartReAuthClick(item.id) },
+                dialogState = uiState.refreshUrlDialogState,
+                onConfirmRestartFromZero = onConfirmRestartWithNewUrl,
+                onClearFeedback = onClearRefreshUrlFeedback
             )
         }
     }
@@ -1304,7 +1497,10 @@ private fun SwipeableDownloadCard(
     onRefreshUrlClick: () -> Unit,
     onSmartReAuthClick: () -> Unit,
     onOpenClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onScheduleClick: () -> Unit = {},
+    onCancelScheduleClick: () -> Unit = {},
+    onStartScheduledNowClick: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val swipeState = rememberSwipeToDismissBoxState()
@@ -1425,7 +1621,10 @@ private fun SwipeableDownloadCard(
             onRefreshUrlClick = onRefreshUrlClick,
             onSmartReAuthClick = onSmartReAuthClick,
             onOpenClick = onOpenClick,
-            onDeleteClick = onDeleteClick
+            onDeleteClick = onDeleteClick,
+            onScheduleClick = onScheduleClick,
+            onCancelScheduleClick = onCancelScheduleClick,
+            onStartScheduledNowClick = onStartScheduledNowClick
         )
     }
 }
@@ -1445,7 +1644,10 @@ private fun DownloadTaskCard(
     onRefreshUrlClick: () -> Unit,
     onSmartReAuthClick: () -> Unit,
     onOpenClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onScheduleClick: () -> Unit = {},
+    onCancelScheduleClick: () -> Unit = {},
+    onStartScheduledNowClick: () -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -1665,7 +1867,7 @@ private fun DownloadTaskCard(
                     }
                 }
 
-                // Right Contextual 1-Tap Quick Action Button (40dp visual, 48dp touch target)
+                // Right Contextual 1-Tap Quick Action Button + Overflow Menu (non-completed items)
                 if (isMultiSelectMode) {
                     Box(
                         modifier = Modifier.size(48.dp),
@@ -1700,6 +1902,44 @@ private fun DownloadTaskCard(
                             expanded = showFailedOverflow,
                             onDismissRequest = { showFailedOverflow = false }
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (item.hasActiveSchedule) {
+                                                R.string.action_edit_schedule
+                                            } else {
+                                                R.string.action_schedule_item
+                                            }
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showFailedOverflow = false
+                                    onScheduleClick()
+                                }
+                            )
+                            if (item.hasActiveSchedule) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.action_cancel_schedule)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        showFailedOverflow = false
+                                        onCancelScheduleClick()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.action_view_details)) },
                                 leadingIcon = {
@@ -1745,12 +1985,134 @@ private fun DownloadTaskCard(
                         }
                     }
                 } else {
-                    CardQuickActionButton(
-                        item = item,
-                        onPauseClick = onPauseClick,
-                        onResumeClick = onResumeClick,
-                        onOpenClick = onOpenClick
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        CardQuickActionButton(
+                            item = item,
+                            onPauseClick = onPauseClick,
+                            onResumeClick = onResumeClick,
+                            onOpenClick = onOpenClick
+                        )
+                        if (item.status != DownloadStatus.COMPLETED) {
+                            var showTaskMenu by remember(item.id) { mutableStateOf(false) }
+                            Box {
+                                IconButton(
+                                    onClick = { showTaskMenu = true },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.cd_task_more_actions),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showTaskMenu,
+                                    onDismissRequest = { showTaskMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (item.hasActiveSchedule) {
+                                                        R.string.action_edit_schedule
+                                                    } else {
+                                                        R.string.action_schedule_item
+                                                    }
+                                                )
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Schedule,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showTaskMenu = false
+                                            onScheduleClick()
+                                        }
+                                    )
+                                    if (item.hasActiveSchedule) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_start_now)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showTaskMenu = false
+                                                onStartScheduledNowClick()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_cancel_schedule)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showTaskMenu = false
+                                                onCancelScheduleClick()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_refresh_link)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Link,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showTaskMenu = false
+                                            onRefreshUrlClick()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_view_details)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Info,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showTaskMenu = false
+                                            onCardClick()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.action_delete),
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showTaskMenu = false
+                                            onDeleteClick()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2107,6 +2469,20 @@ private fun DownloadTaskCard(
                 }
 
                 DownloadStatus.COMPLETED -> Unit
+            }
+
+            if (item.hasActiveSchedule && !isMultiSelectMode && item.status != DownloadStatus.COMPLETED) {
+                val scheduledStart = item.scheduledAt
+                if (scheduledStart != null) {
+                    ScheduleStatusStrip(
+                        scheduledAt = scheduledStart,
+                        scheduleEndAt = item.scheduleEndAt,
+                        scheduleConstraints = item.scheduleConstraints,
+                        onEditClick = onScheduleClick,
+                        onStartNowClick = onStartScheduledNowClick,
+                        onCancelScheduleClick = onCancelScheduleClick
+                    )
+                }
             }
         }
     }
@@ -2799,6 +3175,748 @@ private fun openDownloadedFile(
     } catch (_: Exception) {
         onError(context.getString(R.string.msg_open_file_failed))
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CollapsibleDownloadGroupCard(
+    group: DownloadListEntry.Group,
+    selectedTaskIds: Set<Long>,
+    groupSelectionState: GroupSelectionState,
+    autoCategorizeFolders: Boolean,
+    isMultiSelectMode: Boolean,
+    isTabActive: Boolean,
+    onToggleExpand: () -> Unit,
+    onToggleGroupSelection: () -> Unit,
+    onPauseGroupClick: () -> Unit,
+    onResumeGroupClick: () -> Unit,
+    onRetryGroupClick: () -> Unit,
+    onDeleteGroupClick: () -> Unit,
+    onScheduleGroupClick: () -> Unit = {},
+    onCancelGroupScheduleClick: () -> Unit = {},
+    onStartScheduledGroupNowClick: () -> Unit = {},
+    onChildClick: (DownloadItemUiModel) -> Unit,
+    onChildLongClick: (DownloadItemUiModel) -> Unit,
+    onChildPauseClick: (DownloadItemUiModel) -> Unit,
+    onChildResumeClick: (DownloadItemUiModel) -> Unit,
+    onChildRefreshUrlClick: (DownloadItemUiModel) -> Unit,
+    onChildSmartReAuthClick: (DownloadItemUiModel) -> Unit,
+    onChildOpenClick: (DownloadItemUiModel) -> Unit,
+    onChildDeleteClick: (DownloadItemUiModel) -> Unit,
+    onChildScheduleClick: (DownloadItemUiModel) -> Unit = {},
+    onChildCancelScheduleClick: (DownloadItemUiModel) -> Unit = {},
+    onChildStartScheduledNowClick: (DownloadItemUiModel) -> Unit = {}
+) {
+    val haptic = LocalHapticFeedback.current
+    var showGroupMenu by remember(group.groupId) { mutableStateOf(false) }
+
+    val isGroupSelected = groupSelectionState != GroupSelectionState.NONE
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (group.isExpanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "group_chevron_rotation"
+    )
+
+    val cardShape = RoundedCornerShape(18.dp)
+    val cardBorder = if (isGroupSelected) {
+        BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+    } else if (group.isExpanded) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    } else {
+        SdmTheme.cardBorder
+    }
+    val cardContainerColor = if (isGroupSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .semantics {
+                if (isMultiSelectMode) {
+                    selected = groupSelectionState == GroupSelectionState.ALL
+                }
+            },
+        shape = cardShape,
+        border = cardBorder,
+        colors = CardDefaults.outlinedCardColors(containerColor = cardContainerColor)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Group Header (tap toggles expand in normal mode or toggles group selection in multi-select;
+            // long-press always selects/deselects all items in the group)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {
+                            if (isMultiSelectMode) {
+                                onToggleGroupSelection()
+                            } else {
+                                onToggleExpand()
+                            }
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onToggleGroupSelection()
+                        }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Left group badge icon
+                    Surface(
+                        modifier = Modifier.size(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = when {
+                            group.isAllCompleted -> SdmTheme.colors.successContainer
+                            group.failedCount > 0 && !group.isActiveTransfer ->
+                                MaterialTheme.colorScheme.errorContainer
+                            else -> MaterialTheme.colorScheme.primaryContainer
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Collections,
+                                contentDescription = null,
+                                tint = when {
+                                    group.isAllCompleted -> SdmTheme.colors.onSuccessContainer
+                                    group.failedCount > 0 && !group.isActiveTransfer ->
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    else -> MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    // Middle: Group title + item count badge + status summary
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = group.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            ) {
+                                Text(
+                                    text = pluralStringResource(
+                                        R.plurals.group_item_count_plural,
+                                        group.totalCount,
+                                        group.totalCount
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Status summary line (e.g. "2/4 completed • 3.2 MB/s")
+                        val completedLabel = stringResource(
+                            R.string.group_status_completed_ratio,
+                            group.completedCount,
+                            group.totalCount
+                        )
+                        val extraSummary = when {
+                            group.isAllCompleted && group.totalKnownBytes > 0L ->
+                                FormatUtils.formatBytes(group.totalKnownBytes)
+                            group.aggregateSpeedBytesPerSec > 0L ->
+                                FormatUtils.formatSpeed(group.aggregateSpeedBytesPerSec)
+                            group.isActiveTransfer ->
+                                stringResource(R.string.group_status_active_count, group.activeCount)
+                            group.failedCount > 0 ->
+                                stringResource(R.string.group_status_failed_count, group.failedCount)
+                            group.pausedCount > 0 ->
+                                stringResource(R.string.group_status_paused_count, group.pausedCount)
+                            else -> null
+                        }
+                        val statusColor = when {
+                            group.isAllCompleted -> SdmTheme.colors.success
+                            group.isActiveTransfer -> MaterialTheme.colorScheme.primary
+                            group.failedCount > 0 -> MaterialTheme.colorScheme.error
+                            group.pausedCount > 0 -> SdmTheme.colors.onWarningContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (group.isAllCompleted) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SdmTheme.colors.success,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            } else if (group.failedCount > 0 && !group.isActiveTransfer) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = if (extraSummary != null) {
+                                    "$completedLabel • $extraSummary"
+                                } else {
+                                    completedLabel
+                                },
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = if (group.isActiveTransfer || group.isAllCompleted) {
+                                    FontWeight.SemiBold
+                                } else {
+                                    FontWeight.Medium
+                                },
+                                color = statusColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Right controls: TriStateCheckbox + expand in multi-select, or expand + overflow menu in normal mode
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
+                    ) {
+                        IconButton(
+                            onClick = onToggleExpand,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ExpandMore,
+                                contentDescription = stringResource(
+                                    if (group.isExpanded) {
+                                        R.string.cd_collapse_group
+                                    } else {
+                                        R.string.cd_expand_group
+                                    }
+                                ),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation }
+                            )
+                        }
+
+                        if (isMultiSelectMode) {
+                            val toggleState = when (groupSelectionState) {
+                                GroupSelectionState.ALL -> ToggleableState.On
+                                GroupSelectionState.PARTIAL -> ToggleableState.Indeterminate
+                                GroupSelectionState.NONE -> ToggleableState.Off
+                            }
+                            TriStateCheckbox(
+                                state = toggleState,
+                                onClick = onToggleGroupSelection,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = MaterialTheme.colorScheme.primary,
+                                    checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                                    uncheckedColor = MaterialTheme.colorScheme.outline
+                                )
+                            )
+                        } else {
+                            Box {
+                                IconButton(
+                                    onClick = { showGroupMenu = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.cd_group_more_actions),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showGroupMenu,
+                                    onDismissRequest = { showGroupMenu = false }
+                                ) {
+                                    if (group.canPauseAll) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_group_pause_all)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Pause,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onPauseGroupClick()
+                                            }
+                                        )
+                                    }
+                                    if (group.canResumeAll) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_group_resume_all)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onResumeGroupClick()
+                                            }
+                                        )
+                                    }
+                                    if (group.canRetryFailed) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_group_retry_failed)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Refresh,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onRetryGroupClick()
+                                            }
+                                        )
+                                    }
+                                    if (!group.isAllCompleted) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (group.hasActiveSchedule) {
+                                                            R.string.action_edit_schedule
+                                                        } else {
+                                                            R.string.action_group_schedule
+                                                        }
+                                                    )
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Schedule,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onScheduleGroupClick()
+                                            }
+                                        )
+                                    }
+                                    if (group.hasActiveSchedule) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_start_now)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onStartScheduledGroupNowClick()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.action_cancel_schedule)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showGroupMenu = false
+                                                onCancelGroupScheduleClick()
+                                            }
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_group_select_all)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.SelectAll,
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showGroupMenu = false
+                                            onToggleGroupSelection()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = stringResource(R.string.action_group_delete),
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            showGroupMenu = false
+                                            onDeleteGroupClick()
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Aggregate progress bar when active or partially complete
+                if (group.isActiveTransfer || (!group.isAllCompleted && group.aggregateProgressFraction != null)) {
+                    val progressColor = when {
+                        group.isActiveTransfer -> MaterialTheme.colorScheme.primary
+                        group.failedCount > 0 -> MaterialTheme.colorScheme.error
+                        else -> SdmTheme.colors.warning
+                    }
+                    val progressValue = group.aggregateProgressFraction
+                    if (progressValue != null && (progressValue > 0f || !group.isActiveTransfer)) {
+                        LinearProgressIndicator(
+                            progress = { progressValue },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = progressColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp)),
+                            color = progressColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                        )
+                    }
+                }
+
+                if (group.hasActiveSchedule && !isMultiSelectMode && !group.isAllCompleted) {
+                    val groupStartMs = group.scheduledAt
+                    if (groupStartMs != null) {
+                        ScheduleStatusStrip(
+                            scheduledAt = groupStartMs,
+                            scheduleEndAt = group.scheduleEndAt,
+                            scheduleConstraints = group.scheduleConstraints,
+                            onEditClick = onScheduleGroupClick,
+                            onStartNowClick = onStartScheduledGroupNowClick,
+                            onCancelScheduleClick = onCancelGroupScheduleClick
+                        )
+                    }
+                }
+            }
+
+            // Smoothly expandable child download cards
+            AnimatedVisibility(
+                visible = group.isExpanded,
+                enter = expandVertically(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                ) + fadeIn(animationSpec = tween(durationMillis = 180)),
+                exit = shrinkVertically(
+                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                ) + fadeOut(animationSpec = tween(durationMillis = 140))
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.55f))
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        group.items.forEach { child ->
+                            key(child.id) {
+                                DownloadTaskCard(
+                                    item = child,
+                                    autoCategorizeFolders = autoCategorizeFolders,
+                                    isMultiSelectMode = isMultiSelectMode,
+                                    isSelected = child.id in selectedTaskIds,
+                                    isTabActive = isTabActive,
+                                    onCardClick = { onChildClick(child) },
+                                    onCardLongClick = { onChildLongClick(child) },
+                                    onPauseClick = { onChildPauseClick(child) },
+                                    onResumeClick = { onChildResumeClick(child) },
+                                    onRefreshUrlClick = { onChildRefreshUrlClick(child) },
+                                    onSmartReAuthClick = { onChildSmartReAuthClick(child) },
+                                    onOpenClick = { onChildOpenClick(child) },
+                                    onDeleteClick = { onChildDeleteClick(child) },
+                                    onScheduleClick = { onChildScheduleClick(child) },
+                                    onCancelScheduleClick = { onChildCancelScheduleClick(child) },
+                                    onStartScheduledNowClick = { onChildStartScheduledNowClick(child) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleStatusStrip(
+    scheduledAt: Long,
+    scheduleEndAt: Long?,
+    scheduleConstraints: Int,
+    onEditClick: () -> Unit,
+    onStartNowClick: () -> Unit,
+    onCancelScheduleClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val constraints = remember(scheduleConstraints) {
+        ScheduleConstraintsSpec.fromBitmask(scheduleConstraints)
+    }
+    val startClock = remember(scheduledAt) { formatScheduleClockShort(context, scheduledAt) }
+    val endClock = remember(scheduleEndAt) {
+        scheduleEndAt?.let { formatScheduleClockShort(context, it) }
+    }
+    val labelText = if (endClock != null) {
+        stringResource(R.string.card_scheduled_window, startClock, endClock)
+    } else {
+        stringResource(R.string.card_scheduled_at, startClock)
+    }
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onEditClick)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelSmall.tabular(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (constraints.wifiOnly) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = stringResource(R.string.schedule_rule_wifi_only),
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (constraints.requiresCharging) {
+                    Icon(
+                        imageVector = Icons.Rounded.Bolt,
+                        contentDescription = stringResource(R.string.schedule_rule_charging_only),
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (constraints.requiresBatteryNotLow) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryStd,
+                        contentDescription = stringResource(R.string.schedule_rule_battery_not_low),
+                        modifier = Modifier.size(13.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onStartNowClick,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                Text(
+                    text = stringResource(R.string.action_start_now),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    maxLines = 1
+                )
+            }
+
+            Surface(
+                onClick = onCancelScheduleClick,
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_cancel_schedule),
+                    modifier = Modifier
+                        .padding(4.dp)
+                        .size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteGroupConfirmDialog(
+    group: DownloadListEntry.Group,
+    onDismiss: () -> Unit,
+    onConfirmDelete: (deleteFilesFromStorage: Boolean) -> Unit
+) {
+    var deleteFilesFromStorage by remember(group.groupId) { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = pluralStringResource(
+                    R.plurals.dialog_delete_group_title_plural,
+                    group.totalCount,
+                    group.totalCount
+                ),
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = stringResource(
+                        if (deleteFilesFromStorage && group.hasDeletableStorageFiles) {
+                            R.string.dialog_delete_group_body_with_files
+                        } else {
+                            R.string.dialog_delete_group_body
+                        },
+                        group.title
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (group.hasDeletableStorageFiles) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (deleteFilesFromStorage) {
+                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (deleteFilesFromStorage) {
+                                MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .toggleable(
+                                    value = deleteFilesFromStorage,
+                                    role = Role.Checkbox,
+                                    onValueChange = { deleteFilesFromStorage = it }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Checkbox(
+                                checked = deleteFilesFromStorage,
+                                onCheckedChange = null,
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = MaterialTheme.colorScheme.error,
+                                    checkmarkColor = MaterialTheme.colorScheme.onError
+                                )
+                            )
+                            Text(
+                                text = stringResource(R.string.dialog_delete_selected_also_files),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirmDelete(deleteFilesFromStorage && group.hasDeletableStorageFiles)
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                )
+            ) {
+                Text(stringResource(R.string.action_delete))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
 }
 
 @Composable

@@ -439,6 +439,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { settingsRepository.setAutoCategorizeFolders(enabled) }
     }
 
+    fun setAutoOrganizeByFileType(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoOrganizeByFileType(enabled) }
+    }
+
+    fun setAutoOrganizeByGroup(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoOrganizeByGroup(enabled) }
+    }
+
     fun setClipboardMonitorEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setClipboardMonitorEnabled(enabled) }
     }

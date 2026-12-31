@@ -4,9 +4,11 @@ import android.content.Context
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
+import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
 import com.sdm.speeddownloadmanager.util.FileCategory
 
 /**
@@ -112,13 +114,83 @@ class SdmExtractorDownloadEnqueuer(
         taskId
     }
 
+    override suspend fun enqueueSingleVideoScheduled(
+        plan: ResolvedDownloadPlan,
+        sourcePageUrl: String,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Long> = enqueueSingleVideo(
+        plan = plan,
+        sourcePageUrl = sourcePageUrl,
+        startImmediately = false
+    ).mapCatching { taskId ->
+        repository.updateTaskSchedule(
+            taskId = taskId,
+            scheduledAt = scheduleConfig.scheduledAtMs,
+            scheduleEndAt = scheduleConfig.scheduleEndAtMs,
+            scheduleConstraints = scheduleConfig.constraintsMask
+        )
+        ScheduledDownloadWorker.scheduleForTasks(
+            context = appContext,
+            scopeKey = ScheduledDownloadWorker.taskScopeKey(taskId),
+            taskIds = listOf(taskId),
+            config = scheduleConfig
+        )
+        taskId
+    }
+
     override suspend fun enqueuePlaylistItems(
         items: List<ExtractedPlaylistItem>,
         preset: MediaQualityPreset,
         headers: Map<String, String>,
         startImmediately: Boolean
+    ): Result<Int> = enqueuePlaylistItems(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately,
+        playlistTitle = null
+    )
+
+    override suspend fun enqueuePlaylistItems(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean,
+        playlistTitle: String?
+    ): Result<Int> = enqueuePlaylistItemsInternal(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = startImmediately,
+        playlistTitle = playlistTitle,
+        scheduleConfig = null
+    )
+
+    override suspend fun enqueuePlaylistItemsScheduled(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        playlistTitle: String?,
+        scheduleConfig: DownloadScheduleConfig
+    ): Result<Int> = enqueuePlaylistItemsInternal(
+        items = items,
+        preset = preset,
+        headers = headers,
+        startImmediately = false,
+        playlistTitle = playlistTitle,
+        scheduleConfig = scheduleConfig
+    )
+
+    private suspend fun enqueuePlaylistItemsInternal(
+        items: List<ExtractedPlaylistItem>,
+        preset: MediaQualityPreset,
+        headers: Map<String, String>,
+        startImmediately: Boolean,
+        playlistTitle: String?,
+        scheduleConfig: DownloadScheduleConfig?
     ): Result<Int> = runCatching {
-        if (items.isEmpty()) return@runCatching 0
+        val validItems = items.filter { it.url.trim().isNotEmpty() }
+        if (validItems.isEmpty()) return@runCatching 0
 
         val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
             .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -130,10 +202,17 @@ class SdmExtractorDownloadEnqueuer(
             FileCategory.VIDEO.folderName
         }
 
-        var created = 0
-        for (item in items) {
+        val shouldGroup = validItems.size >= 2
+        val sharedGroupId = if (shouldGroup) java.util.UUID.randomUUID().toString() else null
+        val sharedGroupTitle = if (shouldGroup) {
+            playlistTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "Playlist"
+        } else {
+            null
+        }
+
+        val createdTaskIds = mutableListOf<Long>()
+        validItems.forEachIndexed { idx, item ->
             val cleanUrl = item.url.trim()
-            if (cleanUrl.isEmpty()) continue
             val descriptor = PairedStreamTaskDescriptor.LazyPlaylistExtract(
                 pageUrl = cleanUrl,
                 preset = preset,
@@ -151,18 +230,41 @@ class SdmExtractorDownloadEnqueuer(
                 downloadType = DownloadType.PAIRED_STREAM,
                 audioPlaylistUrl = descriptor.encode(),
                 sourcePageUrl = cleanUrl,
-                category = category
+                category = category,
+                groupId = sharedGroupId,
+                groupTitle = sharedGroupTitle,
+                queueOrder = idx
             )
-            if (!startImmediately) {
+            if (scheduleConfig != null) {
+                repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+                repository.updateTaskSchedule(
+                    taskId = taskId,
+                    scheduledAt = scheduleConfig.scheduledAtMs,
+                    scheduleEndAt = scheduleConfig.scheduleEndAtMs,
+                    scheduleConstraints = scheduleConfig.constraintsMask
+                )
+            } else if (!startImmediately) {
                 repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
             }
-            created++
+            createdTaskIds += taskId
         }
 
-        if (startImmediately && created > 0) {
+        if (scheduleConfig != null && createdTaskIds.isNotEmpty()) {
+            val scopeKey = if (sharedGroupId != null) {
+                ScheduledDownloadWorker.groupScopeKey(sharedGroupId)
+            } else {
+                ScheduledDownloadWorker.taskScopeKey(createdTaskIds.first())
+            }
+            ScheduledDownloadWorker.scheduleForTasks(
+                context = appContext,
+                scopeKey = scopeKey,
+                taskIds = createdTaskIds,
+                config = scheduleConfig
+            )
+        } else if (startImmediately && createdTaskIds.isNotEmpty()) {
             DownloadForegroundService.dispatchQueue(appContext)
         }
-        created
+        createdTaskIds.size
     }
 
     override suspend fun enqueuePhotoGalleryItems(
@@ -170,17 +272,25 @@ class SdmExtractorDownloadEnqueuer(
         selectedItems: List<ExtractedPhotoItem>,
         startImmediately: Boolean
     ): Result<Int> = runCatching {
-        if (selectedItems.isEmpty()) return@runCatching 0
+        val validItems = selectedItems.filter { it.imageUrl.trim().isNotEmpty() }
+        if (validItems.isEmpty()) return@runCatching 0
 
         val defaultThreads = settingsRepository.currentSettings.defaultThreadCount
             .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         val split = PairedStreamTaskEngine.splitHeaders(gallery.httpHeaders)
         val sourcePage = gallery.webpageUrl.takeIf { it.isNotBlank() }
 
+        val shouldGroup = validItems.size >= 2
+        val sharedGroupId = if (shouldGroup) java.util.UUID.randomUUID().toString() else null
+        val sharedGroupTitle = if (shouldGroup) {
+            com.sdm.speeddownloadmanager.ui.DownloadGroupingPolicy.resolveGalleryGroupTitle(gallery)
+        } else {
+            null
+        }
+
         var created = 0
-        selectedItems.forEachIndexed { idx, item ->
+        validItems.forEachIndexed { idx, item ->
             val cleanUrl = item.imageUrl.trim()
-            if (cleanUrl.isEmpty()) return@forEachIndexed
             val fileName = PhotoGalleryHtmlParser.buildGalleryItemFileName(
                 gallery = gallery,
                 item = item,
@@ -201,7 +311,10 @@ class SdmExtractorDownloadEnqueuer(
                 customHeadersJson = split.customHeadersJson,
                 downloadType = DownloadType.DIRECT,
                 sourcePageUrl = sourcePage,
-                category = category
+                category = category,
+                groupId = sharedGroupId,
+                groupTitle = sharedGroupTitle,
+                queueOrder = idx
             )
             if (!startImmediately) {
                 repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)

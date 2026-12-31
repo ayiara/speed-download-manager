@@ -19,24 +19,24 @@ Pengelola unduhan (*download manager*) dan peramban media bawaan (*built-in brow
 
 ---
 
-## Yang Baru di v1.3.3
+## Yang Baru di v1.4.0
 
-- **Multi-Select (Aksi Massal) di Tab Unduhan:** Tekan lama (*long-press*) untuk memilih banyak item sekaligus dengan bilah aksi adaptif (*Jeda, Lanjutkan, Coba Lagi, Bagikan*, dan *Hapus* dilengkapi opsi hapus file fisik dari penyimpanan).
-- **Pemolesan Ekstraktor X (Twitter), Facebook Reels & Pinterest:** Dukungan tautan berbagi/pendek (`pin.it`, `/share/r/`, `fb.watch`), *fallback* galeri foto resolusi asli untuk Image Pin Pinterest dan Photo Tweet X (1–4+ gambar), serta pesan galat Bahasa Indonesia & Inggris yang lebih bersih.
-- **Perbaikan Auto-Update ("Beri tahu saya tentang pembaruan"):** Pemicu ganda (*foreground passive check* + `WorkManager` berkala), saluran notifikasi khusus `App updates`, dan deduplikasi versi agar notifikasi tidak muncul berulang.
-- **Catatan Rilis Markdown yang Lebih Rapi:** Tampilan catatan rilis terformat di dialog *Pembaruan tersedia* yang menyembunyikan blok teknis SHA-256 dari tampilan pengguna tanpa mengubah verifikasi hash SHA-256 di backend.
-- **Audit Lisensi Open-Source (100% Kompatibel MIT):** Pelengkapan inventaris lisensi di layar **Tentang** dan [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) (`yt-dlp`, CPython 3.14, QuickJS-NG, OpenSSL 3.5, SQLite, serta pustaka AndroidX/Media3).
+- **Collapsible Group Cards & Migrasi Room v11:** Unduhan multi-item (karosel IG/TikTok, multi-foto X, antrean massal, dan playlist) otomatis tergabung dalam 1 kartu grup rapi dengan aksi per grup (*Jeda Semua, Lanjutkan Semua, Coba Lagi Gagal, Hapus Grup*) dan kompatibel penuh dengan **Multi-Select**.
+- **Batch URL Queue & Impor `.txt`:** Antrekan banyak URL sekaligus per baris atau impor file `.txt` lewat Storage Access Framework (SAF) dengan pembersihan otomatis komentar (`#`), validasi URL, dan deduplikasi.
+- **YouTube Playlist Picker & 1-Klik Audio Only Native:** Dukungan *flat-playlist* cepat dengan pilihan video selektif dan preset kualitas, serta opsi 1-klik **Audio Only** format native (**M4A/Opus**) — tetap **100% MIT tanpa FFmpeg**.
+- **Download Scheduler (`WorkManager`) & Auto-Organize Subfolder:** Penjadwalan jam mulai/berhenti (termasuk lintas tengah malam) dengan syarat pintar (*khusus Wi-Fi*, *saat mengisi daya*, *baterai tidak lemah*), serta pengelompokan otomatis ke subfolder kategori (`Videos/`, `Photos/`, `Audio/`, dll.) dan subfolder per grup.
+- **Peningkatan Keandalan Engine Kotlin:** **Auto-Refresh Expired Link** (deteksi HTTP `401`/`403`/`410` + pembaruan tautan dengan validasi `Range`/`Content-Length` untuk melanjutkan tanpa mengulang dari 0%) dan **Dynamic Segment Splitting** (*work-stealing* agar thread yang selesai duluan membantu memecah segmen lambat).
 
 ---
 
 ## Fitur Utama
 
 - **Mesin Unduhan Multi-Koneksi Berkecepatan Tinggi**
-  - Mesin **Zero-Merge Direct Positional Write** dengan pembagian segmen dinamis (*work-stealing*) di banyak koneksi paralel, validasi integritas lanjutkan `ETag`/`Last-Modified`, jeda/lanjutkan otomatis, **Kategorisasi Otomatis**, **Unduh Massal**, dan **Multi-Select (Aksi Massal)**.
-  - Dilengkapi **DNS Pribadi (DoH)** dengan perlindungan SSRF, **Proxy & Header Kustom** (kredensial terenkripsi Android Keystore **AES-256-GCM**), pembatas kecepatan global, jadwal unduhan via WorkManager, mode khusus Wi-Fi, dan perlindungan baterai lemah.
+  - Mesin **Zero-Merge Direct Positional Write** dengan **Dynamic Segment Splitting** (*work-stealing* di banyak koneksi paralel), **Auto-Refresh Expired Link** beserta validasi integritas lanjutkan `Range`/`Content-Length`/`ETag`/`Last-Modified`, jeda/lanjutkan otomatis, **Kartu Grup Lipat (Collapsible Group Cards)**, **Batch URL Queue & Impor `.txt`**, **Auto-Organize Subfolder**, dan **Multi-Select (Aksi Massal)**.
+  - Dilengkapi **DNS Pribadi (DoH)** dengan perlindungan SSRF, **Proxy & Header Kustom** (kredensial terenkripsi Android Keystore **AES-256-GCM**), pembatas kecepatan global, **Download Scheduler (`WorkManager`)** (jendela mulai/berhenti dengan syarat *khusus Wi-Fi*, *mengisi daya*, dan *baterai tidak lemah*), mode khusus Wi-Fi, dan perlindungan baterai lemah.
   - Dukungan folder unduhan kustom **Storage Access Framework (SAF)** serta verifikasi checksum SHA-256/MD5 bawaan.
 - **Pengunduh Video, Foto & Karosel Bawaan (1.000+ Situs)**
-  - Didukung oleh **`yt-dlp`** dengan runtime Python & QuickJS-NG 16KB-aligned tertanam, *warm worker caching*, perutean tautan pintar (termasuk `pin.it`, `/share/r/`, dan `fb.watch`), pemilihan massal playlist, unduhan TikTok 1-klik (penyerahan sesi terpadu + *fallback* senyap otomatis), serta penggabungan video HD + audio MP4 secara lokal lewat `MediaMuxer`.
+  - Didukung oleh **`yt-dlp`** dengan runtime Python & QuickJS-NG 16KB-aligned tertanam, *warm worker caching*, perutean tautan pintar (termasuk `pin.it`, `/share/r/`, dan `fb.watch`), pemilih *flat-playlist* YouTube cepat dengan unduhan massal selektif, ekstraksi 1-klik **Audio Only** format native **M4A/Opus** (tanpa FFmpeg), unduhan TikTok 1-klik (penyerahan sesi terpadu + *fallback* senyap otomatis), serta penggabungan video HD + audio MP4 secara lokal lewat `MediaMuxer`.
   - Pemilih galeri multi-slide bawaan untuk slideshow **TikTok Photo Mode**, foto atau karosel campuran foto + video **Instagram**, Image Pin **Pinterest**, serta Photo Tweet **X (Twitter)**—lengkap dengan pilih massal, *fallback* resolusi asli, penamaan file bernomor, audio latar TikTok (MP3) opsional, UI ekstraktor adaptif Foto/Media/Video, dan pesan galat ramah pengguna.
 - **Pengunduh HLS, MPEG-DASH & Subtitel**
   - **In-Process Media3 Turbo Remux** untuk video streaming HLS (`.m3u8`) dan MPEG-DASH (`.mpd`) dengan pilihan kualitas, penggabungan trek video + audio ke MP4, dekripsi AES-128, *backoff* adaptif HTTP 429, dan *Smart Trim*.

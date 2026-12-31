@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +33,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
+import com.sdm.speeddownloadmanager.ui.ScheduleDownloadDialog
 import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
 import com.sdm.speeddownloadmanager.ui.readTextFromClipboard
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -66,8 +70,10 @@ import kotlinx.coroutines.withContext
 @Composable
 fun BatchImportSheet(
     defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
+    defaultWifiOnly: Boolean = false,
     onDismiss: () -> Unit,
-    onQueueDownloads: (urls: List<String>, threadCount: Int) -> Unit
+    onQueueDownloads: (urls: List<String>, threadCount: Int, groupTitle: String?) -> Unit,
+    onScheduleDownloads: ((urls: List<String>, threadCount: Int, groupTitle: String?, scheduleConfig: DownloadScheduleConfig) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -75,6 +81,9 @@ fun BatchImportSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var rawUrlsText by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+    var userEditedGroupName by remember { mutableStateOf(false) }
+    var showSchedulePicker by remember { mutableStateOf(false) }
     var threadCount by remember(defaultThreadCount) {
         mutableIntStateOf(
             defaultThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
@@ -107,6 +116,11 @@ fun BatchImportSheet(
                     textContent
                 } else {
                     "${rawUrlsText.trimEnd()}\n$textContent"
+                }
+                if (!userEditedGroupName && groupName.isBlank()) {
+                    BatchUrlParser.deriveGroupTitleFromFileName(fileName)?.let { derived ->
+                        groupName = derived
+                    }
                 }
                 statusIsError = false
                 statusNotice = resources.getString(
@@ -213,6 +227,9 @@ fun BatchImportSheet(
                     TextButton(
                         onClick = {
                             rawUrlsText = ""
+                            if (!userEditedGroupName) {
+                                groupName = ""
+                            }
                             statusNotice = null
                             statusIsError = false
                         }
@@ -248,10 +265,23 @@ fun BatchImportSheet(
                 },
                 label = { Text(stringResource(R.string.dialog_batch_urls_label)) },
                 placeholder = {
-                    Text("https://example.com/file1.zip\nhttps://example.com/file2.mp4")
+                    Text("# Comments start with #\nhttps://example.com/file1.zip\nhttps://example.com/file2.mp4")
                 },
                 minLines = 5,
                 maxLines = 9,
+                colors = SdmTheme.outlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = groupName,
+                onValueChange = {
+                    groupName = it
+                    userEditedGroupName = it.isNotBlank()
+                },
+                label = { Text(stringResource(R.string.batch_group_name_label)) },
+                placeholder = { Text(stringResource(R.string.batch_group_name_default)) },
+                singleLine = true,
                 colors = SdmTheme.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -274,10 +304,14 @@ fun BatchImportSheet(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = if (validCount > 0) {
-                            stringResource(R.string.batch_summary_valid, validCount)
-                        } else {
-                            stringResource(R.string.batch_summary_empty)
+                        text = when {
+                            validCount > 0 && parseResult.skippedCount > 0 -> stringResource(
+                                R.string.batch_summary_valid_with_skipped,
+                                validCount,
+                                parseResult.skippedCount
+                            )
+                            validCount > 0 -> stringResource(R.string.batch_summary_valid, validCount)
+                            else -> stringResource(R.string.batch_summary_empty)
                         },
                         style = MaterialTheme.typography.labelLarge.tabular(),
                         fontWeight = FontWeight.SemiBold,
@@ -288,11 +322,30 @@ fun BatchImportSheet(
                         }
                     )
 
-                    if (parseResult.duplicateCount > 0 || parseResult.invalidCount > 0) {
+                    if (parseResult.duplicateCount > 0 ||
+                        parseResult.invalidCount > 0 ||
+                        parseResult.extractorUrlCount > 0
+                    ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (parseResult.extractorUrlCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            R.string.batch_summary_extractor_links,
+                                            parseResult.extractorUrlCount
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                             if (parseResult.duplicateCount > 0) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -341,21 +394,35 @@ fun BatchImportSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.weight(1f)
+                    onClick = onDismiss
                 ) {
                     Text(stringResource(R.string.action_cancel))
+                }
+                if (onScheduleDownloads != null) {
+                    OutlinedButton(
+                        enabled = validCount > 0,
+                        onClick = { showSchedulePicker = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.action_schedule))
+                    }
                 }
                 Button(
                     enabled = validCount > 0,
                     onClick = {
-                        onQueueDownloads(parseResult.validUrls, threadCount)
+                        val trimmedGroup = groupName.trim().takeIf { it.isNotEmpty() }
+                        onQueueDownloads(parseResult.validUrls, threadCount, trimmedGroup)
                     },
-                    modifier = Modifier.weight(2f)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text(
                         text = if (validCount > 0) {
@@ -367,6 +434,20 @@ fun BatchImportSheet(
                 }
             }
         }
+    }
+
+    if (showSchedulePicker && onScheduleDownloads != null) {
+        ScheduleDownloadDialog(
+            activeScheduledTimeMs = null,
+            wifiOnly = defaultWifiOnly,
+            onDismiss = { showSchedulePicker = false },
+            showCancelButton = false,
+            onConfirmScheduleConfig = { config ->
+                showSchedulePicker = false
+                val trimmedGroup = groupName.trim().takeIf { it.isNotEmpty() }
+                onScheduleDownloads(parseResult.validUrls, threadCount, trimmedGroup, config)
+            }
+        )
     }
 }
 

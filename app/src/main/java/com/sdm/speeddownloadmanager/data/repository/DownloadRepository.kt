@@ -45,6 +45,9 @@ class DownloadRepository(
     suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity> =
         downloadDao.getTasksByStatuses(statuses)
 
+    suspend fun getTasksByGroupId(groupId: String): List<DownloadTaskEntity> =
+        downloadDao.getTasksByGroupId(groupId)
+
     suspend fun getChunks(taskId: Long): List<DownloadChunkEntity> = downloadDao.getChunksForTask(taskId)
 
     suspend fun getHlsSegments(taskId: Long): List<HlsSegmentEntity> =
@@ -71,7 +74,13 @@ class DownloadRepository(
         remoteZipMethod: Int? = null,
         remoteZipCrc32: Long? = null,
         category: String? = null,
-        targetSubdir: String? = null
+        targetSubdir: String? = null,
+        groupId: String? = null,
+        groupTitle: String? = null,
+        queueOrder: Int = 0,
+        scheduledAt: Long? = null,
+        scheduleEndAt: Long? = null,
+        scheduleConstraints: Int = 0
     ): Long {
         val cleanUrl = url.trim()
         val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
@@ -187,9 +196,59 @@ class DownloadRepository(
             remoteZipCompressedSize = remoteZipCompressedSize,
             remoteZipUncompressedSize = remoteZipUncompressedSize,
             remoteZipMethod = remoteZipMethod,
-            remoteZipCrc32 = remoteZipCrc32
+            remoteZipCrc32 = remoteZipCrc32,
+            groupId = groupId?.trim()?.takeIf { it.isNotEmpty() },
+            groupTitle = groupTitle?.trim()?.takeIf { it.isNotEmpty() },
+            queueOrder = queueOrder,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
         )
         return downloadDao.insertTask(entity)
+    }
+
+    suspend fun updateTaskSchedule(
+        taskId: Long,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int
+    ) {
+        downloadDao.updateTaskSchedule(
+            taskId = taskId,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
+        )
+    }
+
+    suspend fun updateGroupSchedule(
+        groupId: String,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int
+    ): Int {
+        return downloadDao.updateGroupSchedule(
+            groupId = groupId,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints
+        )
+    }
+
+    suspend fun clearTaskSchedule(taskId: Long) {
+        downloadDao.clearTaskSchedule(taskId)
+    }
+
+    suspend fun clearGroupSchedule(groupId: String): Int {
+        return downloadDao.clearGroupSchedule(groupId)
+    }
+
+    suspend fun getScheduledTasksDue(nowMs: Long): List<DownloadTaskEntity> {
+        return downloadDao.getScheduledTasksDue(nowMs)
+    }
+
+    suspend fun getActiveTasksWithExpiredWindow(nowMs: Long): List<DownloadTaskEntity> {
+        return downloadDao.getActiveTasksWithExpiredWindow(nowMs)
     }
 
     suspend fun updateTaskMetadata(
@@ -371,6 +430,38 @@ class DownloadRepository(
             newUrl = trimmedUrl,
             newStatus = nextStatus
         )
+    }
+
+    /**
+     * Safely resets partial progress (chunks, HLS segments, temp staging file) and swaps in
+     * [newUrl] when the user explicitly confirms restarting from 0% after a probe mismatch.
+     */
+    suspend fun restartTaskWithNewUrl(taskId: Long, newUrl: String) {
+        val task = downloadDao.getTaskById(taskId) ?: return
+        val trimmedUrl = newUrl.trim()
+        val nextStatus = if (task.status == DownloadStatus.COMPLETED) {
+            DownloadStatus.COMPLETED
+        } else {
+            DownloadStatus.PAUSED
+        }
+        downloadDao.deleteChunksForTask(taskId)
+        downloadDao.deleteHlsSegmentsForTask(taskId)
+        task.tempFilePath?.takeIf { it.isNotBlank() }?.let { path ->
+            runCatching {
+                val file = java.io.File(path)
+                if (file.isDirectory) {
+                    file.deleteRecursively()
+                } else if (file.exists()) {
+                    file.delete()
+                }
+            }
+        }
+        downloadDao.resetTaskForNewUrl(
+            taskId = taskId,
+            newUrl = trimmedUrl,
+            newStatus = nextStatus
+        )
+        clearRuntimeMetrics(taskId)
     }
 
     suspend fun refreshTaskUrlAndSession(

@@ -731,6 +731,30 @@
     <string name="msg_share_permission_denied">Permission denied while preparing files to share</string>
     <string name="msg_share_files_failed">Unable to share selected files</string>
 
+    <!-- Collapsible Download Groups (v1.4.0 Phase 1) -->
+    <plurals name="group_item_count_plural">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="group_status_completed_ratio">%1$d/%2$d completed</string>
+    <string name="group_status_active_count">%1$d active</string>
+    <string name="group_status_failed_count">%1$d failed</string>
+    <string name="group_status_paused_count">%1$d paused</string>
+    <string name="cd_expand_group">Expand group</string>
+    <string name="cd_collapse_group">Collapse group</string>
+    <string name="cd_group_more_actions">Group actions</string>
+    <string name="action_group_pause_all">Pause all</string>
+    <string name="action_group_resume_all">Resume all</string>
+    <string name="action_group_retry_failed">Retry failed</string>
+    <string name="action_group_select_all">Select group</string>
+    <string name="action_group_delete">Delete group</string>
+    <plurals name="dialog_delete_group_title_plural">
+        <item quantity="one">Delete group (%1$d item)?</item>
+        <item quantity="other">Delete group (%1$d items)?</item>
+    </plurals>
+    <string name="dialog_delete_group_body">All downloads in \"%1$s\" will be removed from the list. Active downloads will be stopped and temporary files cleared. Completed files remain safe in Downloads.</string>
+    <string name="dialog_delete_group_body_with_files">All downloads in \"%1$s\" will be removed from the list, active downloads will be stopped, and completed files will be permanently deleted from storage.</string>
+
     <string name="telemetry_active_only">%1$d active</string>
     <string name="telemetry_active_and_queued">%1$d active • %2$d queued</string>
     <string name="telemetry_queued_only">%1$d queued</string>
@@ -1277,4 +1301,73 @@
     <string name="settings_extractor_uninstalled_snackbar">Video Downloader removed</string>
     <string name="settings_extractor_error_snackbar">Video Downloader error: %1$s</string>
     <string name="settings_extractor_abi_unsupported">Unavailable on this device (requires a 64-bit device)</string>
+
+    <!-- v1.4.0 Phase 2: Batch URL Queue, YouTube Playlist Picker & Native Audio Only -->
+    <string name="dialog_add_batch_queue_title">Batch Queue &amp; Import .txt</string>
+    <string name="dialog_add_batch_queue_subtitle">Paste multiple URLs or import a .txt list into one group</string>
+    <string name="batch_group_name_label">Group name (optional)</string>
+    <string name="batch_group_name_default">Batch Queue</string>
+    <string name="batch_summary_valid_with_skipped">%1$d valid URLs · %2$d duplicates/invalid skipped</string>
+    <string name="batch_summary_extractor_links">%1$d media platform link(s) auto-extracted</string>
+
+    <string name="extractor_playlist_scope_title">YouTube playlist detected</string>
+    <string name="extractor_playlist_scope_desc">This video link also belongs to a playlist. Choose what to download.</string>
+    <string name="extractor_playlist_scope_desc_mix">This video link includes a YouTube Mix playlist parameter. Choose what to download.</string>
+    <string name="extractor_playlist_scope_single_video">This video only</string>
+    <string name="extractor_playlist_scope_full_playlist">Open full Playlist</string>
+    <string name="extractor_playlist_scope_switch_full">Part of a playlist • Open full Playlist</string>
+    <string name="extractor_playlist_cap_reached">Showing up to %1$d playlist items for smooth performance.</string>
+
+    <string name="extractor_quick_audio_only_title">Audio Only (1-tap)</string>
+    <string name="extractor_quick_audio_only_cta">Download</string>
+    <string name="extractor_quality_audio_only_native">Audio Only (M4A / Opus)</string>
+
+    <!-- v1.4.0 Phase 3: Download Scheduler & Smart Rules + Auto-Organize Subfolders -->
+    <string name="action_schedule">Schedule</string>
+    <string name="action_schedule_item">Schedule download</string>
+    <string name="action_edit_schedule">Edit schedule</string>
+    <string name="action_group_schedule">Schedule group</string>
+    <string name="action_start_now">Start now</string>
+
+    <string name="card_scheduled_at">Scheduled · %1$s</string>
+    <string name="card_scheduled_window">Scheduled · %1$s – %2$s</string>
+    <string name="schedule_detail_hint">Starts automatically when scheduled time &amp; rules match</string>
+
+    <string name="dialog_add_schedule_title">Schedule download (optional)</string>
+    <string name="dialog_add_schedule_selected_title">Scheduled download</string>
+    <string name="dialog_add_schedule_subtitle">Start later on Wi‑Fi, charging, or within a time window</string>
+
+    <string name="dialog_schedule_start_label">Start time</string>
+    <string name="schedule_preset_tonight_midnight">Tonight 00:00</string>
+    <string name="schedule_preset_in_one_hour">In 1 hour</string>
+    <string name="schedule_preset_custom">Custom</string>
+    <string name="schedule_preview_start">Starts: %1$s</string>
+    <string name="schedule_preview_stop_same_day">Auto-pause at %1$s (same day)</string>
+    <string name="schedule_preview_stop_next_day">Auto-pause at %1$s (next day)</string>
+
+    <string name="dialog_schedule_stop_window_title">Auto-pause stop window</string>
+    <string name="dialog_schedule_stop_window_desc">Automatically pause active downloads after a set time (e.g. 06:00)</string>
+    <string name="dialog_schedule_rules_title">Smart rules</string>
+    <string name="schedule_rule_wifi_only">Wi‑Fi only</string>
+    <string name="schedule_rule_charging_only">Only while charging</string>
+    <string name="schedule_rule_battery_not_low">Pause on low battery</string>
+
+    <string name="settings_auto_organize_section_title">Auto-Organize Files</string>
+    <string name="settings_auto_organize_by_type_title">Organize by file type</string>
+    <string name="settings_auto_organize_by_type_desc">Sort completed files into Videos/, Photos/, Audio/, Documents/, Archives/, and Others/</string>
+    <string name="settings_auto_organize_by_group_title">Group subfolder</string>
+    <string name="settings_auto_organize_by_group_desc">Create a subfolder using the group name for carousels, YouTube playlists, and batch queues</string>
+    <string name="settings_auto_organize_preview">Example path: %1$s</string>
+
+    <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
+    <string name="error_refresh_url_unsafe">Please enter a valid public http:// or https:// download URL.</string>
+    <string name="error_refresh_probe_http">New link could not be verified (HTTP %1$d). Check or copy a fresh download link.</string>
+    <string name="error_refresh_probe_failed">Could not reach the new link to verify resume compatibility. Check your connection and try again.</string>
+    <string name="msg_link_restarted_resuming">Link updated — restarting download from 0%</string>
+    <string name="dialog_refresh_open_source_browser">Open source page in Speed Browser</string>
+    <string name="dialog_refresh_verifying">Verifying…</string>
+    <string name="dialog_refresh_incompatible_title">Cannot safely resume existing progress</string>
+    <string name="dialog_refresh_size_mismatch_body">The new link has a different file size (%2$s vs previous %1$s). Resuming would corrupt the file. Restart from 0%% instead?</string>
+    <string name="dialog_refresh_range_unsupported_body">The new server does not support resumable range downloads. Restart from 0%% instead?</string>
+    <string name="action_restart_from_zero">Restart from 0%</string>
 </resources>

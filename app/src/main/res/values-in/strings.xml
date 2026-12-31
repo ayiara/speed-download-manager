@@ -724,6 +724,28 @@
     <string name="msg_share_permission_denied">Izin ditolak saat menyiapkan file untuk dibagikan</string>
     <string name="msg_share_files_failed">Gagal membagikan file terpilih</string>
 
+    <!-- Collapsible Download Groups (v1.4.0 Phase 1) -->
+    <plurals name="group_item_count_plural">
+        <item quantity="other">%1$d item</item>
+    </plurals>
+    <string name="group_status_completed_ratio">%1$d/%2$d selesai</string>
+    <string name="group_status_active_count">%1$d aktif</string>
+    <string name="group_status_failed_count">%1$d gagal</string>
+    <string name="group_status_paused_count">%1$d dijeda</string>
+    <string name="cd_expand_group">Buka grup</string>
+    <string name="cd_collapse_group">Tutup grup</string>
+    <string name="cd_group_more_actions">Aksi grup</string>
+    <string name="action_group_pause_all">Jeda semua</string>
+    <string name="action_group_resume_all">Lanjutkan semua</string>
+    <string name="action_group_retry_failed">Coba lagi yang gagal</string>
+    <string name="action_group_select_all">Pilih grup</string>
+    <string name="action_group_delete">Hapus grup</string>
+    <plurals name="dialog_delete_group_title_plural">
+        <item quantity="other">Hapus grup (%1$d item)?</item>
+    </plurals>
+    <string name="dialog_delete_group_body">Semua unduhan di \"%1$s\" akan dihapus dari daftar. Unduhan aktif akan dihentikan dan file sementara dibersihkan. File selesai tetap aman di Downloads.</string>
+    <string name="dialog_delete_group_body_with_files">Semua unduhan di \"%1$s\" akan dihapus dari daftar, unduhan aktif akan dihentikan, dan file selesai akan dihapus permanen dari penyimpanan.</string>
+
     <string name="telemetry_active_only">%1$d aktif</string>
     <string name="telemetry_active_and_queued">%1$d aktif • %2$d antre</string>
     <string name="telemetry_queued_only">%1$d dalam antrean</string>
@@ -1270,4 +1292,73 @@
     <string name="settings_extractor_uninstalled_snackbar">Pengunduh Video dihapus</string>
     <string name="settings_extractor_error_snackbar">Gagal memproses Pengunduh Video: %1$s</string>
     <string name="settings_extractor_abi_unsupported">Tidak tersedia di perangkat ini (memerlukan perangkat 64-bit)</string>
+
+    <!-- v1.4.0 Phase 2: Batch URL Queue, YouTube Playlist Picker & Native Audio Only -->
+    <string name="dialog_add_batch_queue_title">Antrean Batch &amp; Impor .txt</string>
+    <string name="dialog_add_batch_queue_subtitle">Tempel banyak URL atau impor daftar .txt ke dalam satu grup</string>
+    <string name="batch_group_name_label">Nama grup (opsional)</string>
+    <string name="batch_group_name_default">Batch Queue</string>
+    <string name="batch_summary_valid_with_skipped">%1$d URL valid · %2$d duplikat/tidak valid dilewati</string>
+    <string name="batch_summary_extractor_links">%1$d tautan platform media diekstrak otomatis</string>
+
+    <string name="extractor_playlist_scope_title">Playlist YouTube terdeteksi</string>
+    <string name="extractor_playlist_scope_desc">Tautan video ini terhubung ke sebuah playlist. Pilih yang ingin diunduh.</string>
+    <string name="extractor_playlist_scope_desc_mix">Tautan video ini memuat parameter playlist Mix YouTube. Pilih yang ingin diunduh.</string>
+    <string name="extractor_playlist_scope_single_video">Video ini saja</string>
+    <string name="extractor_playlist_scope_full_playlist">Buka seluruh Playlist</string>
+    <string name="extractor_playlist_scope_switch_full">Bagian dari playlist • Buka seluruh Playlist</string>
+    <string name="extractor_playlist_cap_reached">Menampilkan hingga %1$d item playlist agar performa tetap ringan.</string>
+
+    <string name="extractor_quick_audio_only_title">Audio Saja (1 klik)</string>
+    <string name="extractor_quick_audio_only_cta">Unduh</string>
+    <string name="extractor_quality_audio_only_native">Audio Saja (M4A / Opus)</string>
+
+    <!-- v1.4.0 Phase 3: Download Scheduler & Smart Rules + Auto-Organize Subfolders -->
+    <string name="action_schedule">Jadwalkan</string>
+    <string name="action_schedule_item">Jadwalkan unduhan</string>
+    <string name="action_edit_schedule">Ubah jadwal</string>
+    <string name="action_group_schedule">Jadwalkan grup</string>
+    <string name="action_start_now">Mulai sekarang</string>
+
+    <string name="card_scheduled_at">Terjadwal · %1$s</string>
+    <string name="card_scheduled_window">Terjadwal · %1$s – %2$s</string>
+    <string name="schedule_detail_hint">Dimulai otomatis saat waktu &amp; syarat jadwal terpenuhi</string>
+
+    <string name="dialog_add_schedule_title">Jadwalkan unduhan (opsional)</string>
+    <string name="dialog_add_schedule_selected_title">Unduhan terjadwal</string>
+    <string name="dialog_add_schedule_subtitle">Mulai nanti saat Wi‑Fi, mengisi daya, atau dalam rentang waktu</string>
+
+    <string name="dialog_schedule_start_label">Waktu mulai</string>
+    <string name="schedule_preset_tonight_midnight">Malam ini 00:00</string>
+    <string name="schedule_preset_in_one_hour">Dalam 1 jam</string>
+    <string name="schedule_preset_custom">Kustom</string>
+    <string name="schedule_preview_start">Mulai: %1$s</string>
+    <string name="schedule_preview_stop_same_day">Jeda otomatis pukul %1$s (hari ini)</string>
+    <string name="schedule_preview_stop_next_day">Jeda otomatis pukul %1$s (esok hari)</string>
+
+    <string name="dialog_schedule_stop_window_title">Batas waktu berhenti otomatis</string>
+    <string name="dialog_schedule_stop_window_desc">Jeda unduhan aktif otomatis setelah jam tertentu (mis. 06:00)</string>
+    <string name="dialog_schedule_rules_title">Syarat pintar</string>
+    <string name="schedule_rule_wifi_only">Hanya Wi‑Fi</string>
+    <string name="schedule_rule_charging_only">Hanya saat mengisi daya</string>
+    <string name="schedule_rule_battery_not_low">Jeda saat baterai rendah</string>
+
+    <string name="settings_auto_organize_section_title">Atur Folder Otomatis</string>
+    <string name="settings_auto_organize_by_type_title">Kelompokkan berdasarkan jenis file</string>
+    <string name="settings_auto_organize_by_type_desc">Simpan file selesai ke Videos/, Photos/, Audio/, Documents/, Archives/, dan Others/</string>
+    <string name="settings_auto_organize_by_group_title">Subfolder grup</string>
+    <string name="settings_auto_organize_by_group_desc">Buat subfolder dari nama grup untuk carousel, playlist YouTube, dan antrean batch</string>
+    <string name="settings_auto_organize_preview">Contoh lokasi: %1$s</string>
+
+    <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
+    <string name="error_refresh_url_unsafe">Masukkan URL unduhan http:// atau https:// publik yang valid.</string>
+    <string name="error_refresh_probe_http">Tautan baru tidak dapat diverifikasi (HTTP %1$d). Periksa atau salin tautan unduhan yang baru.</string>
+    <string name="error_refresh_probe_failed">Tidak dapat menjangkau tautan baru untuk memverifikasi lanjutkan unduhan. Periksa koneksi Anda lalu coba lagi.</string>
+    <string name="msg_link_restarted_resuming">Tautan diperbarui — memulai ulang unduhan dari 0%</string>
+    <string name="dialog_refresh_open_source_browser">Buka halaman sumber di Speed Browser</string>
+    <string name="dialog_refresh_verifying">Memverifikasi…</string>
+    <string name="dialog_refresh_incompatible_title">Progres sebelumnya tidak dapat dilanjutkan dengan aman</string>
+    <string name="dialog_refresh_size_mismatch_body">Ukuran file pada tautan baru berbeda (%2$s dibanding sebelumnya %1$s). Melanjutkan berisiko merusak file. Mulai ulang dari 0%%?</string>
+    <string name="dialog_refresh_range_unsupported_body">Server baru tidak mendukung fitur lanjutkan (Range). Mulai ulang unduhan dari 0%%?</string>
+    <string name="action_restart_from_zero">Mulai ulang dari 0%</string>
 </resources>

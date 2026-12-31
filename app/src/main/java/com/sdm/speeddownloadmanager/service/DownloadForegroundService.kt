@@ -1193,8 +1193,7 @@ class DownloadForegroundService : Service() {
             AppLog.d(DEBUG_TAG, "Auto-refresh skipped for task #$taskId: already attempted")
             return false
         }
-        val rawMessage = error.message.orEmpty()
-        if (!isExpiredLinkError(rawMessage)) {
+        if (!com.sdm.speeddownloadmanager.engine.ExpiredLinkDetector.isExpiredError(error)) {
             AppLog.d(DEBUG_TAG, "Auto-refresh skipped for task #$taskId: not an expired-link error")
             return false
         }
@@ -1214,17 +1213,6 @@ class DownloadForegroundService : Service() {
             AppLog.d(DEBUG_TAG, "Auto-refresh succeeded for task #$taskId")
         }
         return refreshed.isSuccess
-    }
-
-    private fun isExpiredLinkError(message: String): Boolean {
-        if (message.isBlank()) return false
-        val lower = message.lowercase()
-        return lower.contains("401") ||
-            lower.contains("403") ||
-            lower.contains("410") ||
-            lower.contains("link expired") ||
-            lower.contains("access denied") ||
-            lower.contains("kedaluwarsa")
     }
 
     private fun hasWaitingTasks(): Boolean =

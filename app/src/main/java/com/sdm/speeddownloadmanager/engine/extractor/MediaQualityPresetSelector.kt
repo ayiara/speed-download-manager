@@ -197,6 +197,13 @@ object MediaQualityPresetSelector {
         return result
     }
 
+    /**
+     * Returns `true` when [video] exposes at least one dedicated native audio-only stream
+     * (e.g. M4A/AAC, Opus/WebM, MP3) that can be downloaded directly without FFmpeg.
+     */
+    fun hasNativeAudioOnlyStream(video: ExtractedVideo): Boolean =
+        video.formats.any { it.isAudioOnly }
+
     private fun selectAudioOnly(
         video: ExtractedVideo,
         pool: List<ExtractedFormat>,
@@ -514,14 +521,16 @@ object MediaQualityPresetSelector {
 
     private fun audioOnlyPreferenceScore(fmt: ExtractedFormat, apiLevel: Int): Int {
         val mime = mapAudioCodecToMime(fmt.acodec, fmt.ext) ?: return 0
-        val remuxable = NativeMp4Muxer.selectSingleTrackContainerFormat(mime, apiLevel) != null
-        return when {
-            mime == MIME_AAC && remuxable -> 400
-            mime == MIME_OPUS && remuxable -> 300
-            mime == MIME_MP3 && remuxable -> 250
-            mime == MIME_VORBIS && remuxable -> 200
-            remuxable -> 150
-            else -> 50
+        val extLower = fmt.ext.trim().lowercase(Locale.ROOT)
+        val remuxBonus = if (NativeMp4Muxer.selectSingleTrackContainerFormat(mime, apiLevel) != null) 10 else 0
+        return when (mime) {
+            // M4A / AAC prioritized for universal Android media player compatibility
+            MIME_AAC -> 450 + (if (extLower == "m4a") 20 else 0) + remuxBonus
+            // Native Opus / WebM fallback when M4A is unavailable
+            MIME_OPUS -> 350 + (if (extLower == "opus") 20 else if (extLower == "webm") 10 else 0) + remuxBonus
+            MIME_MP3 -> 250 + remuxBonus
+            MIME_VORBIS -> 200 + remuxBonus
+            else -> 100 + remuxBonus
         }
     }
 
@@ -549,12 +558,16 @@ object MediaQualityPresetSelector {
         else -> 0
     }
 
-    private fun resolveAudioExtension(fmt: ExtractedFormat, mime: String?): String = when {
-        mime == MIME_AAC -> "m4a"
-        mime == MIME_OPUS -> if (fmt.ext == "opus") "opus" else "webm"
-        mime == MIME_MP3 -> "mp3"
-        fmt.ext.isNotBlank() -> fmt.ext
-        else -> "m4a"
+    private fun resolveAudioExtension(fmt: ExtractedFormat, mime: String?): String {
+        val extLower = fmt.ext.trim().lowercase(Locale.ROOT)
+        return when {
+            mime == MIME_AAC -> "m4a"
+            mime == MIME_OPUS -> if (extLower == "opus") "opus" else "webm"
+            mime == MIME_MP3 -> "mp3"
+            mime == MIME_VORBIS -> if (extLower == "ogg") "ogg" else "webm"
+            extLower.isNotBlank() -> extLower
+            else -> "m4a"
+        }
     }
 
     internal fun mapVideoCodecToMime(vcodec: String, ext: String): String? {

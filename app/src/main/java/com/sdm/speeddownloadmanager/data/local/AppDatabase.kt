@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BookmarkEntity::class,
         BrowserHistoryEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -148,6 +148,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN groupId TEXT")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN groupTitle TEXT")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN queueOrder INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN scheduledAt INTEGER")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN scheduleEndAt INTEGER")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN scheduleConstraints INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_download_tasks_groupId` ON `download_tasks` (`groupId`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -180,7 +194,8 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_6_7,
                             MIGRATION_7_8,
                             MIGRATION_8_9,
-                            MIGRATION_9_10
+                            MIGRATION_9_10,
+                            MIGRATION_10_11
                         )
                         .build()
                         .also {

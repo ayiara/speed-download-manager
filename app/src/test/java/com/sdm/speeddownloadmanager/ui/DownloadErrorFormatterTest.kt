@@ -70,26 +70,27 @@ class DownloadErrorFormatterTest {
     }
 
     @Test
-    fun http401And403AndExpiredLink_mapsToAuthOrExpired() {
+    fun http401And403And410AndExpiredLink_mapsToAuthOrExpired() {
         val samples = listOf(
             "Server returned HTTP 403 Forbidden",
             "Playlist HLS tidak dapat diakses (HTTP 401). Tautan mungkin kedaluwarsa.",
+            "Segment #3 failed (HTTP 410)",
+            "HTTP 410 Gone",
             "Download link expired for signed asset"
         )
         for (raw in samples) {
             val formatted = DownloadErrorFormatter.format(enContext, raw)
-            assertEquals(DownloadErrorCategory.AUTH_OR_EXPIRED, formatted.category)
+            assertEquals("Expected AUTH_OR_EXPIRED for: $raw", DownloadErrorCategory.AUTH_OR_EXPIRED, formatted.category)
             assertTrue(formatted.userMessage.contains("Refresh link", ignoreCase = true))
         }
 
-        val idMsg = DownloadErrorFormatter.formatUserMessage(idContext, "HTTP 403")
+        val idMsg = DownloadErrorFormatter.formatUserMessage(idContext, "HTTP 410")
         assertTrue(idMsg.contains("Perbarui tautan", ignoreCase = true))
     }
 
     @Test
-    fun http404And410_mapsToNotFound() {
+    fun http404_mapsToNotFound() {
         assertEquals(DownloadErrorCategory.NOT_FOUND, DownloadErrorFormatter.classify("HTTP 404 Not Found"))
-        assertEquals(DownloadErrorCategory.NOT_FOUND, DownloadErrorFormatter.classify("Segment #3 failed (HTTP 410)"))
 
         val msg = DownloadErrorFormatter.formatUserMessage(enContext, "HTTP 404")
         assertTrue(msg.contains("not found", ignoreCase = true))

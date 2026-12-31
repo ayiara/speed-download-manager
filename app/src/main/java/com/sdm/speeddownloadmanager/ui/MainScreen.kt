@@ -133,14 +133,17 @@ private data class MainDialogsState(
     val prefilledAddRequest: PrefilledDownloadRequest? = null,
     val defaultThreadCount: Int = 4,
     val autoCategorizeEnabled: Boolean = true,
+    val autoOrganizeByFileType: Boolean = false,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
+    val scheduleDialogTarget: ScheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
     val scheduledStartTimeMs: Long? = null,
     val wifiOnly: Boolean = false,
     val hlsDialogState: HlsDialogState? = null,
     val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
-    val refreshUrlTarget: DownloadItemUiModel? = null
+    val refreshUrlTarget: DownloadItemUiModel? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState()
 )
 
 @Composable
@@ -547,6 +550,12 @@ fun MainScreen(
             }
         }
 
+        val extractorWifiOnly by remember(downloadViewModel) {
+            downloadViewModel.uiState
+                .map { it.wifiOnly }
+                .distinctUntilChanged()
+        }.collectAsStateWithLifecycle(initialValue = false)
+
         VideoExtractorSheet(
             uiState = extractorUiState,
             thumbnailClient = thumbnailClient,
@@ -577,7 +586,15 @@ fun MainScreen(
             },
             onDownloadGalleryAudio = {
                 videoExtractorViewModel.downloadGalleryBackgroundAudio(startImmediately = true)
-            }
+            },
+            onChooseSingleVideoFromPlaylist = videoExtractorViewModel::chooseSingleVideoFromPlaylistUrl,
+            onChooseFullPlaylist = videoExtractorViewModel::chooseFullPlaylistFromUrl,
+            onDownloadAudioOnlyNow = {
+                videoExtractorViewModel.downloadAudioOnlyNow(startImmediately = true)
+            },
+            wifiOnlyDefault = extractorWifiOnly,
+            onScheduleSingleVideo = videoExtractorViewModel::scheduleSingleVideo,
+            onScheduleSelectedPlaylist = videoExtractorViewModel::scheduleSelectedPlaylistItems
         )
     }
 }
@@ -945,14 +962,17 @@ private fun MainDialogsHost(
                     prefilledAddRequest = state.prefilledAddRequest,
                     defaultThreadCount = state.defaultThreadCount,
                     autoCategorizeEnabled = state.autoCategorizeFolders,
+                    autoOrganizeByFileType = state.autoOrganizeByFileType,
                     isBatchDialogVisible = state.isBatchDialogVisible,
                     isScheduleDialogVisible = state.isScheduleDialogVisible,
+                    scheduleDialogTarget = state.scheduleDialogTarget,
                     scheduledStartTimeMs = state.scheduledStartTimeMs,
                     wifiOnly = state.wifiOnly,
                     hlsDialogState = state.hlsDialogState,
                     dashDialogState = state.dashDialogState,
                     zipPeekState = state.zipPeekState,
-                    refreshUrlTarget = state.refreshUrlTarget
+                    refreshUrlTarget = state.refreshUrlTarget,
+                    refreshUrlDialogState = state.refreshUrlDialogState
                 )
             }
             .distinctUntilChanged()
@@ -964,35 +984,72 @@ private fun MainDialogsHost(
             prefilledRequest = dialogsState.prefilledAddRequest,
             defaultThreadCount = dialogsState.defaultThreadCount,
             autoCategorizeEnabled = dialogsState.autoCategorizeEnabled,
+            autoOrganizeByFileType = dialogsState.autoOrganizeByFileType,
             onDismiss = downloadViewModel::closeAddDialog,
             onConfirm = downloadViewModel::addDownload,
             onPeekZip = downloadViewModel::peekZipArchive,
             onOpenVideoExtractor = onOpenVideoExtractor,
-            onOpenInSpeedBrowser = onOpenInSpeedBrowser
+            onOpenInSpeedBrowser = onOpenInSpeedBrowser,
+            onOpenBatchQueue = {
+                downloadViewModel.closeAddDialog()
+                downloadViewModel.openBatchDialog()
+            },
+            defaultWifiOnly = dialogsState.wifiOnly,
+            onScheduleConfirm = downloadViewModel::addScheduledDownload
         )
     }
 
     if (dialogsState.isBatchDialogVisible) {
         BatchImportSheet(
             defaultThreadCount = dialogsState.defaultThreadCount,
+            defaultWifiOnly = dialogsState.wifiOnly,
             onDismiss = downloadViewModel::closeBatchDialog,
-            onQueueDownloads = { urls, threads ->
+            onQueueDownloads = { urls, threads, groupTitle ->
                 downloadViewModel.addBatchDownloads(
                     urls = urls,
                     threadCount = threads,
-                    startImmediately = true
+                    startImmediately = true,
+                    groupTitle = groupTitle
+                )
+            },
+            onScheduleDownloads = { urls, threads, groupTitle, scheduleConfig ->
+                downloadViewModel.addBatchDownloads(
+                    urls = urls,
+                    threadCount = threads,
+                    startImmediately = false,
+                    groupTitle = groupTitle,
+                    scheduleConfig = scheduleConfig
                 )
             }
         )
     }
 
     if (dialogsState.isScheduleDialogVisible) {
+        val target = dialogsState.scheduleDialogTarget
+        val activeStartMs = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> dialogsState.scheduledStartTimeMs
+            is ScheduleDialogTarget.SingleTask -> target.scheduledAt
+            is ScheduleDialogTarget.Group -> target.scheduledAt
+        }
+        val activeEndMs = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> null
+            is ScheduleDialogTarget.SingleTask -> target.scheduleEndAt
+            is ScheduleDialogTarget.Group -> target.scheduleEndAt
+        }
+        val activeConstraints = when (target) {
+            ScheduleDialogTarget.GlobalQueue -> 0
+            is ScheduleDialogTarget.SingleTask -> target.scheduleConstraints
+            is ScheduleDialogTarget.Group -> target.scheduleConstraints
+        }
         ScheduleDownloadDialog(
-            activeScheduledTimeMs = dialogsState.scheduledStartTimeMs,
+            activeScheduledTimeMs = activeStartMs,
             wifiOnly = dialogsState.wifiOnly,
+            initialEndAtMs = activeEndMs,
+            initialConstraintsMask = activeConstraints,
             onDismiss = downloadViewModel::closeScheduleDialog,
             onConfirmSchedule = downloadViewModel::scheduleDownloads,
-            onCancelSchedule = downloadViewModel::cancelScheduledDownloads
+            onCancelSchedule = downloadViewModel::cancelScheduledDownloads,
+            onConfirmScheduleConfig = downloadViewModel::confirmScheduleWithConfig
         )
     }
 
@@ -1025,7 +1082,11 @@ private fun MainDialogsHost(
             target = target,
             onDismiss = downloadViewModel::closeRefreshUrlDialog,
             onConfirm = downloadViewModel::refreshUrl,
-            onSmartReAuth = { item -> downloadViewModel.startSmartReAuth(item.id) }
+            onSmartReAuth = { item -> downloadViewModel.startSmartReAuth(item.id) },
+            dialogState = dialogsState.refreshUrlDialogState,
+            onConfirmRestartFromZero = downloadViewModel::confirmRestartWithNewUrl,
+            onClearFeedback = downloadViewModel::clearRefreshUrlFeedback,
+            onOpenInSpeedBrowser = onOpenInSpeedBrowser
         )
     }
 }

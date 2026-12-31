@@ -16,6 +16,7 @@ import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
@@ -23,6 +24,8 @@ import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashTrackSelection
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
+import com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset
+import com.sdm.speeddownloadmanager.engine.extractor.PairedStreamTaskDescriptor
 import com.sdm.speeddownloadmanager.engine.extractor.TikTokMediaCandidate
 import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.engine.hls.HlsEncryptionMethod
@@ -35,6 +38,8 @@ import com.sdm.speeddownloadmanager.engine.zip.ZipPeekException
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.BatchUrlParser
+import com.sdm.speeddownloadmanager.util.BatchUrlRouteKind
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -134,6 +139,22 @@ data class SmartReAuthTarget(
 )
 
 @Immutable
+data class RefreshUrlWarning(
+    val candidateUrl: String,
+    val autoResume: Boolean,
+    val reason: com.sdm.speeddownloadmanager.engine.RefreshIncompatibleReason,
+    val previousTotalBytes: Long,
+    val probedContentLength: Long
+)
+
+@Immutable
+data class RefreshUrlDialogState(
+    val isProbing: Boolean = false,
+    val warning: RefreshUrlWarning? = null,
+    val errorMessage: String? = null
+)
+
+@Immutable
 data class DownloadItemUiModel(
     val id: Long,
     val url: String,
@@ -158,6 +179,7 @@ data class DownloadItemUiModel(
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
     val sourcePageUrl: String? = null,
+    val referer: String? = null,
     val trimStartSec: Double? = null,
     val trimEndSec: Double? = null,
     val remoteZipEntryName: String? = null,
@@ -166,12 +188,21 @@ data class DownloadItemUiModel(
     val speedHistoryBps: List<Long> = emptyList(),
     val mergeProgressPercent: Int? = null,
     val statusMessage: String? = null,
+    val groupId: String? = null,
+    val groupTitle: String? = null,
+    val queueOrder: Int = 0,
+    val scheduledAt: Long? = null,
+    val scheduleEndAt: Long? = null,
+    val scheduleConstraints: Int = 0,
     val category: DownloadCategoryFilter = DownloadCategoryFilter.classify(
         fileName = fileName,
         mimeType = mimeType,
         downloadType = downloadType
     )
 ) {
+    val hasActiveSchedule: Boolean
+        get() = status != DownloadStatus.COMPLETED && scheduledAt != null && scheduledAt > 0L
+
     val percent: Int
         get() = when {
             status == DownloadStatus.COMPLETED -> 100
@@ -231,6 +262,26 @@ data class DownloadItemUiModel(
 }
 
 @Immutable
+sealed interface ScheduleDialogTarget {
+    data object GlobalQueue : ScheduleDialogTarget
+
+    data class SingleTask(
+        val taskId: Long,
+        val scheduledAt: Long? = null,
+        val scheduleEndAt: Long? = null,
+        val scheduleConstraints: Int = 0
+    ) : ScheduleDialogTarget
+
+    data class Group(
+        val groupId: String,
+        val groupTitle: String,
+        val scheduledAt: Long? = null,
+        val scheduleEndAt: Long? = null,
+        val scheduleConstraints: Int = 0
+    ) : ScheduleDialogTarget
+}
+
+@Immutable
 data class DownloadListUiState(
     val activeMainTab: MainNavigationTab = MainNavigationTab.DOWNLOADS,
     val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
@@ -244,6 +295,7 @@ data class DownloadListUiState(
     val isSearchActive: Boolean = false,
     val sortOrder: DownloadSortOrder = DownloadSortOrder.NEWEST,
     val items: List<DownloadItemUiModel> = emptyList(),
+    val displayEntries: List<DownloadListEntry> = emptyList(),
     val allCount: Int = 0,
     val activeCount: Int = 0,
     val downloadingCount: Int = 0,
@@ -255,6 +307,7 @@ data class DownloadListUiState(
     val globalSpeedHistoryBps: List<Long> = emptyList(),
     val speedLimitKBps: Int = 0,
     val autoCategorizeFolders: Boolean = true,
+    val autoOrganizeByFileType: Boolean = false,
     val defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
     val wifiOnly: Boolean = false,
     val scheduledStartTimeMs: Long? = null,
@@ -262,12 +315,14 @@ data class DownloadListUiState(
     val prefilledAddRequest: PrefilledDownloadRequest? = null,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
+    val scheduleDialogTarget: ScheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
     val hlsDialogState: HlsDialogState? = null,
     val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
     val refreshUrlTarget: DownloadItemUiModel? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
     val snackbarEvent: SnackbarEvent? = null
 ) {
     val isMultiSelectMode: Boolean
@@ -291,6 +346,7 @@ private data class LocalUiFlags(
     val selectedTab: DownloadFilterTab = DownloadFilterTab.ALL,
     val selectedCategory: DownloadCategoryFilter = DownloadCategoryFilter.ALL,
     val selectedTaskIds: Set<Long> = emptySet(),
+    val expandedGroupIds: Set<String> = emptySet(),
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val sortOrder: DownloadSortOrder = DownloadSortOrder.NEWEST,
@@ -298,12 +354,14 @@ private data class LocalUiFlags(
     val prefilledAddRequest: PrefilledDownloadRequest? = null,
     val isBatchDialogVisible: Boolean = false,
     val isScheduleDialogVisible: Boolean = false,
+    val scheduleDialogTarget: ScheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
     val hlsDialogState: HlsDialogState? = null,
     val dashDialogState: DashDialogState? = null,
     val zipPeekState: ZipPeekState? = null,
     val reAuthTarget: SmartReAuthTarget? = null,
     val clipboardBannerUrl: String? = null,
     val refreshUrlTargetId: Long? = null,
+    val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
     val snackbarEvent: SnackbarEvent? = null
 )
 
@@ -454,7 +512,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         } else {
             categoryFiltered.filter { item ->
                 item.fileName.contains(query, ignoreCase = true) ||
-                    item.url.contains(query, ignoreCase = true)
+                    item.url.contains(query, ignoreCase = true) ||
+                    item.groupTitle?.contains(query, ignoreCase = true) == true
             }
         }
 
@@ -465,6 +524,11 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 maxOf(it.totalBytes, it.downloadedBytes)
             }
         }
+
+        val displayEntries = DownloadGroupingPolicy.buildEntries(
+            sortedItems = sortedItems,
+            expandedGroupIds = flags.expandedGroupIds
+        )
 
         val totalSpeed = allModels
             .filter { it.status == DownloadStatus.DOWNLOADING }
@@ -513,6 +577,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             isSearchActive = flags.isSearchActive,
             sortOrder = flags.sortOrder,
             items = sortedItems,
+            displayEntries = displayEntries,
             allCount = allModels.size,
             activeCount = activeModels.size,
             downloadingCount = downloadingCount,
@@ -524,6 +589,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             globalSpeedHistoryBps = if (downloadingCount > 0) globalSpeedHistory else emptyList(),
             speedLimitKBps = settings.speedLimitKBps,
             autoCategorizeFolders = settings.autoCategorizeFolders,
+            autoOrganizeByFileType = settings.autoOrganizeByFileType,
             defaultThreadCount = settings.defaultThreadCount,
             wifiOnly = settings.wifiOnly,
             scheduledStartTimeMs = effectiveScheduleMs,
@@ -531,12 +597,14 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             prefilledAddRequest = flags.prefilledAddRequest,
             isBatchDialogVisible = flags.isBatchDialogVisible,
             isScheduleDialogVisible = flags.isScheduleDialogVisible,
+            scheduleDialogTarget = flags.scheduleDialogTarget,
             hlsDialogState = flags.hlsDialogState,
             dashDialogState = flags.dashDialogState,
             zipPeekState = flags.zipPeekState,
             reAuthTarget = flags.reAuthTarget,
             clipboardBannerUrl = effectiveClipboardUrl,
             refreshUrlTarget = refreshTarget,
+            refreshUrlDialogState = flags.refreshUrlDialogState,
             snackbarEvent = flags.snackbarEvent
         )
     }
@@ -567,12 +635,36 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         localFlags.update { it.copy(selectedCategory = category) }
     }
 
+    fun toggleGroupExpanded(groupId: String) {
+        if (groupId.isBlank()) return
+        localFlags.update { current ->
+            val next = if (groupId in current.expandedGroupIds) {
+                current.expandedGroupIds - groupId
+            } else {
+                current.expandedGroupIds + groupId
+            }
+            current.copy(expandedGroupIds = next)
+        }
+    }
+
     fun toggleTaskSelection(taskId: Long) {
         localFlags.update { current ->
             current.copy(
                 selectedTaskIds = DownloadMultiSelectPolicy.toggleSelection(
                     selectedIds = current.selectedTaskIds,
                     taskId = taskId
+                )
+            )
+        }
+    }
+
+    fun toggleGroupSelection(groupItemIds: Collection<Long>) {
+        if (groupItemIds.isEmpty()) return
+        localFlags.update { current ->
+            current.copy(
+                selectedTaskIds = DownloadMultiSelectPolicy.toggleGroupSelection(
+                    selectedIds = current.selectedTaskIds,
+                    groupItemIds = groupItemIds
                 )
             )
         }
@@ -600,28 +692,17 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val pausedCount = DownloadMultiSelectPolicy.pauseSelectedTasks(
-                selectedIds = selectedIds,
-                loadTask = { taskId ->
-                    repository.getTask(taskId)?.let {
-                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
-                    }
-                },
-                onPauseTask = { taskId ->
-                    DownloadForegroundService.pause(app, taskId)
-                }
-            )
-            showSnackbar(
-                if (pausedCount > 0) {
-                    app.resources.getQuantityString(
-                        R.plurals.msg_selected_paused_plural,
-                        pausedCount,
-                        pausedCount
-                    )
-                } else {
-                    app.getString(R.string.msg_selected_none_pausable)
-                }
-            )
+            pauseTaskIds(selectedIds)
+        }
+    }
+
+    fun pauseGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val taskIds = repository.getTasksByGroupId(groupId).map { it.id }
+            if (taskIds.isNotEmpty()) {
+                pauseTaskIds(taskIds)
+            }
         }
     }
 
@@ -630,28 +711,17 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val resumedCount = DownloadMultiSelectPolicy.resumeSelectedTasks(
-                selectedIds = selectedIds,
-                loadTask = { taskId ->
-                    repository.getTask(taskId)?.let {
-                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
-                    }
-                },
-                onResumeTask = { taskId ->
-                    DownloadForegroundService.startOrResume(app, taskId)
-                }
-            )
-            showSnackbar(
-                if (resumedCount > 0) {
-                    app.resources.getQuantityString(
-                        R.plurals.msg_selected_resumed_plural,
-                        resumedCount,
-                        resumedCount
-                    )
-                } else {
-                    app.getString(R.string.msg_selected_none_resumable)
-                }
-            )
+            resumeTaskIds(selectedIds)
+        }
+    }
+
+    fun resumeGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val taskIds = repository.getTasksByGroupId(groupId).map { it.id }
+            if (taskIds.isNotEmpty()) {
+                resumeTaskIds(taskIds)
+            }
         }
     }
 
@@ -660,28 +730,17 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val retriedCount = DownloadMultiSelectPolicy.retrySelectedTasks(
-                selectedIds = selectedIds,
-                loadTask = { taskId ->
-                    repository.getTask(taskId)?.let {
-                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
-                    }
-                },
-                onRetryTask = { taskId ->
-                    DownloadForegroundService.startOrResume(app, taskId)
-                }
-            )
-            showSnackbar(
-                if (retriedCount > 0) {
-                    app.resources.getQuantityString(
-                        R.plurals.msg_selected_retried_plural,
-                        retriedCount,
-                        retriedCount
-                    )
-                } else {
-                    app.getString(R.string.msg_selected_none_retryable)
-                }
-            )
+            retryTaskIds(selectedIds)
+        }
+    }
+
+    fun retryGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val taskIds = repository.getTasksByGroupId(groupId).map { it.id }
+            if (taskIds.isNotEmpty()) {
+                retryTaskIds(taskIds)
+            }
         }
     }
 
@@ -690,53 +749,164 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         if (selectedIds.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            val notificationManager = app.getSystemService(NotificationManager::class.java)
-            val result = DownloadMultiSelectPolicy.deleteSelectedTasks(
-                selectedIds = selectedIds,
-                deleteFilesFromStorage = deleteFilesFromStorage,
-                loadTask = { taskId ->
-                    repository.getTask(taskId)?.let {
-                        BatchTaskSnapshot(it.id, it.status, it.exportedUri)
-                    }
-                },
-                onDeleteActiveTask = { taskId ->
-                    DownloadForegroundService.delete(app, taskId)
-                },
-                onDeleteInactiveTask = { taskId ->
-                    notificationManager.cancel(DownloadForegroundService.statusNotificationId(taskId))
-                    runCatching {
-                        val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
-                        if (hlsDir.exists()) hlsDir.deleteRecursively()
-                    }
-                    runCatching {
-                        val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
-                        if (dashDir.exists()) dashDir.deleteRecursively()
-                    }
-                    repository.deleteTask(taskId)
-                },
-                onDeleteExportedFile = { uriString ->
-                    withContext(Dispatchers.IO) {
-                        FileExporter.deleteExportedFile(app, uriString)
-                    }
-                }
-            )
-            if (result.deletedTaskCount > 0) {
-                val message = if (deleteFilesFromStorage && result.deletedStorageFileCount > 0) {
-                    app.resources.getQuantityString(
-                        R.plurals.msg_selected_deleted_with_files_plural,
-                        result.deletedTaskCount,
-                        result.deletedTaskCount,
-                        result.deletedStorageFileCount
-                    )
-                } else {
-                    app.resources.getQuantityString(
-                        R.plurals.msg_selected_deleted_plural,
-                        result.deletedTaskCount,
-                        result.deletedTaskCount
-                    )
-                }
-                showSnackbar(message)
+            deleteTaskIds(selectedIds, deleteFilesFromStorage)
+        }
+    }
+
+    fun deleteGroup(groupId: String, deleteFilesFromStorage: Boolean = false) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val taskIds = repository.getTasksByGroupId(groupId).map { it.id }
+            if (taskIds.isEmpty()) return@launch
+            localFlags.update { current ->
+                current.copy(
+                    selectedTaskIds = current.selectedTaskIds - taskIds.toSet(),
+                    expandedGroupIds = current.expandedGroupIds - groupId
+                )
             }
+            deleteTaskIds(taskIds, deleteFilesFromStorage)
+        }
+    }
+
+    private suspend fun pauseTaskIds(taskIds: Collection<Long>) {
+        val pausedCount = DownloadMultiSelectPolicy.pauseSelectedTasks(
+            selectedIds = taskIds,
+            loadTask = { taskId ->
+                repository.getTask(taskId)?.let {
+                    BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                }
+            },
+            onPauseTask = { taskId ->
+                DownloadForegroundService.pause(app, taskId)
+            }
+        )
+        showSnackbar(
+            if (pausedCount > 0) {
+                app.resources.getQuantityString(
+                    R.plurals.msg_selected_paused_plural,
+                    pausedCount,
+                    pausedCount
+                )
+            } else {
+                app.getString(R.string.msg_selected_none_pausable)
+            }
+        )
+    }
+
+    private suspend fun resumeTaskIds(taskIds: Collection<Long>) {
+        val resumedCount = DownloadMultiSelectPolicy.resumeSelectedTasks(
+            selectedIds = taskIds,
+            loadTask = { taskId ->
+                repository.getTask(taskId)?.let {
+                    BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                }
+            },
+            onResumeTask = { taskId ->
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
+                repository.clearTaskSchedule(taskId)
+                DownloadForegroundService.startOrResume(app, taskId)
+            }
+        )
+        showSnackbar(
+            if (resumedCount > 0) {
+                app.resources.getQuantityString(
+                    R.plurals.msg_selected_resumed_plural,
+                    resumedCount,
+                    resumedCount
+                )
+            } else {
+                app.getString(R.string.msg_selected_none_resumable)
+            }
+        )
+    }
+
+    private suspend fun retryTaskIds(taskIds: Collection<Long>) {
+        val retriedCount = DownloadMultiSelectPolicy.retrySelectedTasks(
+            selectedIds = taskIds,
+            loadTask = { taskId ->
+                repository.getTask(taskId)?.let {
+                    BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                }
+            },
+            onRetryTask = { taskId ->
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
+                repository.clearTaskSchedule(taskId)
+                DownloadForegroundService.startOrResume(app, taskId)
+            }
+        )
+        showSnackbar(
+            if (retriedCount > 0) {
+                app.resources.getQuantityString(
+                    R.plurals.msg_selected_retried_plural,
+                    retriedCount,
+                    retriedCount
+                )
+            } else {
+                app.getString(R.string.msg_selected_none_retryable)
+            }
+        )
+    }
+
+    private suspend fun deleteTaskIds(
+        taskIds: Collection<Long>,
+        deleteFilesFromStorage: Boolean
+    ) {
+        val notificationManager = app.getSystemService(NotificationManager::class.java)
+        val groupIdsToCancel = HashSet<String>()
+        for (id in taskIds) {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(id))
+            repository.getTask(id)?.groupId?.takeIf { it.isNotBlank() }?.let { groupIdsToCancel.add(it) }
+        }
+        val result = DownloadMultiSelectPolicy.deleteSelectedTasks(
+            selectedIds = taskIds,
+            deleteFilesFromStorage = deleteFilesFromStorage,
+            loadTask = { taskId ->
+                repository.getTask(taskId)?.let {
+                    BatchTaskSnapshot(it.id, it.status, it.exportedUri)
+                }
+            },
+            onDeleteActiveTask = { taskId ->
+                DownloadForegroundService.delete(app, taskId)
+            },
+            onDeleteInactiveTask = { taskId ->
+                notificationManager.cancel(DownloadForegroundService.statusNotificationId(taskId))
+                runCatching {
+                    val hlsDir = app.fileExporter.getHlsTaskDir(app, taskId, createIfMissing = false)
+                    if (hlsDir.exists()) hlsDir.deleteRecursively()
+                }
+                runCatching {
+                    val dashDir = app.fileExporter.getDashTaskDir(app, taskId, createIfMissing = false)
+                    if (dashDir.exists()) dashDir.deleteRecursively()
+                }
+                repository.deleteTask(taskId)
+            },
+            onDeleteExportedFile = { uriString ->
+                withContext(Dispatchers.IO) {
+                    FileExporter.deleteExportedFile(app, uriString)
+                }
+            }
+        )
+        for (gid in groupIdsToCancel) {
+            if (repository.getTasksByGroupId(gid).isEmpty()) {
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.groupScopeKey(gid))
+            }
+        }
+        if (result.deletedTaskCount > 0) {
+            val message = if (deleteFilesFromStorage && result.deletedStorageFileCount > 0) {
+                app.resources.getQuantityString(
+                    R.plurals.msg_selected_deleted_with_files_plural,
+                    result.deletedTaskCount,
+                    result.deletedTaskCount,
+                    result.deletedStorageFileCount
+                )
+            } else {
+                app.resources.getQuantityString(
+                    R.plurals.msg_selected_deleted_plural,
+                    result.deletedTaskCount,
+                    result.deletedTaskCount
+                )
+            }
+            showSnackbar(message)
         }
     }
 
@@ -840,11 +1010,63 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openScheduleDialog() {
-        localFlags.update { it.copy(isScheduleDialogVisible = true) }
+        localFlags.update {
+            it.copy(
+                isScheduleDialogVisible = true,
+                scheduleDialogTarget = ScheduleDialogTarget.GlobalQueue
+            )
+        }
+    }
+
+    fun openScheduleDialogForTask(taskId: Long) {
+        viewModelScope.launch {
+            val task = repository.getTask(taskId) ?: return@launch
+            localFlags.update {
+                it.copy(
+                    isScheduleDialogVisible = true,
+                    scheduleDialogTarget = ScheduleDialogTarget.SingleTask(
+                        taskId = taskId,
+                        scheduledAt = task.scheduledAt,
+                        scheduleEndAt = task.scheduleEndAt,
+                        scheduleConstraints = task.scheduleConstraints
+                    )
+                )
+            }
+        }
+    }
+
+    fun openScheduleDialogForGroup(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            val tasks = repository.getTasksByGroupId(groupId)
+            if (tasks.isEmpty()) return@launch
+            val scheduled = tasks
+                .filter { it.status != DownloadStatus.COMPLETED && it.scheduledAt != null }
+                .minByOrNull { it.scheduledAt ?: Long.MAX_VALUE }
+            val title = tasks.firstNotNullOfOrNull { it.groupTitle?.trim()?.takeIf(String::isNotEmpty) }
+                ?: app.getString(R.string.batch_group_name_default)
+            localFlags.update {
+                it.copy(
+                    isScheduleDialogVisible = true,
+                    scheduleDialogTarget = ScheduleDialogTarget.Group(
+                        groupId = groupId,
+                        groupTitle = title,
+                        scheduledAt = scheduled?.scheduledAt,
+                        scheduleEndAt = scheduled?.scheduleEndAt,
+                        scheduleConstraints = scheduled?.scheduleConstraints ?: 0
+                    )
+                )
+            }
+        }
     }
 
     fun closeScheduleDialog() {
-        localFlags.update { it.copy(isScheduleDialogVisible = false) }
+        localFlags.update {
+            it.copy(
+                isScheduleDialogVisible = false,
+                scheduleDialogTarget = ScheduleDialogTarget.GlobalQueue
+            )
+        }
     }
 
     fun dismissHlsDialog() {
@@ -1180,11 +1402,27 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun openRefreshUrlDialog(taskId: Long) {
-        localFlags.update { it.copy(refreshUrlTargetId = taskId) }
+        localFlags.update {
+            it.copy(
+                refreshUrlTargetId = taskId,
+                refreshUrlDialogState = RefreshUrlDialogState()
+            )
+        }
     }
 
     fun closeRefreshUrlDialog() {
-        localFlags.update { it.copy(refreshUrlTargetId = null) }
+        localFlags.update {
+            it.copy(
+                refreshUrlTargetId = null,
+                refreshUrlDialogState = RefreshUrlDialogState()
+            )
+        }
+    }
+
+    fun clearRefreshUrlFeedback() {
+        localFlags.update {
+            it.copy(refreshUrlDialogState = RefreshUrlDialogState())
+        }
     }
 
     fun consumeSnackbar(eventId: Long) {
@@ -1307,58 +1545,186 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun addScheduledDownload(
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String? = null,
+        referer: String? = null,
+        userAgent: String? = null,
+        sourcePageUrl: String? = null,
+        category: String? = null,
+        targetSubdir: String? = null,
+        customHeadersJson: String = "",
+        scheduleConfig: DownloadScheduleConfig
+    ) {
+        val cleanUrl = url.trim()
+        val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
+        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
+            showSnackbar(app.getString(R.string.error_invalid_url))
+            return
+        }
+
+        sessionAddedUrls.add(cleanUrl)
+        dismissedClipboardUrls.add(cleanUrl)
+
+        viewModelScope.launch {
+            val type = when {
+                HlsPlaylistParser.isHlsUrl(cleanUrl) -> DownloadType.HLS
+                DashManifestParser.isDashUrl(cleanUrl) -> DownloadType.DASH
+                else -> DownloadType.DIRECT
+            }
+            val taskId = repository.createTask(
+                url = cleanUrl,
+                customFileName = customFileName,
+                threadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                customHeadersJson = normalizedHeadersJson,
+                downloadType = type,
+                sourcePageUrl = sourcePageUrl,
+                category = category,
+                targetSubdir = targetSubdir,
+                scheduledAt = scheduleConfig.scheduledAtMs,
+                scheduleEndAt = scheduleConfig.scheduleEndAtMs,
+                scheduleConstraints = scheduleConfig.constraintsMask
+            )
+            repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
+            ScheduledDownloadWorker.scheduleForTasks(
+                context = app,
+                scopeKey = ScheduledDownloadWorker.taskScopeKey(taskId),
+                taskIds = listOf(taskId),
+                config = scheduleConfig
+            )
+            localFlags.update { current ->
+                current.copy(
+                    isAddDialogVisible = false,
+                    prefilledAddRequest = null,
+                    clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
+                        null
+                    } else {
+                        current.clipboardBannerUrl
+                    },
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(
+                            R.string.msg_schedule_set,
+                            formatScheduledTime(app, scheduleConfig.scheduledAtMs)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
     fun addBatchDownloads(
         urls: List<String>,
         threadCount: Int,
-        startImmediately: Boolean = true
+        startImmediately: Boolean = true,
+        groupTitle: String? = null,
+        scheduleConfig: DownloadScheduleConfig? = null
     ) {
-        val validUrls = urls
-            .map { it.trim() }
-            .filter { FormatUtils.isValidHttpUrl(it) }
-            .distinct()
+        val defaultGroupTitle = app.getString(R.string.batch_group_name_default)
+        val plan = BatchUrlParser.planBatchQueue(
+            urls = urls,
+            requestedGroupTitle = groupTitle,
+            defaultGroupTitle = defaultGroupTitle
+        )
 
-        if (validUrls.isEmpty()) {
+        if (plan.tasks.isEmpty()) {
             showSnackbar(app.getString(R.string.msg_batch_none_valid))
             return
         }
 
+        val effectiveStartNow = startImmediately && scheduleConfig == null
+
         viewModelScope.launch {
             val clampedThreads = threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
             val createdIds = mutableListOf<Long>()
-            validUrls.forEach { url ->
+            for (planned in plan.tasks) {
+                val url = planned.url
                 sessionAddedUrls.add(url)
                 dismissedClipboardUrls.add(url)
-                val type = when {
-                    HlsPlaylistParser.isHlsUrl(url) -> DownloadType.HLS
-                    DashManifestParser.isDashUrl(url) -> DownloadType.DASH
-                    else -> DownloadType.DIRECT
+                val id = when (planned.routeKind) {
+                    BatchUrlRouteKind.EXTRACTOR_PLATFORM -> {
+                        val descriptor = PairedStreamTaskDescriptor.LazyPlaylistExtract(
+                            pageUrl = url,
+                            preset = MediaQualityPreset.BEST_QUALITY,
+                            headers = emptyMap()
+                        )
+                        repository.createTask(
+                            url = url,
+                            customFileName = null,
+                            threadCount = clampedThreads,
+                            downloadType = DownloadType.PAIRED_STREAM,
+                            audioPlaylistUrl = descriptor.encode(),
+                            sourcePageUrl = url,
+                            category = FileCategory.VIDEO.folderName,
+                            groupId = plan.groupId,
+                            groupTitle = plan.groupTitle,
+                            queueOrder = planned.queueOrder,
+                            scheduledAt = scheduleConfig?.scheduledAtMs,
+                            scheduleEndAt = scheduleConfig?.scheduleEndAtMs,
+                            scheduleConstraints = scheduleConfig?.constraintsMask ?: 0
+                        )
+                    }
+
+                    BatchUrlRouteKind.HLS,
+                    BatchUrlRouteKind.DASH,
+                    BatchUrlRouteKind.DIRECT -> {
+                        val type = when (planned.routeKind) {
+                            BatchUrlRouteKind.HLS -> DownloadType.HLS
+                            BatchUrlRouteKind.DASH -> DownloadType.DASH
+                            else -> DownloadType.DIRECT
+                        }
+                        repository.createTask(
+                            url = url,
+                            customFileName = null,
+                            threadCount = clampedThreads,
+                            downloadType = type,
+                            groupId = plan.groupId,
+                            groupTitle = plan.groupTitle,
+                            queueOrder = planned.queueOrder,
+                            scheduledAt = scheduleConfig?.scheduledAtMs,
+                            scheduleEndAt = scheduleConfig?.scheduleEndAtMs,
+                            scheduleConstraints = scheduleConfig?.constraintsMask ?: 0
+                        )
+                    }
                 }
-                val id = repository.createTask(
-                    url = url,
-                    customFileName = null,
-                    threadCount = clampedThreads,
-                    downloadType = type
-                )
-                if (!startImmediately) {
+                if (!effectiveStartNow) {
                     repository.updateTaskStatus(id, DownloadStatus.PAUSED, errorMessage = null)
                 }
                 createdIds.add(id)
+            }
+
+            if (scheduleConfig != null && createdIds.isNotEmpty()) {
+                val scopeKey = plan.groupId?.let { ScheduledDownloadWorker.groupScopeKey(it) }
+                    ?: ScheduledDownloadWorker.taskScopeKey(createdIds.first())
+                ScheduledDownloadWorker.scheduleForTasks(
+                    context = app,
+                    scopeKey = scopeKey,
+                    taskIds = createdIds,
+                    config = scheduleConfig
+                )
             }
 
             localFlags.update {
                 it.copy(
                     isBatchDialogVisible = false,
                     snackbarEvent = createSnackbarEvent(
-                        if (startImmediately) {
-                            app.getString(R.string.msg_batch_started, createdIds.size)
-                        } else {
-                            app.getString(R.string.msg_batch_paused, createdIds.size)
+                        when {
+                            scheduleConfig != null -> app.getString(
+                                R.string.msg_schedule_set,
+                                formatScheduledTime(app, scheduleConfig.scheduledAtMs)
+                            )
+                            effectiveStartNow -> app.getString(R.string.msg_batch_started, createdIds.size)
+                            else -> app.getString(R.string.msg_batch_paused, createdIds.size)
                         }
                     )
                 )
             }
 
-            if (startImmediately && createdIds.isNotEmpty()) {
+            if (effectiveStartNow && createdIds.isNotEmpty()) {
                 DownloadForegroundService.dispatchQueue(app)
             }
         }
@@ -1466,6 +1832,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             localFlags.update {
                 it.copy(
                     isScheduleDialogVisible = false,
+                    scheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
                     snackbarEvent = createSnackbarEvent(
                         app.getString(
                             R.string.msg_schedule_set,
@@ -1477,15 +1844,161 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun cancelScheduledDownloads() {
+    fun confirmScheduleWithConfig(config: DownloadScheduleConfig) {
+        val target = localFlags.value.scheduleDialogTarget
         viewModelScope.launch {
-            ScheduledDownloadWorker.cancel(app)
-            settingsRepository.setScheduledStartTimeMs(null)
+            when (target) {
+                ScheduleDialogTarget.GlobalQueue -> {
+                    val targetEpochMs = ScheduledDownloadWorker.schedule(
+                        context = app,
+                        config = config
+                    )
+                    settingsRepository.setScheduledStartTimeMs(targetEpochMs)
+                }
+
+                is ScheduleDialogTarget.SingleTask -> {
+                    val task = repository.getTask(target.taskId)
+                    if (task != null && task.status != DownloadStatus.COMPLETED) {
+                        if (task.status.isActive || task.status == DownloadStatus.QUEUED) {
+                            DownloadForegroundService.pause(app, task.id)
+                            repository.updateTaskStatus(task.id, DownloadStatus.PAUSED, errorMessage = null)
+                        }
+                        repository.updateTaskSchedule(
+                            taskId = task.id,
+                            scheduledAt = config.scheduledAtMs,
+                            scheduleEndAt = config.scheduleEndAtMs,
+                            scheduleConstraints = config.constraintsMask
+                        )
+                        ScheduledDownloadWorker.scheduleForTasks(
+                            context = app,
+                            scopeKey = ScheduledDownloadWorker.taskScopeKey(task.id),
+                            taskIds = listOf(task.id),
+                            config = config
+                        )
+                    }
+                }
+
+                is ScheduleDialogTarget.Group -> {
+                    val tasks = repository.getTasksByGroupId(target.groupId)
+                        .filter { it.status != DownloadStatus.COMPLETED }
+                    if (tasks.isNotEmpty()) {
+                        tasks.forEach { task ->
+                            if (task.status.isActive || task.status == DownloadStatus.QUEUED) {
+                                DownloadForegroundService.pause(app, task.id)
+                                repository.updateTaskStatus(task.id, DownloadStatus.PAUSED, errorMessage = null)
+                            }
+                            ScheduledDownloadWorker.cancelForScope(
+                                app,
+                                ScheduledDownloadWorker.taskScopeKey(task.id)
+                            )
+                        }
+                        repository.updateGroupSchedule(
+                            groupId = target.groupId,
+                            scheduledAt = config.scheduledAtMs,
+                            scheduleEndAt = config.scheduleEndAtMs,
+                            scheduleConstraints = config.constraintsMask
+                        )
+                        ScheduledDownloadWorker.scheduleForTasks(
+                            context = app,
+                            scopeKey = ScheduledDownloadWorker.groupScopeKey(target.groupId),
+                            taskIds = tasks.map { it.id },
+                            config = config
+                        )
+                    }
+                }
+            }
+
             localFlags.update {
                 it.copy(
                     isScheduleDialogVisible = false,
+                    scheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
+                    snackbarEvent = createSnackbarEvent(
+                        app.getString(
+                            R.string.msg_schedule_set,
+                            formatScheduledTime(app, config.scheduledAtMs)
+                        )
+                    )
+                )
+            }
+        }
+    }
+
+    fun cancelScheduledDownloads() {
+        val target = localFlags.value.scheduleDialogTarget
+        viewModelScope.launch {
+            when (target) {
+                ScheduleDialogTarget.GlobalQueue -> {
+                    ScheduledDownloadWorker.cancel(app)
+                    settingsRepository.setScheduledStartTimeMs(null)
+                }
+
+                is ScheduleDialogTarget.SingleTask -> {
+                    ScheduledDownloadWorker.cancelForScope(
+                        app,
+                        ScheduledDownloadWorker.taskScopeKey(target.taskId)
+                    )
+                    repository.clearTaskSchedule(target.taskId)
+                }
+
+                is ScheduleDialogTarget.Group -> {
+                    ScheduledDownloadWorker.cancelForScope(
+                        app,
+                        ScheduledDownloadWorker.groupScopeKey(target.groupId)
+                    )
+                    repository.clearGroupSchedule(target.groupId)
+                }
+            }
+            localFlags.update {
+                it.copy(
+                    isScheduleDialogVisible = false,
+                    scheduleDialogTarget = ScheduleDialogTarget.GlobalQueue,
                     snackbarEvent = createSnackbarEvent(app.getString(R.string.msg_schedule_cancelled))
                 )
+            }
+        }
+    }
+
+    fun cancelTaskSchedule(taskId: Long) {
+        viewModelScope.launch {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
+            repository.clearTaskSchedule(taskId)
+            showSnackbar(app.getString(R.string.msg_schedule_cancelled))
+        }
+    }
+
+    fun cancelGroupSchedule(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.groupScopeKey(groupId))
+            val tasks = repository.getTasksByGroupId(groupId)
+            tasks.forEach {
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(it.id))
+            }
+            repository.clearGroupSchedule(groupId)
+            showSnackbar(app.getString(R.string.msg_schedule_cancelled))
+        }
+    }
+
+    fun startScheduledTaskNow(taskId: Long) {
+        viewModelScope.launch {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
+            repository.clearTaskSchedule(taskId)
+            DownloadForegroundService.startOrResume(app, taskId)
+        }
+    }
+
+    fun startScheduledGroupNow(groupId: String) {
+        if (groupId.isBlank()) return
+        viewModelScope.launch {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.groupScopeKey(groupId))
+            val tasks = repository.getTasksByGroupId(groupId)
+                .filter { it.status != DownloadStatus.COMPLETED }
+            tasks.forEach {
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(it.id))
+            }
+            repository.clearGroupSchedule(groupId)
+            if (tasks.isNotEmpty()) {
+                resumeTaskIds(tasks.map { it.id })
             }
         }
     }
@@ -1804,13 +2317,23 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resumeDownload(taskId: Long) {
+        ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
+        viewModelScope.launch {
+            repository.clearTaskSchedule(taskId)
+        }
         DownloadForegroundService.startOrResume(app, taskId)
     }
 
     fun refreshUrl(taskId: Long, newUrl: String, autoResume: Boolean) {
         val cleanUrl = newUrl.trim()
-        if (!FormatUtils.isValidHttpUrl(cleanUrl)) {
-            showSnackbar(app.getString(R.string.error_invalid_url))
+        if (!com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.isSafeRefreshUrl(cleanUrl)) {
+            localFlags.update {
+                it.copy(
+                    refreshUrlDialogState = RefreshUrlDialogState(
+                        errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                    )
+                )
+            }
             return
         }
 
@@ -1819,28 +2342,168 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             val isSegmentStream = task?.downloadType == DownloadType.HLS ||
                 task?.downloadType == DownloadType.DASH
 
-            // For HLS/DASH the stored segment plan is what went stale, so a refresh must
-            // re-resolve a fresh playlist before the task is resumed. Otherwise the download
-            // would resume against the very segment URLs that were just rejected.
-            var refreshFailedMessage: String? = null
             if (task != null && isSegmentStream) {
-                refreshFailedMessage = reResolveSegmentPlaylist(task, cleanUrl)
+                localFlags.update {
+                    it.copy(refreshUrlDialogState = RefreshUrlDialogState(isProbing = true))
+                }
+                // For HLS/DASH the stored segment plan is what went stale, so a refresh must
+                // re-resolve a fresh playlist before the task is resumed.
+                val refreshFailedMessage = reResolveSegmentPlaylist(task, cleanUrl)
+                repository.refreshTaskUrl(taskId, cleanUrl)
+                localFlags.update {
+                    it.copy(
+                        refreshUrlTargetId = null,
+                        refreshUrlDialogState = RefreshUrlDialogState(),
+                        snackbarEvent = createSnackbarEvent(
+                            when {
+                                refreshFailedMessage != null -> refreshFailedMessage
+                                autoResume -> app.getString(R.string.msg_link_updated_resuming)
+                                else -> app.getString(R.string.msg_link_updated)
+                            }
+                        )
+                    )
+                }
+                if (autoResume && refreshFailedMessage == null) {
+                    DownloadForegroundService.startOrResume(app, taskId)
+                }
+                return@launch
+            }
+
+            if (task != null && task.downloadedBytes > 0L) {
+                localFlags.update {
+                    it.copy(refreshUrlDialogState = RefreshUrlDialogState(isProbing = true))
+                }
+                val cookieFromJar = readCookieForUrl(cleanUrl)
+                val probe = com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.probeCandidateUrl(
+                    client = app.okHttpClient,
+                    candidateUrl = cleanUrl,
+                    previousTotalBytes = task.totalBytes,
+                    downloadedBytes = task.downloadedBytes,
+                    cookie = cookieFromJar ?: task.cookie,
+                    referer = task.referer,
+                    userAgent = task.userAgent,
+                    customHeaders = CustomHeadersParser.parseJson(task.customHeadersJson)
+                )
+                when (probe) {
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.SafeToResume -> {
+                        repository.refreshTaskUrl(taskId, probe.resolvedUrl)
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlTargetId = null,
+                                refreshUrlDialogState = RefreshUrlDialogState(),
+                                snackbarEvent = createSnackbarEvent(
+                                    if (autoResume) {
+                                        app.getString(R.string.msg_link_updated_resuming)
+                                    } else {
+                                        app.getString(R.string.msg_link_updated)
+                                    }
+                                )
+                            )
+                        }
+                        if (autoResume) {
+                            DownloadForegroundService.startOrResume(app, taskId)
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.RequiresRestartConfirmation -> {
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    warning = RefreshUrlWarning(
+                                        candidateUrl = probe.resolvedUrl,
+                                        autoResume = autoResume,
+                                        reason = probe.reason,
+                                        previousTotalBytes = probe.previousTotalBytes,
+                                        probedContentLength = probe.probedContentLength
+                                    )
+                                )
+                            )
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.SecurityBlocked -> {
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                                )
+                            )
+                        }
+                    }
+
+                    is com.sdm.speeddownloadmanager.engine.RefreshUrlProbeOutcome.ProbeFailed -> {
+                        val detail = if (probe.httpStatusCode != null) {
+                            app.getString(R.string.error_refresh_probe_http, probe.httpStatusCode)
+                        } else {
+                            app.getString(R.string.error_refresh_probe_failed)
+                        }
+                        localFlags.update {
+                            it.copy(
+                                refreshUrlDialogState = RefreshUrlDialogState(
+                                    isProbing = false,
+                                    errorMessage = detail
+                                )
+                            )
+                        }
+                    }
+                }
+                return@launch
             }
 
             repository.refreshTaskUrl(taskId, cleanUrl)
             localFlags.update {
                 it.copy(
                     refreshUrlTargetId = null,
+                    refreshUrlDialogState = RefreshUrlDialogState(),
                     snackbarEvent = createSnackbarEvent(
-                        when {
-                            refreshFailedMessage != null -> refreshFailedMessage
-                            autoResume -> app.getString(R.string.msg_link_updated_resuming)
-                            else -> app.getString(R.string.msg_link_updated)
+                        if (autoResume) {
+                            app.getString(R.string.msg_link_updated_resuming)
+                        } else {
+                            app.getString(R.string.msg_link_updated)
                         }
                     )
                 )
             }
-            if (autoResume && refreshFailedMessage == null) {
+            if (autoResume) {
+                DownloadForegroundService.startOrResume(app, taskId)
+            }
+        }
+    }
+
+    /**
+     * Called when the user explicitly confirms restarting from 0% after a Refresh Link probe
+     * detected a Content-Length mismatch or a server that does not support Range requests.
+     */
+    fun confirmRestartWithNewUrl(taskId: Long, newUrl: String, autoResume: Boolean) {
+        val cleanUrl = newUrl.trim()
+        if (!com.sdm.speeddownloadmanager.engine.ExpiredLinkRefreshValidator.isSafeRefreshUrl(cleanUrl)) {
+            localFlags.update {
+                it.copy(
+                    refreshUrlDialogState = RefreshUrlDialogState(
+                        errorMessage = app.getString(R.string.error_refresh_url_unsafe)
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.restartTaskWithNewUrl(taskId, cleanUrl)
+            localFlags.update {
+                it.copy(
+                    refreshUrlTargetId = null,
+                    refreshUrlDialogState = RefreshUrlDialogState(),
+                    snackbarEvent = createSnackbarEvent(
+                        if (autoResume) {
+                            app.getString(R.string.msg_link_restarted_resuming)
+                        } else {
+                            app.getString(R.string.msg_link_updated)
+                        }
+                    )
+                )
+            }
+            if (autoResume) {
                 DownloadForegroundService.startOrResume(app, taskId)
             }
         }
@@ -1907,7 +2570,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteDownload(taskId: Long) {
         viewModelScope.launch {
+            ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.taskScopeKey(taskId))
             val task = repository.getTask(taskId)
+            val groupId = task?.groupId?.takeIf { it.isNotBlank() }
             if (task?.status?.isActive == true) {
                 DownloadForegroundService.delete(app, taskId)
             } else {
@@ -1922,6 +2587,9 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                     if (dashDir.exists()) dashDir.deleteRecursively()
                 }
                 repository.deleteTask(taskId)
+            }
+            if (groupId != null && repository.getTasksByGroupId(groupId).isEmpty()) {
+                ScheduledDownloadWorker.cancelForScope(app, ScheduledDownloadWorker.groupScopeKey(groupId))
             }
             showSnackbar(app.getString(R.string.msg_task_deleted))
         }
@@ -2317,6 +2985,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             createdAt = createdAt,
             updatedAt = updatedAt,
             sourcePageUrl = sourcePageUrl,
+            referer = referer,
             trimStartSec = trimStartSec,
             trimEndSec = trimEndSec,
             remoteZipEntryName = remoteZipEntryName,
@@ -2325,6 +2994,12 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             speedHistoryBps = metrics?.speedHistoryBps.orEmpty(),
             mergeProgressPercent = metrics?.mergeProgressPercent,
             statusMessage = metrics?.statusMessage,
+            groupId = groupId,
+            groupTitle = groupTitle,
+            queueOrder = queueOrder,
+            scheduledAt = scheduledAt,
+            scheduleEndAt = scheduleEndAt,
+            scheduleConstraints = scheduleConstraints,
             category = DownloadCategoryFilter.classify(
                 fileName = fileName,
                 mimeType = mimeType,

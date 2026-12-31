@@ -111,6 +111,29 @@ interface DownloadDao {
         """
         UPDATE download_tasks
         SET url = :newUrl,
+            downloadedBytes = 0,
+            totalBytes = -1,
+            supportsRange = 0,
+            etag = NULL,
+            lastModified = NULL,
+            tempFilePath = NULL,
+            errorMessage = NULL,
+            status = :newStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun resetTaskForNewUrl(
+        taskId: Long,
+        newUrl: String,
+        newStatus: DownloadStatus,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET url = :newUrl,
             cookie = :cookie,
             referer = :referer,
             userAgent = :userAgent,
@@ -192,6 +215,135 @@ interface DownloadDao {
 
     @Query("SELECT * FROM download_tasks ORDER BY createdAt ASC")
     suspend fun getAllTasks(): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_tasks WHERE groupId = :groupId ORDER BY queueOrder ASC, createdAt ASC, id ASC")
+    suspend fun getTasksByGroupId(groupId: String): List<DownloadTaskEntity>
+
+    @Query("SELECT * FROM download_tasks WHERE groupId = :groupId ORDER BY queueOrder ASC, createdAt ASC, id ASC")
+    fun observeTasksByGroupId(groupId: String): Flow<List<DownloadTaskEntity>>
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET status = :newStatus,
+            errorMessage = :errorMessage,
+            updatedAt = :updatedAt
+        WHERE groupId = :groupId AND status IN (:targetStatuses)
+        """
+    )
+    suspend fun updateGroupTasksStatus(
+        groupId: String,
+        targetStatuses: List<DownloadStatus>,
+        newStatus: DownloadStatus,
+        errorMessage: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("DELETE FROM download_tasks WHERE groupId = :groupId")
+    suspend fun deleteTasksByGroupId(groupId: String): Int
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET scheduledAt = :scheduledAt,
+            scheduleEndAt = :scheduleEndAt,
+            scheduleConstraints = :scheduleConstraints,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskSchedule(
+        taskId: Long,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET scheduledAt = :scheduledAt,
+            scheduleEndAt = :scheduleEndAt,
+            scheduleConstraints = :scheduleConstraints,
+            updatedAt = :updatedAt
+        WHERE groupId = :groupId AND status != :completedStatus
+        """
+    )
+    suspend fun updateGroupSchedule(
+        groupId: String,
+        scheduledAt: Long?,
+        scheduleEndAt: Long?,
+        scheduleConstraints: Int,
+        completedStatus: DownloadStatus = DownloadStatus.COMPLETED,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET scheduledAt = NULL,
+            scheduleEndAt = NULL,
+            scheduleConstraints = 0,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun clearTaskSchedule(
+        taskId: Long,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET scheduledAt = NULL,
+            scheduleEndAt = NULL,
+            scheduleConstraints = 0,
+            updatedAt = :updatedAt
+        WHERE groupId = :groupId
+        """
+    )
+    suspend fun clearGroupSchedule(
+        groupId: String,
+        updatedAt: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query(
+        """
+        SELECT * FROM download_tasks
+        WHERE scheduledAt IS NOT NULL
+          AND scheduledAt <= :nowMs
+          AND status IN (:eligibleStatuses)
+        ORDER BY scheduledAt ASC, queueOrder ASC, id ASC
+        """
+    )
+    suspend fun getScheduledTasksDue(
+        nowMs: Long,
+        eligibleStatuses: List<DownloadStatus> = listOf(
+            DownloadStatus.PAUSED,
+            DownloadStatus.QUEUED,
+            DownloadStatus.FAILED
+        )
+    ): List<DownloadTaskEntity>
+
+    @Query(
+        """
+        SELECT * FROM download_tasks
+        WHERE scheduleEndAt IS NOT NULL
+          AND scheduleEndAt <= :nowMs
+          AND status IN (:activeStatuses)
+        ORDER BY scheduleEndAt ASC, id ASC
+        """
+    )
+    suspend fun getActiveTasksWithExpiredWindow(
+        nowMs: Long,
+        activeStatuses: List<DownloadStatus> = listOf(
+            DownloadStatus.DOWNLOADING,
+            DownloadStatus.QUEUED,
+            DownloadStatus.MERGING
+        )
+    ): List<DownloadTaskEntity>
 
     // Direct Chunks
     @Query("SELECT * FROM download_chunks WHERE taskId = :taskId ORDER BY chunkIndex ASC")

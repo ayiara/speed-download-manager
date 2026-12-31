@@ -1477,7 +1477,9 @@ fun StorageDataSettingsScreen(
     onCleanCacheClick: () -> Unit,
     onResetDefaults: () -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onAutoOrganizeByFileTypeChange: (Boolean) -> Unit = {},
+    onAutoOrganizeByGroupChange: (Boolean) -> Unit = {}
 ) {
     val settings = uiState.settings
     val storage = uiState.storageInfo
@@ -1523,9 +1525,9 @@ fun StorageDataSettingsScreen(
                 SettingsHighlightKeys.INTERNAL_STORAGE -> 0
                 SettingsHighlightKeys.DOWNLOAD_FOLDER,
                 SettingsHighlightKeys.AUTO_FOLDERS -> 1
-                SettingsHighlightKeys.BACKUP_RESTORE -> 2
-                SettingsHighlightKeys.CLEAR_CACHE -> 3
-                SettingsHighlightKeys.RESET_DEFAULTS -> 4
+                SettingsHighlightKeys.BACKUP_RESTORE -> 3
+                SettingsHighlightKeys.CLEAR_CACHE -> 4
+                SettingsHighlightKeys.RESET_DEFAULTS -> 5
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1758,6 +1760,49 @@ fun StorageDataSettingsScreen(
                         onCheckedChange = onAutoCategorizeChange,
                         isHighlighted = activeHighlight == SettingsHighlightKeys.AUTO_FOLDERS
                     )
+                }
+            }
+
+            // Card 2b: Auto-Organize Files (Subfolders by File Type & Group Title, default OFF)
+            item(key = "auto_organize_files") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsSectionLabel(text = stringResource(R.string.settings_auto_organize_section_title))
+                    SettingsGroupCard {
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_auto_organize_by_type_title),
+                            subtitle = stringResource(R.string.settings_auto_organize_by_type_desc),
+                            checked = settings.autoOrganizeByFileType,
+                            onCheckedChange = onAutoOrganizeByFileTypeChange
+                        )
+                        SettingsGroupDivider()
+                        SettingSwitchRow(
+                            title = stringResource(R.string.settings_auto_organize_by_group_title),
+                            subtitle = stringResource(R.string.settings_auto_organize_by_group_desc),
+                            checked = settings.autoOrganizeByGroup,
+                            onCheckedChange = onAutoOrganizeByGroupChange
+                        )
+                        if (settings.autoOrganizeByFileType || settings.autoOrganizeByGroup) {
+                            val previewBase = if (isCustomFolderActive) {
+                                activeFolderLabel
+                            } else {
+                                "Downloads/SpeedDownloadManager"
+                            }
+                            val previewPath = buildString {
+                                append(previewBase)
+                                if (settings.autoOrganizeByFileType) append("/Videos")
+                                if (settings.autoOrganizeByGroup) append("/My Playlist")
+                            }
+                            SettingsGroupDivider()
+                            Text(
+                                text = stringResource(R.string.settings_auto_organize_preview, previewPath),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 

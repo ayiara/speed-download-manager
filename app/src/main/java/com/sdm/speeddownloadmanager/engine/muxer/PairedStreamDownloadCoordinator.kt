@@ -69,7 +69,8 @@ data class PairedStreamRequest(
     val outputBaseFileName: String,
     val targetSubdir: String? = null,
     val threadCount: Int = 4,
-    val sourcePageUrl: String? = null
+    val sourcePageUrl: String? = null,
+    val groupTitle: String? = null
 )
 
 enum class PairedStreamStage {
@@ -356,7 +357,8 @@ class PairedStreamDownloadCoordinator(
                 tempFile = finalMuxedFile,
                 fileName = finalFileName,
                 mimeType = resolvedContainer.mimeType,
-                targetSubdir = request.targetSubdir
+                targetSubdir = request.targetSubdir,
+                groupTitle = request.groupTitle
             )
 
             onProgress(

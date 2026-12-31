@@ -105,9 +105,12 @@
 }
 
 # -----------------------------------------------------------------------------
-# 6. Preferences DataStore & WorkManager (ScheduledDownloadWorker, UpdateCheckWorker)
+# 6. Preferences DataStore & WorkManager (ScheduledDownloadWorker, ScheduleWindowStopWorker, UpdateCheckWorker)
 # -----------------------------------------------------------------------------
 -keep class com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class com.sdm.speeddownloadmanager.service.ScheduleWindowStopWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 -keep class com.sdm.speeddownloadmanager.service.UpdateCheckWorker {
@@ -127,6 +130,9 @@
 }
 -keep class com.sdm.speeddownloadmanager.data.settings.AppThemeMode { *; }
 -keep class com.sdm.speeddownloadmanager.data.settings.AppLanguage { *; }
+-keep class com.sdm.speeddownloadmanager.data.settings.ProxyType { *; }
+-keep class com.sdm.speeddownloadmanager.data.settings.DohMode { *; }
+-keep class com.sdm.speeddownloadmanager.engine.extractor.MediaQualityPreset { *; }
 -keep class com.sdm.speeddownloadmanager.ui.settings.SettingsDestination { *; }
 -keep class androidx.datastore.preferences.** { *; }
 -dontwarn androidx.datastore.**

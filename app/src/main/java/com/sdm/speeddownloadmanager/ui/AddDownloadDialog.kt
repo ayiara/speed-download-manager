@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -67,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
+import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
@@ -74,6 +77,7 @@ import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
 import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
+import com.sdm.speeddownloadmanager.util.AutoOrganizeFolderHelper
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -114,6 +118,7 @@ fun AddDownloadDialog(
     prefilledRequest: PrefilledDownloadRequest? = null,
     defaultThreadCount: Int = AppSettings.DEFAULT_THREAD_COUNT,
     autoCategorizeEnabled: Boolean = true,
+    autoOrganizeByFileType: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (
         url: String,
@@ -138,7 +143,22 @@ fun AddDownloadDialog(
         url: String,
         headers: Map<String, String>
     ) -> Unit = { _, _ -> },
-    onOpenInSpeedBrowser: (url: String) -> Unit = {}
+    onOpenInSpeedBrowser: (url: String) -> Unit = {},
+    onOpenBatchQueue: (() -> Unit)? = null,
+    defaultWifiOnly: Boolean = false,
+    onScheduleConfirm: ((
+        url: String,
+        customFileName: String?,
+        threadCount: Int,
+        cookie: String?,
+        referer: String?,
+        userAgent: String?,
+        sourcePageUrl: String?,
+        category: String?,
+        targetSubdir: String?,
+        customHeadersJson: String,
+        scheduleConfig: DownloadScheduleConfig
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var url by remember(prefilledRequest) {
@@ -152,6 +172,10 @@ fun AddDownloadDialog(
             defaultThreadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         )
     }
+    var selectedScheduleConfig by remember(prefilledRequest) {
+        mutableStateOf<DownloadScheduleConfig?>(null)
+    }
+    var showSchedulePicker by remember { mutableStateOf(false) }
     var destinationChoice by remember(prefilledRequest) {
         mutableStateOf<DestinationFolderChoice>(DestinationFolderChoice.Auto)
     }
@@ -202,12 +226,27 @@ fun AddDownloadDialog(
             )
         }
     }
-    val resolvedDisplayPath = remember(destinationChoice, autoDetectedCategory, autoCategorizeEnabled) {
+    val autoOrganizeCategory = remember(autoDetectedCategory) {
+        AutoOrganizeFolderHelper.resolveCategory(autoDetectedCategory)
+    }
+    val resolvedDisplayPath = remember(
+        destinationChoice,
+        autoDetectedCategory,
+        autoOrganizeCategory,
+        autoCategorizeEnabled,
+        autoOrganizeByFileType
+    ) {
         val rawRelativePath = when (val choice = destinationChoice) {
-            DestinationFolderChoice.Auto -> FileCategoryMapper.buildRelativePath(
-                category = autoDetectedCategory,
-                autoCategorizeEnabled = autoCategorizeEnabled
-            )
+            DestinationFolderChoice.Auto -> {
+                if (autoOrganizeByFileType) {
+                    "${FileCategoryMapper.ROOT_DOWNLOADS_DIR}/${FileExporter.APP_FOLDER_NAME}/${autoOrganizeCategory.folderName}"
+                } else {
+                    FileCategoryMapper.buildRelativePath(
+                        category = autoDetectedCategory,
+                        autoCategorizeEnabled = autoCategorizeEnabled
+                    )
+                }
+            }
             DestinationFolderChoice.RootDownloads -> FileCategoryMapper.ROOT_DOWNLOADS_DIR
             is DestinationFolderChoice.Category -> FileCategoryMapper.buildRelativePath(
                 category = choice.category,
@@ -253,6 +292,49 @@ fun AddDownloadDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (prefilledRequest == null && onOpenBatchQueue != null) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenBatchQueue),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.dialog_add_batch_queue_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Text(
+                                    text = stringResource(R.string.dialog_add_batch_queue_subtitle),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (preserveSessionHeaders && prefilledRequest.hasSessionHeaders) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -493,10 +575,10 @@ fun AddDownloadDialog(
                         expanded = showDestinationMenu,
                         onDismissRequest = { showDestinationMenu = false }
                     ) {
-                        val autoSummaryTarget = if (autoCategorizeEnabled) {
-                            stringResource(autoDetectedCategory.labelRes())
-                        } else {
-                            stringResource(R.string.card_folder_downloads)
+                        val autoSummaryTarget = when {
+                            autoOrganizeByFileType -> autoOrganizeCategory.folderName
+                            autoCategorizeEnabled -> stringResource(autoDetectedCategory.labelRes())
+                            else -> stringResource(R.string.card_folder_downloads)
                         }
                         DropdownMenuItem(
                             text = {
@@ -780,6 +862,79 @@ fun AddDownloadDialog(
                     }
                 }
 
+                if (onScheduleConfirm != null && !isExtractorPlatformLink) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showSchedulePicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selectedScheduleConfig != null) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (selectedScheduleConfig != null) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(
+                                        if (selectedScheduleConfig != null) {
+                                            R.string.dialog_add_schedule_selected_title
+                                        } else {
+                                            R.string.dialog_add_schedule_title
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = selectedScheduleConfig?.let { cfg ->
+                                        formatScheduledTime(context, cfg.scheduledAtMs)
+                                    } ?: stringResource(R.string.dialog_add_schedule_subtitle),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selectedScheduleConfig != null) {
+                                IconButton(
+                                    onClick = { selectedScheduleConfig = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.action_cancel_schedule),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(2.dp))
             }
         },
@@ -834,7 +989,7 @@ fun AddDownloadDialog(
                     }
                     val resolvedTargetSubdir = when (val choice = destinationChoice) {
                         DestinationFolderChoice.Auto -> {
-                            if (!autoCategorizeEnabled) {
+                            if (autoOrganizeByFileType || !autoCategorizeEnabled) {
                                 ""
                             } else if (isHlsLink || FileCategoryMapper.hasKnownExtension(trimmedName ?: trimmed)) {
                                 FileCategoryMapper.buildTargetSubdir(autoDetectedCategory)
@@ -845,21 +1000,46 @@ fun AddDownloadDialog(
                         DestinationFolderChoice.RootDownloads -> FileCategoryMapper.EXPLICIT_ROOT_MARKER
                         is DestinationFolderChoice.Category -> FileCategoryMapper.buildTargetSubdir(choice.category)
                     }
-                    onConfirm(
-                        trimmed,
-                        trimmedName,
-                        threadCount,
-                        effectiveCookie,
-                        effectiveReferer,
-                        effectiveUserAgent,
-                        effectiveSourcePageUrl,
-                        resolvedCategory,
-                        resolvedTargetSubdir,
-                        serializedCustomHeaders
-                    )
+                    val activeSchedule = selectedScheduleConfig
+                    if (activeSchedule != null && onScheduleConfirm != null) {
+                        onScheduleConfirm(
+                            trimmed,
+                            trimmedName,
+                            threadCount,
+                            effectiveCookie,
+                            effectiveReferer,
+                            effectiveUserAgent,
+                            effectiveSourcePageUrl,
+                            resolvedCategory,
+                            resolvedTargetSubdir,
+                            serializedCustomHeaders,
+                            activeSchedule
+                        )
+                    } else {
+                        onConfirm(
+                            trimmed,
+                            trimmedName,
+                            threadCount,
+                            effectiveCookie,
+                            effectiveReferer,
+                            effectiveUserAgent,
+                            effectiveSourcePageUrl,
+                            resolvedCategory,
+                            resolvedTargetSubdir,
+                            serializedCustomHeaders
+                        )
+                    }
                 }
             ) {
-                Text(stringResource(R.string.action_download))
+                Text(
+                    stringResource(
+                        if (selectedScheduleConfig != null && onScheduleConfirm != null && !isExtractorPlatformLink) {
+                            R.string.action_schedule
+                        } else {
+                            R.string.action_download
+                        }
+                    )
+                )
             }
         },
         dismissButton = {
@@ -868,6 +1048,24 @@ fun AddDownloadDialog(
             }
         }
     )
+
+    if (showSchedulePicker) {
+        ScheduleDownloadDialog(
+            activeScheduledTimeMs = selectedScheduleConfig?.scheduledAtMs,
+            wifiOnly = defaultWifiOnly,
+            initialEndAtMs = selectedScheduleConfig?.scheduleEndAtMs,
+            initialConstraintsMask = selectedScheduleConfig?.constraintsMask ?: 0,
+            onDismiss = { showSchedulePicker = false },
+            onCancelSchedule = {
+                selectedScheduleConfig = null
+                showSchedulePicker = false
+            },
+            onConfirmScheduleConfig = { config ->
+                selectedScheduleConfig = config
+                showSchedulePicker = false
+            }
+        )
+    }
 }
 
 internal fun readTextFromClipboard(context: Context): String? {

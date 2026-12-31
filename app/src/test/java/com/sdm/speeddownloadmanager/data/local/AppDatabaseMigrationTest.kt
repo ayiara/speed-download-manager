@@ -144,7 +144,12 @@ class AppDatabaseMigrationTest {
 
         // 2. Open with Room at latest version using chained migrations (executes strict schema validation)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, testDbName)
-            .addMigrations(AppDatabase.MIGRATION_7_8, AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
+            .addMigrations(
+                AppDatabase.MIGRATION_7_8,
+                AppDatabase.MIGRATION_8_9,
+                AppDatabase.MIGRATION_9_10,
+                AppDatabase.MIGRATION_10_11
+            )
             .allowMainThreadQueries()
             .build()
 
@@ -298,7 +303,11 @@ class AppDatabaseMigrationTest {
             v8Helper.close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, v8DbName)
-                .addMigrations(AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10)
+                .addMigrations(
+                    AppDatabase.MIGRATION_8_9,
+                    AppDatabase.MIGRATION_9_10,
+                    AppDatabase.MIGRATION_10_11
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -310,11 +319,191 @@ class AppDatabaseMigrationTest {
                 assertEquals("", existing.customHeadersJson)
                 assertEquals(null, existing.etag)
                 assertEquals(null, existing.lastModified)
+                assertEquals(null, existing.groupId)
+                assertEquals(null, existing.groupTitle)
+                assertEquals(0, existing.queueOrder)
+                assertEquals(null, existing.scheduledAt)
+                assertEquals(null, existing.scheduleEndAt)
+                assertEquals(0, existing.scheduleConstraints)
             } finally {
                 db.close()
             }
         } finally {
             context.deleteDatabase(v8DbName)
+        }
+    }
+
+    @Test
+    fun migration10To11_preservesV10RowsAddsFoundationColumnsAndGroupIndex() = runBlocking {
+        val v10DbName = "migration_test_v10_to_v11.db"
+        context.deleteDatabase(v10DbName)
+        try {
+            val v10Helper = LegacyV10DatabaseHelper(context, v10DbName)
+            v10Helper.writableDatabase.use { sqliteDb ->
+                sqliteDb.execSQL(
+                    """
+                    INSERT INTO download_tasks (
+                        id, url, fileName, mimeType, tempFilePath, exportedUri, exportedRelativePath,
+                        category, targetSubdir,
+                        totalBytes, downloadedBytes, threadCount, supportsRange, status, errorMessage,
+                        cookie, referer, userAgent, customHeadersJson, downloadType, totalSegments, completedSegments,
+                        audioPlaylistUrl, sourcePageUrl, trimStartSec, trimEndSec,
+                        remoteZipEntryName, remoteZipLocalHeaderOffset, remoteZipCompressedSize,
+                        remoteZipUncompressedSize, remoteZipMethod, remoteZipCrc32,
+                        etag, lastModified, createdAt, updatedAt
+                    ) VALUES (
+                        11,
+                        'https://cdn.example.com/videos/clip.mp4',
+                        'clip.mp4',
+                        'video/mp4',
+                        '',
+                        'content://media/external/downloads/1100',
+                        'Download/SpeedDownloadManager/Videos',
+                        'Videos',
+                        'SpeedDownloadManager/Videos',
+                        15728640,
+                        15728640,
+                        8,
+                        1,
+                        'COMPLETED',
+                        NULL,
+                        NULL,
+                        'https://example.com',
+                        'SDM/1.3.3',
+                        '',
+                        'DIRECT',
+                        0,
+                        0,
+                        NULL,
+                        'https://example.com/post/11',
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        '"etag-v10"',
+                        'Mon, 28 Dec 2026 10:00:00 GMT',
+                        1735380000000,
+                        1735380005000
+                    )
+                    """.trimIndent()
+                )
+            }
+            v10Helper.close()
+
+            val db = Room.databaseBuilder(context, AppDatabase::class.java, v10DbName)
+                .addMigrations(AppDatabase.MIGRATION_10_11)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                // 1. Verify all 6 foundation columns exist with expected nullability & defaults
+                val columns = mutableMapOf<String, Pair<Int, String?>>()
+                db.openHelper.readableDatabase.query("PRAGMA table_info(download_tasks)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndexOrThrow("name")
+                    val notNullIdx = cursor.getColumnIndexOrThrow("notnull")
+                    val dfltIdx = cursor.getColumnIndexOrThrow("dflt_value")
+                    while (cursor.moveToNext()) {
+                        columns[cursor.getString(nameIdx)] =
+                            cursor.getInt(notNullIdx) to cursor.getString(dfltIdx)
+                    }
+                }
+                assertTrue("groupId column must exist", columns.containsKey("groupId"))
+                assertTrue("groupTitle column must exist", columns.containsKey("groupTitle"))
+                assertTrue("queueOrder column must exist", columns.containsKey("queueOrder"))
+                assertTrue("scheduledAt column must exist", columns.containsKey("scheduledAt"))
+                assertTrue("scheduleEndAt column must exist", columns.containsKey("scheduleEndAt"))
+                assertTrue("scheduleConstraints column must exist", columns.containsKey("scheduleConstraints"))
+                assertEquals(0, columns["groupId"]?.first)
+                assertEquals(0, columns["groupTitle"]?.first)
+                assertEquals(1, columns["queueOrder"]?.first)
+                assertEquals("0", columns["queueOrder"]?.second)
+                assertEquals(0, columns["scheduledAt"]?.first)
+                assertEquals(0, columns["scheduleEndAt"]?.first)
+                assertEquals(1, columns["scheduleConstraints"]?.first)
+                assertEquals("0", columns["scheduleConstraints"]?.second)
+
+                // 2. Verify groupId index was created
+                val indexes = mutableSetOf<String>()
+                db.openHelper.readableDatabase.query("PRAGMA index_list(download_tasks)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndexOrThrow("name")
+                    while (cursor.moveToNext()) {
+                        indexes.add(cursor.getString(nameIdx))
+                    }
+                }
+                assertTrue(
+                    "index_download_tasks_groupId must exist after v10->v11 migration",
+                    indexes.contains("index_download_tasks_groupId")
+                )
+
+                // 3. Verify legacy v10 row survived with safe v11 defaults
+                val dao = db.downloadDao()
+                val legacy = dao.getTaskById(11L)
+                assertNotNull(legacy)
+                assertEquals("clip.mp4", legacy!!.fileName)
+                assertEquals("\"etag-v10\"", legacy.etag)
+                assertEquals("Mon, 28 Dec 2026 10:00:00 GMT", legacy.lastModified)
+                assertEquals(null, legacy.groupId)
+                assertEquals(null, legacy.groupTitle)
+                assertEquals(0, legacy.queueOrder)
+                assertEquals(null, legacy.scheduledAt)
+                assertEquals(null, legacy.scheduleEndAt)
+                assertEquals(0, legacy.scheduleConstraints)
+
+                // 4. Verify group DAO insert, ordered query, status update, and delete
+                val groupId = "group-carousel-v11"
+                val firstId = dao.insertTask(
+                    DownloadTaskEntity(
+                        url = "https://cdn.example.com/ig/photo_02.jpg",
+                        fileName = "ig_02.jpg",
+                        status = DownloadStatus.QUEUED,
+                        groupId = groupId,
+                        groupTitle = "Instagram Carousel",
+                        queueOrder = 1,
+                        scheduledAt = 1735400000000L,
+                        scheduleEndAt = 1735403600000L,
+                        scheduleConstraints = 3
+                    )
+                )
+                val secondId = dao.insertTask(
+                    DownloadTaskEntity(
+                        url = "https://cdn.example.com/ig/photo_01.jpg",
+                        fileName = "ig_01.jpg",
+                        status = DownloadStatus.PAUSED,
+                        groupId = groupId,
+                        groupTitle = "Instagram Carousel",
+                        queueOrder = 0
+                    )
+                )
+                val groupTasks = dao.getTasksByGroupId(groupId)
+                assertEquals(2, groupTasks.size)
+                assertEquals(listOf(secondId, firstId), groupTasks.map { it.id })
+                assertEquals("Instagram Carousel", groupTasks.first().groupTitle)
+                assertEquals(1735400000000L, groupTasks[1].scheduledAt)
+                assertEquals(1735403600000L, groupTasks[1].scheduleEndAt)
+                assertEquals(3, groupTasks[1].scheduleConstraints)
+
+                val updatedCount = dao.updateGroupTasksStatus(
+                    groupId = groupId,
+                    targetStatuses = listOf(DownloadStatus.PAUSED),
+                    newStatus = DownloadStatus.QUEUED,
+                    errorMessage = null
+                )
+                assertEquals(1, updatedCount)
+                assertEquals(DownloadStatus.QUEUED, dao.getTaskById(secondId)?.status)
+
+                val deletedCount = dao.deleteTasksByGroupId(groupId)
+                assertEquals(2, deletedCount)
+                assertTrue(dao.getTasksByGroupId(groupId).isEmpty())
+                // Legacy ungrouped row remains untouched
+                assertNotNull(dao.getTaskById(11L))
+            } finally {
+                db.close()
+            }
+        } finally {
+            context.deleteDatabase(v10DbName)
         }
     }
 
@@ -475,6 +664,120 @@ class AppDatabaseMigrationTest {
                     `remoteZipUncompressedSize` INTEGER,
                     `remoteZipMethod` INTEGER,
                     `remoteZipCrc32` INTEGER,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_chunks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `chunkIndex` INTEGER NOT NULL,
+                    `startByte` INTEGER NOT NULL,
+                    `endByte` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_chunks_taskId` ON `download_chunks` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `hls_segments` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `segmentIndex` INTEGER NOT NULL,
+                    `segmentUrl` TEXT NOT NULL,
+                    `durationSeconds` REAL NOT NULL,
+                    `keyUri` TEXT,
+                    `ivHex` TEXT,
+                    `initSegmentUrl` TEXT,
+                    `localFilePath` TEXT NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    `trackType` TEXT NOT NULL,
+                    `byteRangeOffset` INTEGER,
+                    `byteRangeLength` INTEGER,
+                    `initByteRangeOffset` INTEGER,
+                    `initByteRangeLength` INTEGER,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_hls_segments_taskId` ON `hls_segments` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `bookmarks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_bookmarks_url` ON `bookmarks` (`url`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `browser_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `visitedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_browser_history_visitedAt` ON `browser_history` (`visitedAt`)")
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    private class LegacyV10DatabaseHelper(
+        context: Context,
+        dbName: String
+    ) : SQLiteOpenHelper(context, dbName, null, 10) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_tasks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `fileName` TEXT NOT NULL,
+                    `mimeType` TEXT NOT NULL,
+                    `tempFilePath` TEXT NOT NULL,
+                    `exportedUri` TEXT,
+                    `exportedRelativePath` TEXT,
+                    `category` TEXT NOT NULL,
+                    `targetSubdir` TEXT NOT NULL,
+                    `totalBytes` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `threadCount` INTEGER NOT NULL,
+                    `supportsRange` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `errorMessage` TEXT,
+                    `cookie` TEXT,
+                    `referer` TEXT,
+                    `userAgent` TEXT,
+                    `customHeadersJson` TEXT NOT NULL,
+                    `downloadType` TEXT NOT NULL,
+                    `totalSegments` INTEGER NOT NULL,
+                    `completedSegments` INTEGER NOT NULL,
+                    `audioPlaylistUrl` TEXT,
+                    `sourcePageUrl` TEXT,
+                    `trimStartSec` REAL,
+                    `trimEndSec` REAL,
+                    `remoteZipEntryName` TEXT,
+                    `remoteZipLocalHeaderOffset` INTEGER,
+                    `remoteZipCompressedSize` INTEGER,
+                    `remoteZipUncompressedSize` INTEGER,
+                    `remoteZipMethod` INTEGER,
+                    `remoteZipCrc32` INTEGER,
+                    `etag` TEXT,
+                    `lastModified` TEXT,
                     `createdAt` INTEGER NOT NULL,
                     `updatedAt` INTEGER NOT NULL
                 )

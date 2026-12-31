@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,23 +8,33 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -43,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.RefreshIncompatibleReason
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 
@@ -51,7 +63,11 @@ fun RefreshUrlDialog(
     target: DownloadItemUiModel,
     onDismiss: () -> Unit,
     onConfirm: (taskId: Long, newUrl: String, autoResume: Boolean) -> Unit,
-    onSmartReAuth: ((DownloadItemUiModel) -> Unit)? = null
+    onSmartReAuth: ((DownloadItemUiModel) -> Unit)? = null,
+    dialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
+    onConfirmRestartFromZero: ((taskId: Long, newUrl: String, autoResume: Boolean) -> Unit)? = null,
+    onClearFeedback: () -> Unit = {},
+    onOpenInSpeedBrowser: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val invalidUrlError = stringResource(R.string.error_invalid_url)
@@ -59,6 +75,13 @@ fun RefreshUrlDialog(
     var autoResume by remember(target.id) { mutableStateOf(true) }
     var urlError by remember(target.id) { mutableStateOf<String?>(null) }
     var clipboardSuggestion by remember(target.id) { mutableStateOf<String?>(null) }
+
+    val browseSourceUrl = remember(target.sourcePageUrl, target.referer) {
+        listOfNotNull(
+            target.sourcePageUrl?.trim()?.takeIf { FormatUtils.isValidHttpUrl(it) },
+            target.referer?.trim()?.takeIf { FormatUtils.isValidHttpUrl(it) }
+        ).firstOrNull()
+    }
 
     LaunchedEffect(target.id) {
         val clipUrl = readHttpUrlFromClipboard(context)
@@ -68,7 +91,9 @@ fun RefreshUrlDialog(
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!dialogState.isProbing) onDismiss()
+        },
         icon = {
             Icon(
                 imageVector = Icons.Rounded.Link,
@@ -80,7 +105,9 @@ fun RefreshUrlDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -120,6 +147,7 @@ fun RefreshUrlDialog(
                 if (!target.sourcePageUrl.isNullOrBlank() && onSmartReAuth != null) {
                     FilledTonalButton(
                         onClick = { onSmartReAuth(target) },
+                        enabled = !dialogState.isProbing,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
@@ -136,6 +164,24 @@ fun RefreshUrlDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     HorizontalDivider()
+                } else if (browseSourceUrl != null && onOpenInSpeedBrowser != null) {
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenInSpeedBrowser(browseSourceUrl)
+                        },
+                        enabled = !dialogState.isProbing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.dialog_refresh_open_source_browser))
+                    }
+                    HorizontalDivider()
                 }
 
                 clipboardSuggestion?.let { suggested ->
@@ -143,7 +189,9 @@ fun RefreshUrlDialog(
                         onClick = {
                             newUrl = suggested
                             urlError = null
+                            onClearFeedback()
                         },
+                        enabled = !dialogState.isProbing,
                         label = {
                             Text(
                                 text = stringResource(R.string.action_use_clipboard_url),
@@ -160,26 +208,33 @@ fun RefreshUrlDialog(
                     )
                 }
 
+                val activeErrorText = urlError ?: dialogState.errorMessage
                 OutlinedTextField(
                     value = newUrl,
                     onValueChange = {
                         newUrl = it
                         urlError = null
+                        if (dialogState.warning != null || dialogState.errorMessage != null) {
+                            onClearFeedback()
+                        }
                     },
+                    enabled = !dialogState.isProbing,
                     label = { Text(stringResource(R.string.dialog_refresh_new_url_label)) },
                     placeholder = { Text(stringResource(R.string.dialog_add_url_placeholder)) },
                     singleLine = true,
-                    isError = urlError != null,
+                    isError = activeErrorText != null,
                     supportingText = {
-                        urlError?.let { Text(it) }
+                        activeErrorText?.let { Text(it) }
                     },
                     trailingIcon = {
                         IconButton(
+                            enabled = !dialogState.isProbing,
                             onClick = {
                                 val pasted = readTextFromClipboard(context)
                                 if (!pasted.isNullOrBlank()) {
                                     newUrl = pasted.trim()
                                     urlError = null
+                                    onClearFeedback()
                                 }
                             }
                         ) {
@@ -193,12 +248,94 @@ fun RefreshUrlDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Probe mismatch warning banner (prevents partial-file corruption)
+                dialogState.warning?.let { warning ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = SdmTheme.colors.warningContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, SdmTheme.colors.warning.copy(alpha = 0.55f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WarningAmber,
+                                    contentDescription = null,
+                                    tint = SdmTheme.colors.onWarningContainer,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(18.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.dialog_refresh_incompatible_title),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SdmTheme.colors.onWarningContainer
+                                    )
+                                    val bodyText = when (warning.reason) {
+                                        RefreshIncompatibleReason.CONTENT_LENGTH_MISMATCH ->
+                                            stringResource(
+                                                R.string.dialog_refresh_size_mismatch_body,
+                                                FormatUtils.formatBytes(warning.previousTotalBytes),
+                                                FormatUtils.formatBytes(warning.probedContentLength)
+                                            )
+                                        RefreshIncompatibleReason.RANGE_NOT_SUPPORTED ->
+                                            stringResource(R.string.dialog_refresh_range_unsupported_body)
+                                    }
+                                    Text(
+                                        text = bodyText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = SdmTheme.colors.onWarningContainer
+                                    )
+                                }
+                            }
+
+                            if (onConfirmRestartFromZero != null) {
+                                Button(
+                                    onClick = {
+                                        onConfirmRestartFromZero(
+                                            target.id,
+                                            warning.candidateUrl,
+                                            warning.autoResume
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SdmTheme.colors.warning,
+                                        contentColor = MaterialTheme.colorScheme.surface
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.action_restart_from_zero),
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(
+                            enabled = !dialogState.isProbing,
                             role = Role.Checkbox,
                             onClick = { autoResume = !autoResume }
                         ),
@@ -206,7 +343,8 @@ fun RefreshUrlDialog(
                 ) {
                     Checkbox(
                         checked = autoResume,
-                        onCheckedChange = null
+                        onCheckedChange = null,
+                        enabled = !dialogState.isProbing
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -218,6 +356,7 @@ fun RefreshUrlDialog(
         },
         confirmButton = {
             Button(
+                enabled = !dialogState.isProbing,
                 onClick = {
                     val trimmed = newUrl.trim()
                     if (!FormatUtils.isValidHttpUrl(trimmed)) {
@@ -227,17 +366,30 @@ fun RefreshUrlDialog(
                     }
                 }
             ) {
-                Text(
-                    if (autoResume) {
-                        stringResource(R.string.action_save_and_resume)
-                    } else {
-                        stringResource(R.string.action_save)
-                    }
-                )
+                if (dialogState.isProbing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(stringResource(R.string.dialog_refresh_verifying))
+                } else {
+                    Text(
+                        if (autoResume) {
+                            stringResource(R.string.action_save_and_resume)
+                        } else {
+                            stringResource(R.string.action_save)
+                        }
+                    )
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                enabled = !dialogState.isProbing,
+                onClick = onDismiss
+            ) {
                 Text(stringResource(R.string.action_cancel))
             }
         }

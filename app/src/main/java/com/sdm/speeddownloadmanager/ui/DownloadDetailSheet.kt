@@ -131,6 +131,9 @@ fun DownloadDetailSheet(
     onRetryClick: ((Long) -> Unit)? = null,
     onRefreshUrlClick: ((Long) -> Unit)? = null,
     onSmartReAuthClick: ((Long) -> Unit)? = null,
+    onScheduleClick: ((Long) -> Unit)? = null,
+    onCancelScheduleClick: ((Long) -> Unit)? = null,
+    onStartScheduledNowClick: ((Long) -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState()
 ) {
     // Keep sheetState and ModalBottomSheet isolated from high-frequency telemetry ticks:
@@ -160,7 +163,10 @@ fun DownloadDetailSheet(
                 onOpenCompletedClick = onOpenCompletedClick,
                 onRetryClick = onRetryClick,
                 onRefreshUrlClick = onRefreshUrlClick,
-                onSmartReAuthClick = onSmartReAuthClick
+                onSmartReAuthClick = onSmartReAuthClick,
+                onScheduleClick = onScheduleClick,
+                onCancelScheduleClick = onCancelScheduleClick,
+                onStartScheduledNowClick = onStartScheduledNowClick
             )
         }
     }
@@ -174,7 +180,10 @@ private fun DownloadDetailSheetContent(
     onOpenCompletedClick: (DownloadItemUiModel) -> Unit,
     onRetryClick: ((Long) -> Unit)?,
     onRefreshUrlClick: ((Long) -> Unit)?,
-    onSmartReAuthClick: ((Long) -> Unit)?
+    onSmartReAuthClick: ((Long) -> Unit)?,
+    onScheduleClick: ((Long) -> Unit)? = null,
+    onCancelScheduleClick: ((Long) -> Unit)? = null,
+    onStartScheduledNowClick: ((Long) -> Unit)? = null
 ) {
     val item = itemProvider()
     if (item == null) {
@@ -282,6 +291,111 @@ private fun DownloadDetailSheetContent(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+
+    if (item.status != DownloadStatus.COMPLETED && onScheduleClick != null) {
+        val scheduledStart = item.scheduledAt
+        val startClock = remember(scheduledStart) {
+            scheduledStart?.let { formatScheduleClockShort(context, it) }
+        }
+        val endClock = remember(item.scheduleEndAt) {
+            item.scheduleEndAt?.let { formatScheduleClockShort(context, it) }
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = if (item.hasActiveSchedule) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            border = if (item.hasActiveSchedule) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            } else {
+                SdmTheme.cardBorder
+            }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (item.hasActiveSchedule && startClock != null) {
+                            if (endClock != null) {
+                                stringResource(R.string.card_scheduled_window, startClock, endClock)
+                            } else {
+                                stringResource(R.string.card_scheduled_at, startClock)
+                            }
+                        } else {
+                            stringResource(R.string.action_schedule_item)
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (item.hasActiveSchedule) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    Text(
+                        text = stringResource(R.string.schedule_detail_hint),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (item.hasActiveSchedule && onStartScheduledNowClick != null) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onStartScheduledNowClick(item.id)
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(stringResource(R.string.action_start_now))
+                    }
+                }
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onScheduleClick(item.id)
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (item.hasActiveSchedule) R.string.action_edit else R.string.action_schedule
+                        ),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                if (item.hasActiveSchedule && onCancelScheduleClick != null) {
+                    IconButton(
+                        onClick = { onCancelScheduleClick(item.id) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Cancel,
+                            contentDescription = stringResource(R.string.action_cancel_schedule),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

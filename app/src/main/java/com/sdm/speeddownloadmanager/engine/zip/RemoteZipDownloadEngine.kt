@@ -228,7 +228,8 @@ class RemoteZipDownloadEngine(
                 tempFile = tempFile,
                 fileName = task.fileName,
                 mimeType = task.mimeType,
-                targetSubdir = task.targetSubdir
+                targetSubdir = task.targetSubdir,
+                groupTitle = task.groupTitle
             )
             repository.markTaskCompleted(
                 taskId = taskId,
