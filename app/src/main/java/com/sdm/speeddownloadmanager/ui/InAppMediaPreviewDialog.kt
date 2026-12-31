@@ -1,16 +1,22 @@
 package com.sdm.speeddownloadmanager.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.pdf.PdfRenderer
 import android.view.SurfaceView
+import android.widget.Toast
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,19 +26,29 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +61,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -60,6 +77,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,20 +98,52 @@ import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.zip.ZipInputStream
 
 enum class MediaPreviewKind {
     VIDEO,
     AUDIO,
     IMAGE,
+    PDF,
+    TEXT,
+    ZIP,
     NONE
 }
+
+data class TextPreviewPayload(
+    val text: String,
+    val isTruncated: Boolean,
+    val displayedBytes: Long
+)
+
+data class LocalZipPreviewEntry(
+    val name: String,
+    val sizeBytes: Long,
+    val isDirectory: Boolean
+)
+
+data class LocalZipPreviewPayload(
+    val entries: List<LocalZipPreviewEntry>,
+    val totalUncompressedBytes: Long,
+    val isTruncated: Boolean
+)
 
 object InAppMediaPreviewSupport {
     private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mkv", "webm", "3gp", "ts", "mov")
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "aac", "opus", "ogg", "wav", "flac")
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif")
+    private val TEXT_EXTENSIONS = setOf(
+        "txt", "json", "xml", "csv", "tsv", "log", "md", "markdown",
+        "srt", "vtt", "ass", "ssa", "sub", "html", "htm", "css", "js",
+        "ts", "kt", "java", "py", "sh", "yaml", "yml", "toml", "ini", "conf", "properties"
+    )
 
+    const val MAX_TEXT_PREVIEW_BYTES = 256 * 1024 // 256 KB cap
+    const val MAX_ZIP_PREVIEW_ENTRIES = 1_000
     val PLAYBACK_SPEEDS = listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f)
 
     fun classifyPreviewKind(fileName: String, mimeType: String?): MediaPreviewKind {
@@ -103,6 +153,15 @@ object InAppMediaPreviewSupport {
             normalizedMime.startsWith("video/") || ext in VIDEO_EXTENSIONS -> MediaPreviewKind.VIDEO
             normalizedMime.startsWith("audio/") || ext in AUDIO_EXTENSIONS -> MediaPreviewKind.AUDIO
             normalizedMime.startsWith("image/") || ext in IMAGE_EXTENSIONS -> MediaPreviewKind.IMAGE
+            normalizedMime == "application/pdf" || ext == "pdf" -> MediaPreviewKind.PDF
+            normalizedMime == "application/zip" ||
+                normalizedMime == "application/x-zip-compressed" ||
+                ext == "zip" -> MediaPreviewKind.ZIP
+            normalizedMime.startsWith("text/") ||
+                normalizedMime == "application/json" ||
+                normalizedMime == "application/xml" ||
+                normalizedMime == "application/javascript" ||
+                ext in TEXT_EXTENSIONS -> MediaPreviewKind.TEXT
             else -> MediaPreviewKind.NONE
         }
     }
@@ -110,6 +169,66 @@ object InAppMediaPreviewSupport {
     fun nextPlaybackSpeed(current: Float): Float {
         val idx = PLAYBACK_SPEEDS.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }
         return if (idx < 0) 1.0f else PLAYBACK_SPEEDS[(idx + 1) % PLAYBACK_SPEEDS.size]
+    }
+
+    fun readTruncatedUtf8Text(
+        input: InputStream,
+        maxBytes: Int = MAX_TEXT_PREVIEW_BYTES
+    ): TextPreviewPayload {
+        val safeMax = maxBytes.coerceAtLeast(1024)
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        var truncated = false
+        while (true) {
+            val remaining = safeMax - total
+            if (remaining <= 0) {
+                if (input.read() != -1) truncated = true
+                break
+            }
+            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (read <= 0) break
+            out.write(buffer, 0, read)
+            total += read
+        }
+        return TextPreviewPayload(
+            text = out.toString(StandardCharsets.UTF_8.name()),
+            isTruncated = truncated,
+            displayedBytes = total.toLong()
+        )
+    }
+
+    fun readLocalZipEntries(
+        input: InputStream,
+        maxEntries: Int = MAX_ZIP_PREVIEW_ENTRIES
+    ): LocalZipPreviewPayload {
+        val entries = ArrayList<LocalZipPreviewEntry>()
+        var totalBytes = 0L
+        var truncated = false
+        ZipInputStream(input).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                if (entries.size >= maxEntries) {
+                    truncated = true
+                    break
+                }
+                val entrySize = entry.size.coerceAtLeast(0L)
+                totalBytes += entrySize
+                entries.add(
+                    LocalZipPreviewEntry(
+                        name = entry.name,
+                        sizeBytes = entrySize,
+                        isDirectory = entry.isDirectory
+                    )
+                )
+                zis.closeEntry()
+            }
+        }
+        return LocalZipPreviewPayload(
+            entries = entries,
+            totalUncompressedBytes = totalBytes,
+            isTruncated = truncated
+        )
     }
 }
 
@@ -137,7 +256,7 @@ fun InAppMediaPreviewDialog(
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color.Black
+            color = Color(0xFF0E1117)
         ) {
             Column(
                 modifier = Modifier
@@ -203,6 +322,18 @@ fun InAppMediaPreviewDialog(
                             )
                         }
 
+                        MediaPreviewKind.PDF -> {
+                            NativePdfPreview(uriString = exportedUri)
+                        }
+
+                        MediaPreviewKind.TEXT -> {
+                            TextFilePreview(uriString = exportedUri)
+                        }
+
+                        MediaPreviewKind.ZIP -> {
+                            LocalZipArchivePreview(uriString = exportedUri)
+                        }
+
                         MediaPreviewKind.NONE -> {
                             Text(
                                 text = stringResource(R.string.media_preview_load_error),
@@ -210,6 +341,340 @@ fun InAppMediaPreviewDialog(
                                 style = MaterialTheme.typography.bodyMedium
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativePdfPreview(uriString: String) {
+    val context = LocalContext.current
+    var pageIndex by remember(uriString) { mutableIntStateOf(0) }
+    var pageCount by remember(uriString) { mutableIntStateOf(0) }
+    var renderedBitmap by remember(uriString) { mutableStateOf<Bitmap?>(null) }
+    var isLoading by remember(uriString) { mutableStateOf(true) }
+    var hasError by remember(uriString) { mutableStateOf(false) }
+
+    var scale by remember(uriString, pageIndex) { mutableFloatStateOf(1f) }
+    var offset by remember(uriString, pageIndex) { mutableStateOf(Offset.Zero) }
+
+    LaunchedEffect(uriString, pageIndex) {
+        isLoading = true
+        hasError = false
+        val result = withContext(Dispatchers.IO) {
+            renderPdfPage(context, uriString, pageIndex, maxWidthPx = 1440)
+        }
+        if (result == null) {
+            hasError = true
+            renderedBitmap = null
+        } else {
+            pageCount = result.first
+            renderedBitmap = result.second
+        }
+        isLoading = false
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                isLoading && renderedBitmap == null -> CircularProgressIndicator(color = Color.White)
+                hasError || renderedBitmap == null -> Text(
+                    text = stringResource(R.string.media_preview_load_error),
+                    color = Color.White.copy(alpha = 0.85f),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                else -> {
+                    Image(
+                        bitmap = renderedBitmap!!.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(uriString, pageIndex) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (scale > 1.05f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            scale = 2.2f
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(uriString, pageIndex) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = nextScale
+                                    offset = if (nextScale <= 1.01f) Offset.Zero else offset + pan
+                                }
+                            }
+                            .graphicsLayer(
+                                scaleX = scale,
+                                scaleY = scale,
+                                translationX = offset.x,
+                                translationY = offset.y
+                            )
+                    )
+                }
+            }
+        }
+
+        if (pageCount > 0) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White.copy(alpha = 0.1f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { if (pageIndex > 0) pageIndex-- },
+                        enabled = pageIndex > 0
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = stringResource(R.string.media_preview_pdf_prev),
+                            tint = if (pageIndex > 0) Color.White else Color.White.copy(alpha = 0.3f)
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(R.string.media_preview_pdf_page, pageIndex + 1, pageCount),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    IconButton(
+                        onClick = { if (pageIndex + 1 < pageCount) pageIndex++ },
+                        enabled = pageIndex + 1 < pageCount
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = stringResource(R.string.media_preview_pdf_next),
+                            tint = if (pageIndex + 1 < pageCount) Color.White else Color.White.copy(alpha = 0.3f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextFilePreview(uriString: String) {
+    val context = LocalContext.current
+    val copiedMsg = stringResource(R.string.media_preview_text_copied)
+    val state by produceState<Pair<Boolean, TextPreviewPayload?>>(initialValue = true to null, uriString) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uriString.toUri())?.use { input ->
+                    InAppMediaPreviewSupport.readTruncatedUtf8Text(input)
+                }
+            }.getOrNull()
+        }
+        value = false to loaded
+    }
+
+    val (loading, payload) = state
+    when {
+        loading -> CircularProgressIndicator(color = Color.White)
+        payload == null -> Text(
+            text = stringResource(R.string.media_preview_load_error),
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        else -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (payload.isTruncated) {
+                        Text(
+                            text = stringResource(
+                                R.string.media_preview_text_truncated,
+                                FormatUtils.formatBytes(payload.displayedBytes)
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFBBF24),
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("preview", payload.text))
+                            Toast.makeText(context, copiedMsg, Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_copy),
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF161B22)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState())
+                            .padding(14.dp)
+                    ) {
+                        Text(
+                            text = payload.text,
+                            color = Color(0xFFE6EDF3),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalZipArchivePreview(uriString: String) {
+    val context = LocalContext.current
+    val state by produceState<Pair<Boolean, LocalZipPreviewPayload?>>(initialValue = true to null, uriString) {
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                context.contentResolver.openInputStream(uriString.toUri())?.use { input ->
+                    InAppMediaPreviewSupport.readLocalZipEntries(input)
+                }
+            }.getOrNull()
+        }
+        value = false to loaded
+    }
+
+    val (loading, payload) = state
+    when {
+        loading -> CircularProgressIndicator(color = Color.White)
+        payload == null -> Text(
+            text = stringResource(R.string.media_preview_load_error),
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        payload.entries.isEmpty() -> Text(
+            text = stringResource(R.string.media_preview_zip_empty),
+            color = Color.White.copy(alpha = 0.85f),
+            style = MaterialTheme.typography.bodyMedium
+        )
+        else -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.08f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.media_preview_zip_summary,
+                                payload.entries.size,
+                                FormatUtils.formatBytes(payload.totalUncompressedBytes)
+                            ),
+                            style = MaterialTheme.typography.labelLarge.tabular(),
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (payload.isTruncated) {
+                            Text(
+                                text = stringResource(
+                                    R.string.media_preview_zip_truncated,
+                                    InAppMediaPreviewSupport.MAX_ZIP_PREVIEW_ENTRIES
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFBBF24)
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    items(payload.entries, key = { it.name }) { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
+                                contentDescription = null,
+                                tint = if (entry.isDirectory) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.75f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = entry.name,
+                                color = Color.White,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!entry.isDirectory) {
+                                Text(
+                                    text = FormatUtils.formatBytes(entry.sizeBytes),
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.labelSmall.tabular()
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                     }
                 }
             }
@@ -528,6 +993,37 @@ private fun Media3AudioVideoPlayer(
             }
         }
     }
+}
+
+private fun renderPdfPage(
+    context: Context,
+    uriString: String,
+    pageIndex: Int,
+    maxWidthPx: Int
+): Pair<Int, Bitmap>? {
+    return runCatching {
+        context.contentResolver.openFileDescriptor(uriString.toUri(), "r")?.use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                val count = renderer.pageCount
+                if (count <= 0) return null
+                val safeIndex = pageIndex.coerceIn(0, count - 1)
+                renderer.openPage(safeIndex).use { page ->
+                    val pageWidth = page.width.coerceAtLeast(1)
+                    val pageHeight = page.height.coerceAtLeast(1)
+                    val scale = (maxWidthPx.toFloat() / pageWidth.toFloat()).coerceIn(1f, 3f)
+                    val targetWidth = (pageWidth * scale).toInt().coerceAtMost(maxWidthPx)
+                    val targetHeight = ((pageHeight.toFloat() / pageWidth.toFloat()) * targetWidth)
+                        .toInt()
+                        .coerceIn(1, 3200)
+                    val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(bitmap)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    count to bitmap
+                }
+            }
+        }
+    }.getOrNull()
 }
 
 private fun decodeSampledBitmap(

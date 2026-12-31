@@ -39,16 +39,20 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
@@ -1161,10 +1165,19 @@ private fun DownloadDetailSheetContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                val canPreviewInApp = remember(item.fileName, item.mimeType) {
-                    InAppMediaPreviewSupport.classifyPreviewKind(item.fileName, item.mimeType) != MediaPreviewKind.NONE
+                val previewKind = remember(item.fileName, item.mimeType) {
+                    InAppMediaPreviewSupport.classifyPreviewKind(item.fileName, item.mimeType)
                 }
-                if (canPreviewInApp && onPreviewMediaClick != null) {
+                if (previewKind != MediaPreviewKind.NONE && onPreviewMediaClick != null) {
+                    val previewIcon = when (previewKind) {
+                        MediaPreviewKind.VIDEO -> Icons.Rounded.Movie
+                        MediaPreviewKind.AUDIO -> Icons.Rounded.MusicNote
+                        MediaPreviewKind.IMAGE -> Icons.Rounded.Image
+                        MediaPreviewKind.PDF -> Icons.Rounded.PictureAsPdf
+                        MediaPreviewKind.TEXT -> Icons.Rounded.Description
+                        MediaPreviewKind.ZIP -> Icons.Rounded.FolderZip
+                        MediaPreviewKind.NONE -> Icons.Rounded.Movie
+                    }
                     FilledTonalButton(
                         onClick = {
                             onDismiss()
@@ -1176,7 +1189,7 @@ private fun DownloadDetailSheetContent(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Movie,
+                            imageVector = previewIcon,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )

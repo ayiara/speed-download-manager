@@ -1480,4 +1480,14 @@
     <string name="msg_queue_export_empty">No downloads to export</string>
     <string name="msg_queue_imported">Queued %1$d downloads</string>
     <string name="msg_queue_import_empty">No valid URLs found in file</string>
+
+    <!-- v1.5.0 Extended In-App Preview: PDF, Text & Local ZIP -->
+    <string name="media_preview_pdf_page">Page %1$d of %2$d</string>
+    <string name="media_preview_pdf_prev">Previous page</string>
+    <string name="media_preview_pdf_next">Next page</string>
+    <string name="media_preview_text_truncated">Showing first %1$s — open externally to view full file</string>
+    <string name="media_preview_text_copied">Text copied to clipboard</string>
+    <string name="media_preview_zip_summary">%1$d items • %2$s uncompressed</string>
+    <string name="media_preview_zip_empty">This ZIP archive is empty.</string>
+    <string name="media_preview_zip_truncated">Showing first %1$d entries</string>
 </resources>

@@ -1471,4 +1471,14 @@
     <string name="msg_queue_export_empty">Tidak ada unduhan untuk diekspor</string>
     <string name="msg_queue_imported">%1$d unduhan ditambahkan ke antrean</string>
     <string name="msg_queue_import_empty">Tidak ada URL valid ditemukan di dalam file</string>
+
+    <!-- v1.5.0 Extended In-App Preview: PDF, Text & Local ZIP -->
+    <string name="media_preview_pdf_page">Halaman %1$d dari %2$d</string>
+    <string name="media_preview_pdf_prev">Halaman sebelumnya</string>
+    <string name="media_preview_pdf_next">Halaman berikutnya</string>
+    <string name="media_preview_text_truncated">Menampilkan %1$s pertama — buka di aplikasi lain untuk file penuh</string>
+    <string name="media_preview_text_copied">Teks disalin ke papan klip</string>
+    <string name="media_preview_zip_summary">%1$d item • %2$s tanpa kompresi</string>
+    <string name="media_preview_zip_empty">Arsip ZIP ini kosong.</string>
+    <string name="media_preview_zip_truncated">Menampilkan %1$d entri pertama</string>
 </resources>
