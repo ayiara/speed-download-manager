@@ -1,13 +1,17 @@
 package com.sdm.speeddownloadmanager.data.repository
 
 import android.content.Context
+import android.webkit.CookieManager
 import androidx.core.net.toUri
+import com.sdm.speeddownloadmanager.data.local.DomainRuleDao
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.local.DownloadChunkEntity
 import com.sdm.speeddownloadmanager.data.local.DownloadDao
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
 import com.sdm.speeddownloadmanager.data.local.HlsSegmentEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DirectPositionalWriter
+import com.sdm.speeddownloadmanager.engine.DownloadPriority
 import com.sdm.speeddownloadmanager.engine.DownloadRuntimeMetrics
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
@@ -16,12 +20,14 @@ import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.media.FastStreamRemuxer
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
+import com.sdm.speeddownloadmanager.util.DomainRuleMatcher
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import java.io.File
 import java.net.URLDecoder
@@ -29,7 +35,8 @@ import java.net.URLDecoder
 class DownloadRepository(
     private val downloadDao: DownloadDao,
     private val appContext: Context? = null,
-    private val fileExporter: FileExporter? = null
+    private val fileExporter: FileExporter? = null,
+    private val domainRuleDao: DomainRuleDao? = null
 ) {
     private val _runtimeMetrics = MutableStateFlow<Map<Long, DownloadRuntimeMetrics>>(emptyMap())
     val runtimeMetrics: StateFlow<Map<Long, DownloadRuntimeMetrics>> = _runtimeMetrics.asStateFlow()
@@ -78,11 +85,18 @@ class DownloadRepository(
         groupId: String? = null,
         groupTitle: String? = null,
         queueOrder: Int = 0,
+        priority: Int = DownloadPriority.NORMAL,
+        speedLimitKbps: Int = 0,
         scheduledAt: Long? = null,
         scheduleEndAt: Long? = null,
         scheduleConstraints: Int = 0
     ): Long {
         val cleanUrl = url.trim()
+        val matchedRule = runCatching {
+            val rules = domainRuleDao?.getEnabledRules().orEmpty()
+            DomainRuleMatcher.findBestMatch(sourcePageUrl?.takeIf { it.isNotBlank() } ?: cleanUrl, rules)
+                ?: DomainRuleMatcher.findBestMatch(cleanUrl, rules)
+        }.getOrNull()
         val rawFileName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
             ?: when (downloadType) {
                 DownloadType.HLS -> inferHlsFileNameFromUrl(cleanUrl)
@@ -113,11 +127,28 @@ class DownloadRepository(
                 else -> sanitized
             }
         }
-        val clampedThreads = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
+        val effectiveThreadCount = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
             1
         } else {
-            threadCount.coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
+            val ruleThreads = matchedRule?.threadCount?.takeIf { it > 0 }
+            (ruleThreads ?: threadCount).coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS)
         }
+        val effectiveSpeedLimitKbps = (
+            if (speedLimitKbps > 0) speedLimitKbps else (matchedRule?.speedLimitKbps ?: 0)
+        ).coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+        val effectiveSubdir = targetSubdir?.trim()?.takeIf { it.isNotEmpty() }
+            ?: matchedRule?.targetSubdir?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveCookie = cookie?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (matchedRule?.useBrowserCookies == true) {
+                runCatching { CookieManager.getInstance().getCookie(cleanUrl) }
+                    .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        val mergedHeadersJson = DomainRuleMatcher.mergeCustomHeadersJson(
+            ruleHeadersJson = matchedRule?.customHeadersJson.orEmpty(),
+            taskHeadersJson = customHeadersJson
+        )
         val initialTotalBytes = if (downloadType == DownloadType.REMOTE_ZIP_ENTRY) {
             remoteZipUncompressedSize?.takeIf { it >= 0L } ?: -1L
         } else {
@@ -136,7 +167,7 @@ class DownloadRepository(
                 }
             else -> "application/octet-stream"
         }
-        val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(targetSubdir)
+        val sanitizedSubdir = FileCategoryMapper.sanitizeTargetSubdir(effectiveSubdir)
         val resolvedCategory = category?.trim()?.takeIf { it.isNotEmpty() }
             ?: FileCategoryMapper.extractCategoryFromSubdir(sanitizedSubdir)?.folderName
             ?: when (downloadType) {
@@ -174,16 +205,16 @@ class DownloadRepository(
             category = resolvedCategory,
             targetSubdir = sanitizedSubdir,
             totalBytes = initialTotalBytes,
-            threadCount = clampedThreads,
+            threadCount = effectiveThreadCount,
             supportsRange = downloadType == DownloadType.HLS ||
                 downloadType == DownloadType.DASH ||
                 downloadType == DownloadType.REMOTE_ZIP_ENTRY ||
                 downloadType == DownloadType.PAIRED_STREAM,
             status = DownloadStatus.QUEUED,
-            cookie = cookie?.trim()?.takeIf { it.isNotEmpty() },
+            cookie = effectiveCookie,
             referer = referer?.trim()?.takeIf { it.isNotEmpty() },
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
-            customHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson),
+            customHeadersJson = mergedHeadersJson,
             downloadType = downloadType,
             totalSegments = totalSegments.coerceAtLeast(0),
             completedSegments = 0,
@@ -200,11 +231,65 @@ class DownloadRepository(
             groupId = groupId?.trim()?.takeIf { it.isNotEmpty() },
             groupTitle = groupTitle?.trim()?.takeIf { it.isNotEmpty() },
             queueOrder = queueOrder,
+            priority = DownloadPriority.normalize(priority),
+            speedLimitKbps = effectiveSpeedLimitKbps,
             scheduledAt = scheduledAt,
             scheduleEndAt = scheduleEndAt,
             scheduleConstraints = scheduleConstraints
         )
         return downloadDao.insertTask(entity)
+    }
+
+    suspend fun updateTaskPriority(taskId: Long, priority: Int) {
+        downloadDao.updateTaskPriority(
+            taskId = taskId,
+            priority = DownloadPriority.normalize(priority)
+        )
+    }
+
+    suspend fun updateTaskSpeedLimit(taskId: Long, speedLimitKbps: Int) {
+        downloadDao.updateTaskSpeedLimit(
+            taskId = taskId,
+            speedLimitKbps = speedLimitKbps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+        )
+    }
+
+    suspend fun findPotentialDuplicates(url: String, fileName: String): List<DownloadTaskEntity> {
+        return downloadDao.findPotentialDuplicates(
+            url = url.trim(),
+            fileName = fileName.trim()
+        )
+    }
+
+    fun observeDomainRules(): Flow<List<DomainRuleEntity>> =
+        domainRuleDao?.observeAllRules() ?: flowOf(emptyList())
+
+    suspend fun getEnabledDomainRules(): List<DomainRuleEntity> =
+        domainRuleDao?.getEnabledRules().orEmpty()
+
+    suspend fun upsertDomainRule(rule: DomainRuleEntity): Long {
+        val dao = domainRuleDao ?: return -1L
+        val normalizedPattern = DomainRuleMatcher.normalizePattern(rule.hostPattern)
+            ?: throw IllegalArgumentException("Invalid host pattern: ${rule.hostPattern}")
+        val existing = dao.getRuleByPattern(normalizedPattern)
+        val sanitized = rule.copy(
+            id = if (rule.id > 0L) rule.id else (existing?.id ?: 0L),
+            hostPattern = normalizedPattern,
+            threadCount = rule.threadCount.coerceIn(0, AppSettings.MAX_THREADS),
+            speedLimitKbps = rule.speedLimitKbps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+            targetSubdir = FileCategoryMapper.sanitizeTargetSubdir(rule.targetSubdir),
+            customHeadersJson = CustomHeadersParser.normalizeJson(rule.customHeadersJson),
+            updatedAt = System.currentTimeMillis()
+        )
+        return dao.upsertRule(sanitized)
+    }
+
+    suspend fun setDomainRuleEnabled(ruleId: Long, enabled: Boolean) {
+        domainRuleDao?.setRuleEnabled(ruleId, enabled)
+    }
+
+    suspend fun deleteDomainRule(ruleId: Long) {
+        domainRuleDao?.deleteRuleById(ruleId)
     }
 
     suspend fun updateTaskSchedule(

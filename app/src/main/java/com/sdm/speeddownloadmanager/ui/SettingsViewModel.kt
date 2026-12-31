@@ -15,6 +15,7 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.AdBlocker
 import com.sdm.speeddownloadmanager.browser.adblock.SubscriptionOperationResult
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -25,6 +26,7 @@ import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ProxyOkHttpFactory
 import com.sdm.speeddownloadmanager.engine.ProxyTestResult
+import com.sdm.speeddownloadmanager.engine.extractor.ImportedCookieStatus
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
@@ -135,7 +137,9 @@ data class SettingsUiState(
     val subscribedBlockedDomainCount: Int = 0,
     val subscribedAllowedDomainCount: Int = 0,
     val ytDlpInstallState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
-    val isExtractorAbiSupported: Boolean = true
+    val isExtractorAbiSupported: Boolean = true,
+    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus(),
+    val domainRules: List<DomainRuleEntity> = emptyList()
 )
 
 private data class SettingsDeviceState(
@@ -156,7 +160,8 @@ private data class SettingsDeviceState(
     val adBlockCustomAllowedCount: Int = 0,
     val isFilterListsSyncing: Boolean = false,
     val subscribedBlockedDomainCount: Int = 0,
-    val subscribedAllowedDomainCount: Int = 0
+    val subscribedAllowedDomainCount: Int = 0,
+    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus()
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -218,8 +223,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
         deviceState,
-        app.ytDlpInstaller.state
-    ) { settings, device, ytDlpState ->
+        app.ytDlpInstaller.state,
+        app.repository.observeDomainRules()
+    ) { settings, device, ytDlpState, rules ->
         SettingsUiState(
             settings = settings,
             storageInfo = device.storageInfo,
@@ -241,7 +247,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             subscribedBlockedDomainCount = device.subscribedBlockedDomainCount,
             subscribedAllowedDomainCount = device.subscribedAllowedDomainCount,
             ytDlpInstallState = ytDlpState,
-            isExtractorAbiSupported = isExtractorAbiSupported
+            isExtractorAbiSupported = isExtractorAbiSupported,
+            importedCookieStatus = device.importedCookieStatus,
+            domainRules = rules
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1444,6 +1452,115 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val pm = app.getSystemService(PowerManager::class.java)
             pm?.isIgnoringBatteryOptimizations(app.packageName) ?: false
         }.getOrDefault(false)
+    }
+
+    fun setUniversalBrowserCookieSync(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.setUniversalBrowserCookieSync(enabled)
+        }
+    }
+
+    fun refreshImportedCookieStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = app.extractorCookieManager.getImportedStatus()
+            deviceState.update { it.copy(importedCookieStatus = status) }
+        }
+    }
+
+    fun importCookiesTxt(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > com.sdm.speeddownloadmanager.engine.extractor.ExtractorCookieManager.MAX_IMPORT_BYTES) {
+                            throw IllegalArgumentException("File exceeds 2 MB limit")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toString(StandardCharsets.UTF_8.name())
+                }.orEmpty()
+            }.getOrElse { err ->
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_cookies_txt_invalid, err.message ?: "Read failed"))
+                }
+                return@launch
+            }
+            val result = app.extractorCookieManager.importNetscapeCookies(raw)
+            val updatedStatus = app.extractorCookieManager.getImportedStatus()
+            deviceState.update { it.copy(importedCookieStatus = updatedStatus) }
+            withContext(Dispatchers.Main) {
+                if (result.isValid) {
+                    onMessage(
+                        app.getString(
+                            R.string.msg_cookies_txt_imported,
+                            result.cookieCount,
+                            result.domainCount
+                        )
+                    )
+                } else {
+                    onMessage(
+                        app.getString(
+                            R.string.msg_cookies_txt_invalid,
+                            result.errorReason ?: "Invalid format"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearImportedCookies(onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.extractorCookieManager.clearImportedCookies()
+            deviceState.update { it.copy(importedCookieStatus = ImportedCookieStatus()) }
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_cookies_txt_cleared))
+            }
+        }
+    }
+
+    fun saveDomainRule(rule: DomainRuleEntity, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val normalized = com.sdm.speeddownloadmanager.util.DomainRuleMatcher.normalizePattern(rule.hostPattern)
+            if (normalized == null) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_domain_rule_invalid_host))
+                }
+                return@launch
+            }
+            runSuspendCatching {
+                app.repository.upsertDomainRule(rule.copy(hostPattern = normalized))
+            }.onSuccess {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_domain_rule_saved, normalized))
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    onMessage(err.message ?: app.getString(R.string.msg_domain_rule_invalid_host))
+                }
+            }
+        }
+    }
+
+    fun setDomainRuleEnabled(ruleId: Long, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.repository.setDomainRuleEnabled(ruleId, enabled)
+        }
+    }
+
+    fun deleteDomainRule(ruleId: Long, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.repository.deleteDomainRule(ruleId)
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_domain_rule_deleted))
+            }
+        }
     }
 
     companion object {

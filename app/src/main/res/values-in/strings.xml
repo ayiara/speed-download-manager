@@ -1361,4 +1361,36 @@
     <string name="dialog_refresh_size_mismatch_body">Ukuran file pada tautan baru berbeda (%2$s dibanding sebelumnya %1$s). Melanjutkan berisiko merusak file. Mulai ulang dari 0%%?</string>
     <string name="dialog_refresh_range_unsupported_body">Server baru tidak mendukung fitur lanjutkan (Range). Mulai ulang unduhan dari 0%%?</string>
     <string name="action_restart_from_zero">Mulai ulang dari 0%</string>
+
+    <!-- v1.5.0 Phase 1: Universal Cookie Sync & Per-Domain Download Rules -->
+    <string name="settings_extractor_cookie_sync_card_title">Sinkronisasi Cookie Browser &amp; cookies.txt</string>
+    <string name="settings_extractor_cookie_sync_title">Sinkronkan cookie Speed Browser ke yt-dlp</string>
+    <string name="settings_extractor_cookie_sync_desc">Kirim sesi login Speed Browser secara otomatis untuk YouTube, X, Facebook, Reddit, Twitch, Vimeo, dan aturan domain kustom.</string>
+    <string name="settings_extractor_cookies_txt_title">File cookies.txt kustom (format Netscape)</string>
+    <string name="settings_extractor_cookies_txt_none">Belum ada cookies.txt yang diimpor</string>
+    <string name="settings_extractor_cookies_txt_active">%1$d cookie dari %2$d domain</string>
+    <string name="settings_extractor_cookies_txt_import">Impor cookies.txt</string>
+    <string name="settings_extractor_cookies_txt_clear">Hapus</string>
+    <string name="msg_cookies_txt_imported">Berhasil mengimpor %1$d cookie (%2$d domain)</string>
+    <string name="msg_cookies_txt_invalid">cookies.txt tidak valid: %1$s</string>
+    <string name="msg_cookies_txt_cleared">cookies.txt terimpor dihapus</string>
+
+    <string name="settings_hub_domain_rules_title">Aturan Per-Domain</string>
+    <string name="settings_hub_domain_rules_empty">Belum ada aturan host</string>
+    <string name="settings_hub_domain_rules_count">%1$d aturan aktif</string>
+    <string name="settings_domain_rules_empty_title">Belum ada aturan per-domain</string>
+    <string name="settings_domain_rules_empty_desc">Atur otomatis jumlah thread, batas kecepatan, header kustom, subfolder, atau cookie Speed Browser untuk host tertentu (mis. youtube.com atau *.pixeldrain.com).</string>
+    <string name="settings_domain_rules_add">Tambah aturan</string>
+    <string name="settings_domain_rules_edit">Edit aturan</string>
+    <string name="settings_domain_rules_host_label">Domain atau wildcard</string>
+    <string name="settings_domain_rules_host_hint">mis. youtube.com atau *.mega.nz</string>
+    <string name="settings_domain_rules_threads_label">Thread (0 = default)</string>
+    <string name="settings_domain_rules_speed_label">Batas kecepatan KB/s (0 = default)</string>
+    <string name="settings_domain_rules_subdir_label">Subfolder kustom (opsional)</string>
+    <string name="settings_domain_rules_headers_label">Header kustom (Key: Value per baris)</string>
+    <string name="settings_domain_rules_use_cookies">Gunakan cookie Speed Browser</string>
+    <string name="settings_domain_rules_summary_default">Pengaturan bawaan</string>
+    <string name="msg_domain_rule_saved">Aturan disimpan untuk %1$s</string>
+    <string name="msg_domain_rule_invalid_host">Masukkan domain yang valid (mis. example.com atau *.example.com)</string>
+    <string name="msg_domain_rule_deleted">Aturan dihapus</string>
 </resources>

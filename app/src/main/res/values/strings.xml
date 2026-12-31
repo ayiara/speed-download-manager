@@ -1370,4 +1370,36 @@
     <string name="dialog_refresh_size_mismatch_body">The new link has a different file size (%2$s vs previous %1$s). Resuming would corrupt the file. Restart from 0%% instead?</string>
     <string name="dialog_refresh_range_unsupported_body">The new server does not support resumable range downloads. Restart from 0%% instead?</string>
     <string name="action_restart_from_zero">Restart from 0%</string>
+
+    <!-- v1.5.0 Phase 1: Universal Cookie Sync & Per-Domain Download Rules -->
+    <string name="settings_extractor_cookie_sync_card_title">Browser Cookie Sync &amp; cookies.txt</string>
+    <string name="settings_extractor_cookie_sync_title">Sync Speed Browser cookies to yt-dlp</string>
+    <string name="settings_extractor_cookie_sync_desc">Automatically pass Speed Browser login sessions for YouTube, X, Facebook, Reddit, Twitch, Vimeo, and custom domain rules.</string>
+    <string name="settings_extractor_cookies_txt_title">Custom cookies.txt (Netscape format)</string>
+    <string name="settings_extractor_cookies_txt_none">No cookies.txt imported</string>
+    <string name="settings_extractor_cookies_txt_active">%1$d cookies across %2$d domains</string>
+    <string name="settings_extractor_cookies_txt_import">Import cookies.txt</string>
+    <string name="settings_extractor_cookies_txt_clear">Clear</string>
+    <string name="msg_cookies_txt_imported">Imported %1$d cookies (%2$d domains)</string>
+    <string name="msg_cookies_txt_invalid">Invalid cookies.txt: %1$s</string>
+    <string name="msg_cookies_txt_cleared">Imported cookies.txt cleared</string>
+
+    <string name="settings_hub_domain_rules_title">Per-Domain Rules</string>
+    <string name="settings_hub_domain_rules_empty">No host rules configured</string>
+    <string name="settings_hub_domain_rules_count">%1$d active rules</string>
+    <string name="settings_domain_rules_empty_title">No per-domain rules yet</string>
+    <string name="settings_domain_rules_empty_desc">Override threads, speed limits, custom headers, subfolders, or Speed Browser cookies automatically for specific hosts (e.g. youtube.com or *.pixeldrain.com).</string>
+    <string name="settings_domain_rules_add">Add rule</string>
+    <string name="settings_domain_rules_edit">Edit rule</string>
+    <string name="settings_domain_rules_host_label">Domain or wildcard</string>
+    <string name="settings_domain_rules_host_hint">e.g. youtube.com or *.mega.nz</string>
+    <string name="settings_domain_rules_threads_label">Threads (0 = default)</string>
+    <string name="settings_domain_rules_speed_label">Speed cap KB/s (0 = default)</string>
+    <string name="settings_domain_rules_subdir_label">Custom subfolder (optional)</string>
+    <string name="settings_domain_rules_headers_label">Custom headers (Key: Value per line)</string>
+    <string name="settings_domain_rules_use_cookies">Use Speed Browser cookies</string>
+    <string name="settings_domain_rules_summary_default">Default overrides</string>
+    <string name="msg_domain_rule_saved">Rule saved for %1$s</string>
+    <string name="msg_domain_rule_invalid_host">Enter a valid domain (e.g. example.com or *.example.com)</string>
+    <string name="msg_domain_rule_deleted">Rule deleted</string>
 </resources>

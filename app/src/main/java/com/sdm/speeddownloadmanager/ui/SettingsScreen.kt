@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SmartDisplay
@@ -101,6 +102,7 @@ import com.sdm.speeddownloadmanager.ui.settings.AdBlockManagementScreen
 import com.sdm.speeddownloadmanager.ui.settings.AppearanceLanguageSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.BrowserPrivacySettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.ConnectionsSettingsScreen
+import com.sdm.speeddownloadmanager.ui.settings.DomainRulesScreen
 import com.sdm.speeddownloadmanager.ui.settings.MediaExtractorSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.NetworkPowerSettingsScreen
 import com.sdm.speeddownloadmanager.ui.settings.SETTINGS_SEARCH_INDEX
@@ -415,6 +417,9 @@ fun SettingsRoute(
                             }
 
                             SettingsDestination.MEDIA_EXTRACTOR -> {
+                                LaunchedEffect(Unit) {
+                                    viewModel.refreshImportedCookieStatus()
+                                }
                                 MediaExtractorSettingsScreen(
                                     uiState = uiState,
                                     highlightKey = highlightKey,
@@ -425,6 +430,27 @@ fun SettingsRoute(
                                     },
                                     onUninstallClick = {
                                         viewModel.uninstallYtDlp(onShowMessage)
+                                    },
+                                    onUniversalCookieSyncChange = viewModel::setUniversalBrowserCookieSync,
+                                    onImportCookiesTxt = { uri ->
+                                        viewModel.importCookiesTxt(uri, onShowMessage)
+                                    },
+                                    onClearCookiesTxt = {
+                                        viewModel.clearImportedCookies(onShowMessage)
+                                    }
+                                )
+                            }
+
+                            SettingsDestination.DOMAIN_RULES -> {
+                                DomainRulesScreen(
+                                    rules = uiState.domainRules,
+                                    onNavigateBack = handleNavigateBack,
+                                    onSaveRule = { rule ->
+                                        viewModel.saveDomainRule(rule, onShowMessage)
+                                    },
+                                    onToggleRule = viewModel::setDomainRuleEnabled,
+                                    onDeleteRule = { id ->
+                                        viewModel.deleteDomainRule(id, onShowMessage)
                                     }
                                 )
                             }
@@ -847,6 +873,20 @@ fun SettingsHubScreen(
                             subtitle = extractorSubtitle,
                             icon = Icons.Rounded.SmartDisplay,
                             onClick = { onNavigateTo(SettingsDestination.MEDIA_EXTRACTOR, null) }
+                        )
+
+                        SettingsGroupDivider(insetStart = true)
+
+                        val enabledRuleCount = uiState.domainRules.count { it.enabled }
+                        SettingsHubRow(
+                            title = stringResource(R.string.settings_hub_domain_rules_title),
+                            subtitle = if (enabledRuleCount == 0) {
+                                stringResource(R.string.settings_hub_domain_rules_empty)
+                            } else {
+                                stringResource(R.string.settings_hub_domain_rules_count, enabledRuleCount)
+                            },
+                            icon = Icons.Rounded.Language,
+                            onClick = { onNavigateTo(SettingsDestination.DOMAIN_RULES, null) }
                         )
                     }
                 }

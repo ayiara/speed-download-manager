@@ -8,6 +8,7 @@ enum class SettingsDestination {
     CONNECTIONS,
     NETWORK_POWER,
     MEDIA_EXTRACTOR,
+    DOMAIN_RULES,
     APPEARANCE_LANGUAGE,
     BROWSER_PRIVACY,
     ADBLOCK_FILTERS,
@@ -30,6 +31,8 @@ object SettingsHighlightKeys {
     const val PROXY = "proxy"
     const val ADVANCED_CONNECTION = "advanced_connection"
     const val MEDIA_EXTRACTOR = "media_extractor"
+    const val BROWSER_COOKIE_SYNC = "browser_cookie_sync"
+    const val DOMAIN_RULES = "domain_rules"
     const val WIFI_ONLY = "wifi_only"
     const val AUTO_RESUME = "auto_resume"
     const val LOW_BATTERY = "low_battery"
@@ -103,6 +106,20 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
             "extractor", "ekstraktor", "media", "playlist", "plugin", "install", "update",
             "video downloader", "pengunduh video", "pasang", "perbarui", "1,000+ sites"
         )
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.BROWSER_COOKIE_SYNC,
+        titleRes = R.string.settings_extractor_cookie_sync_title,
+        categoryTitleRes = R.string.settings_hub_extractor_title,
+        destination = SettingsDestination.MEDIA_EXTRACTOR,
+        keywords = listOf("cookie", "cookies", "cookies.txt", "netscape", "login", "session", "youtube", "age", "sync", "sinkron")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.DOMAIN_RULES,
+        titleRes = R.string.settings_hub_domain_rules_title,
+        categoryTitleRes = R.string.settings_hub_domain_rules_title,
+        destination = SettingsDestination.DOMAIN_RULES,
+        keywords = listOf("domain", "host", "rule", "rules", "aturan", "wildcard", "per-domain", "headers", "threads", "speed")
     ),
 
     // Network & power
