@@ -559,7 +559,16 @@ fun SettingsRoute(
                                     onResetDefaults = {
                                         viewModel.resetToDefaults(onShowMessage)
                                     },
-                                    onShowMessage = onShowMessage
+                                    onShowMessage = onShowMessage,
+                                    onResetStatsClick = {
+                                        viewModel.resetDownloadStats(onShowMessage)
+                                    },
+                                    onExportQueueToUri = { uri ->
+                                        viewModel.exportDownloadQueueToUri(uri, onShowMessage)
+                                    },
+                                    onImportQueueFromUri = { uri ->
+                                        viewModel.importDownloadQueueFromUri(uri, onShowMessage)
+                                    }
                                 )
                             }
 

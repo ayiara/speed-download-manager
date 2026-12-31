@@ -323,7 +323,12 @@ class SpeedDownloadApp : Application() {
             downloadDao = database.downloadDao(),
             appContext = applicationContext,
             fileExporter = fileExporter,
-            domainRuleDao = database.domainRuleDao()
+            domainRuleDao = database.domainRuleDao(),
+            onTaskCompletedObserver = { bytes ->
+                val isWifi = isCurrentlyOnWifi()
+                settingsRepository.recordDownloadCompletedStats(bytes, isWifi = isWifi)
+                com.sdm.speeddownloadmanager.widget.SpeedDownloadWidgetProvider.requestUpdate(applicationContext)
+            }
         )
         downloadEngine = MultiThreadDownloadEngine(
             context = applicationContext,
@@ -386,5 +391,14 @@ class SpeedDownloadApp : Application() {
                 runCatching { ytDlpProcessRunner.shutdownWorker("onTrimMemory($level)") }
             }
         }
+    }
+
+    internal fun isCurrentlyOnWifi(): Boolean {
+        return runCatching {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+        }.getOrDefault(false)
     }
 }

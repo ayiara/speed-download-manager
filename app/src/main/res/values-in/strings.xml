@@ -1439,4 +1439,36 @@
     <string name="browser_bookmark_folder_input_label">Nama folder (kosongkan untuk Tanpa folder)</string>
     <string name="browser_bookmark_folder_updated">Folder markah diperbarui</string>
     <string name="cd_move_bookmark_folder">Pindahkan markah ke folder</string>
+
+    <!-- v1.5.0 Phase 5: Duplicate Guard, Storage Breakdown, Analytics & Queue Export/Import -->
+    <string name="dialog_duplicate_title">Unduhan duplikat terdeteksi</string>
+    <string name="dialog_duplicate_body_url">URL ini sudah ada sebagai \"%1$s\" (%2$s). Apa yang ingin Anda lakukan?</string>
+    <string name="dialog_duplicate_body_filename">Unduhan bernama \"%1$s\" sudah ada (%2$s). Apa yang ingin Anda lakukan?</string>
+    <string name="action_duplicate_open_existing">Buka file lama</string>
+    <string name="action_duplicate_resume_existing">Lanjutkan lama</string>
+    <string name="action_duplicate_download_copy">Unduh sebagai salinan</string>
+    <string name="action_duplicate_replace">Timpa</string>
+
+    <string name="settings_storage_breakdown_title">Rincian Penyimpanan</string>
+    <string name="settings_storage_completed_files">Unduhan selesai</string>
+    <string name="settings_storage_active_temp">File sementara aktif (dilindungi)</string>
+    <string name="settings_storage_orphan_temp">File sementara yatim (orphan)</string>
+    <string name="settings_storage_browser_cache">Cache browser</string>
+    <string name="settings_storage_extractor_cache">Cache ekstraktor</string>
+
+    <string name="settings_stats_title">Statistik Unduhan</string>
+    <string name="settings_stats_total_data">Total diunduh</string>
+    <string name="settings_stats_completed_count">File selesai</string>
+    <string name="settings_stats_wifi_vs_mobile">Wi-Fi: %1$s • Seluler: %2$s</string>
+    <string name="settings_stats_reset">Reset statistik</string>
+    <string name="msg_stats_reset">Statistik unduhan direset</string>
+
+    <string name="settings_queue_io_title">Ekspor / Impor Antrean Unduhan</string>
+    <string name="settings_queue_io_desc">Ekspor daftar unduhan ke JSON atau impor tautan dari file antrean tersimpan (.json atau .txt).</string>
+    <string name="settings_queue_export_button">Ekspor antrean</string>
+    <string name="settings_queue_import_button">Impor antrean</string>
+    <string name="msg_queue_exported">%1$d unduhan berhasil diekspor</string>
+    <string name="msg_queue_export_empty">Tidak ada unduhan untuk diekspor</string>
+    <string name="msg_queue_imported">%1$d unduhan ditambahkan ke antrean</string>
+    <string name="msg_queue_import_empty">Tidak ada URL valid ditemukan di dalam file</string>
 </resources>

@@ -239,6 +239,10 @@ fun DownloadListRoute(
         onStartScheduledTaskNowClick = viewModel::startScheduledTaskNow,
         onTaskPriorityChange = viewModel::setTaskPriority,
         onTaskSpeedLimitChange = viewModel::setTaskSpeedLimit,
+        onDuplicateDownloadCopy = viewModel::resolveDuplicateAsCopy,
+        onDuplicateReplace = viewModel::resolveDuplicateReplace,
+        onDuplicateResumeExisting = viewModel::resolveDuplicateResumeExisting,
+        onDuplicateDismiss = viewModel::dismissDuplicateConflict,
         onScheduleGroupClick = viewModel::openScheduleDialogForGroup,
         onCancelGroupScheduleClick = viewModel::cancelGroupSchedule,
         onStartScheduledGroupNowClick = viewModel::startScheduledGroupNow,
@@ -362,6 +366,10 @@ fun DownloadListScreen(
     onStartScheduledTaskNowClick: (Long) -> Unit = {},
     onTaskPriorityChange: (Long, Int) -> Unit = { _, _ -> },
     onTaskSpeedLimitChange: (Long, Int) -> Unit = { _, _ -> },
+    onDuplicateDownloadCopy: () -> Unit = {},
+    onDuplicateReplace: () -> Unit = {},
+    onDuplicateResumeExisting: () -> Unit = {},
+    onDuplicateDismiss: () -> Unit = {},
     onScheduleGroupClick: (String) -> Unit = {},
     onCancelGroupScheduleClick: (String) -> Unit = {},
     onStartScheduledGroupNowClick: (String) -> Unit = {},
@@ -1063,6 +1071,56 @@ fun DownloadListScreen(
             item = activePreview,
             onDismiss = { previewMediaItem = null },
             onOpenExternally = onOpenCompletedClick
+        )
+    }
+
+    uiState.duplicateConflict?.let { conflict ->
+        val existingItem = uiState.items.firstOrNull { it.id == conflict.existingTaskId }
+        val statusText = conflict.existingStatus.name.lowercase().replaceFirstChar { it.uppercase() }
+        val bodyRes = if (conflict.reason == com.sdm.speeddownloadmanager.util.DuplicateMatchReason.EXACT_URL) {
+            R.string.dialog_duplicate_body_url
+        } else {
+            R.string.dialog_duplicate_body_filename
+        }
+        AlertDialog(
+            onDismissRequest = onDuplicateDismiss,
+            title = { Text(stringResource(R.string.dialog_duplicate_title)) },
+            text = {
+                Text(
+                    text = stringResource(bodyRes, conflict.existingFileName, statusText),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onDuplicateReplace) {
+                        Text(stringResource(R.string.action_duplicate_replace))
+                    }
+                    TextButton(onClick = onDuplicateDownloadCopy) {
+                        Text(stringResource(R.string.action_duplicate_download_copy))
+                    }
+                }
+            },
+            dismissButton = {
+                if (conflict.existingStatus == DownloadStatus.COMPLETED && existingItem != null) {
+                    TextButton(
+                        onClick = {
+                            onDuplicateDismiss()
+                            onOpenCompletedClick(existingItem)
+                        }
+                    ) {
+                        Text(stringResource(R.string.action_duplicate_open_existing))
+                    }
+                } else if (conflict.existingStatus != DownloadStatus.COMPLETED) {
+                    TextButton(onClick = onDuplicateResumeExisting) {
+                        Text(stringResource(R.string.action_duplicate_resume_existing))
+                    }
+                } else {
+                    TextButton(onClick = onDuplicateDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
         )
     }
 

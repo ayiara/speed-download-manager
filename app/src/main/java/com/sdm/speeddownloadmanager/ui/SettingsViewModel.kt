@@ -38,7 +38,11 @@ import com.sdm.speeddownloadmanager.util.BackupManager
 import com.sdm.speeddownloadmanager.util.BackupParseResult
 import com.sdm.speeddownloadmanager.util.BackupPayload
 import com.sdm.speeddownloadmanager.util.BackupSettings
+import com.sdm.speeddownloadmanager.util.DownloadAnalyticsSnapshot
+import com.sdm.speeddownloadmanager.util.DownloadStatsCalculator
 import com.sdm.speeddownloadmanager.util.LocaleHelper
+import com.sdm.speeddownloadmanager.util.QueueExportImportManager
+import com.sdm.speeddownloadmanager.util.StorageBreakdown
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import com.sdm.speeddownloadmanager.util.UpdateChecker
 import com.sdm.speeddownloadmanager.util.UpdateNotificationHelper
@@ -139,7 +143,9 @@ data class SettingsUiState(
     val ytDlpInstallState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
     val isExtractorAbiSupported: Boolean = true,
     val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus(),
-    val domainRules: List<DomainRuleEntity> = emptyList()
+    val domainRules: List<DomainRuleEntity> = emptyList(),
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val downloadAnalytics: DownloadAnalyticsSnapshot = DownloadAnalyticsSnapshot()
 )
 
 private data class SettingsDeviceState(
@@ -161,7 +167,9 @@ private data class SettingsDeviceState(
     val isFilterListsSyncing: Boolean = false,
     val subscribedBlockedDomainCount: Int = 0,
     val subscribedAllowedDomainCount: Int = 0,
-    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus()
+    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus(),
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val downloadAnalytics: DownloadAnalyticsSnapshot = DownloadAnalyticsSnapshot()
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -249,7 +257,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             ytDlpInstallState = ytDlpState,
             isExtractorAbiSupported = isExtractorAbiSupported,
             importedCookieStatus = device.importedCookieStatus,
-            domainRules = rules
+            domainRules = rules,
+            storageBreakdown = device.storageBreakdown,
+            downloadAnalytics = device.downloadAnalytics
         )
     }.stateIn(
         scope = viewModelScope,
@@ -285,6 +295,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val storage = readInternalStorageInfo()
             val ignoringBattery = checkIgnoringBatteryOptimizations()
             val cacheBytes = estimateCleanableCacheBytes()
+            val breakdown = computeStorageBreakdown()
+            val allTasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+            val analytics = DownloadStatsCalculator.computeAnalytics(
+                settings = settingsRepository.readCurrentSettings(),
+                tasks = allTasks
+            )
             val customBlocked = AdBlocker.customBlockedDomainCount()
             val customAllowed = AdBlocker.customExceptionDomainCount()
             val subscribedBlocked = AdBlocker.subscribedBlockedDomainCount()
@@ -293,6 +309,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     storageInfo = storage,
                     estimatedCacheBytes = cacheBytes,
+                    storageBreakdown = breakdown,
+                    downloadAnalytics = analytics,
                     isIgnoringBatteryOptimizations = ignoringBattery,
                     adBlockCustomBlockedCount = customBlocked,
                     adBlockCustomAllowedCount = customAllowed,
@@ -1577,6 +1595,151 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 onMessage(app.getString(R.string.msg_domain_rule_deleted))
             }
         }
+    }
+
+    fun resetDownloadStats(onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.resetDownloadStats()
+            refreshSystemInfo()
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_stats_reset))
+            }
+        }
+    }
+
+    fun exportDownloadQueueToUri(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val tasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+            val exportable = tasks.filter { com.sdm.speeddownloadmanager.ui.FormatUtils.isValidHttpUrl(it.url) }
+            if (exportable.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_queue_export_empty))
+                }
+                return@launch
+            }
+            val payload = QueueExportImportManager.exportToJson(
+                tasks = exportable,
+                appVersion = BuildConfig.VERSION_NAME
+            )
+            val result = runSuspendCatching {
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                } ?: throw IllegalStateException("Cannot open output stream")
+            }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = {
+                        onMessage(app.getString(R.string.msg_queue_exported, exportable.size))
+                    },
+                    onFailure = { err ->
+                        onMessage(err.message ?: app.getString(R.string.settings_backup_picker_error))
+                    }
+                )
+            }
+        }
+    }
+
+    fun importDownloadQueueFromUri(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_BACKUP_FILE_BYTES) {
+                            throw IllegalArgumentException("Queue file too large")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toString(StandardCharsets.UTF_8.name())
+                }.orEmpty()
+            }.getOrDefault("")
+            val parsed = QueueExportImportManager.importFromTextOrJson(raw)
+            if (parsed.entries.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_queue_import_empty))
+                }
+                return@launch
+            }
+            val defaultThreads = settingsRepository.readCurrentSettings().defaultThreadCount
+            var inserted = 0
+            for (entry in parsed.entries) {
+                runCatching {
+                    app.repository.createTask(
+                        url = entry.url,
+                        customFileName = entry.fileName.takeIf { it.isNotBlank() },
+                        threadCount = defaultThreads,
+                        targetSubdir = entry.targetSubdir.takeIf { it.isNotBlank() },
+                        groupTitle = entry.groupTitle.takeIf { it.isNotBlank() },
+                        priority = entry.priority,
+                        speedLimitKbps = entry.speedLimitKbps
+                    )
+                    inserted++
+                }
+            }
+            if (inserted > 0) {
+                com.sdm.speeddownloadmanager.service.DownloadForegroundService.dispatchQueue(app)
+            }
+            refreshSystemInfo()
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_queue_imported, inserted))
+            }
+        }
+    }
+
+    private suspend fun computeStorageBreakdown(): StorageBreakdown {
+        val allTasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+        val completedBytes = allTasks
+            .filter { it.status == com.sdm.speeddownloadmanager.engine.DownloadStatus.COMPLETED }
+            .sumOf { maxOf(it.totalBytes.coerceAtLeast(0L), it.downloadedBytes.coerceAtLeast(0L)) }
+
+        val activeTaskIds = allTasks
+            .filter { it.status != com.sdm.speeddownloadmanager.engine.DownloadStatus.COMPLETED }
+            .mapTo(HashSet()) { it.id }
+
+        var activeTempBytes = 0L
+        var orphanTempBytes = 0L
+        val tempDir = app.fileExporter.getTempDownloadsDir(app)
+        if (tempDir.exists() && tempDir.isDirectory) {
+            tempDir.listFiles()?.forEach { entry ->
+                val size = calculateRecursiveSize(entry)
+                val ownerId = extractTaskIdFromStagingEntry(entry.name)
+                    ?: HLS_DIR_REGEX.matchEntire(entry.name)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (ownerId != null && ownerId in activeTaskIds) {
+                    activeTempBytes += size
+                } else {
+                    orphanTempBytes += size
+                }
+            }
+        }
+
+        val browserCacheBytes = run {
+            val cacheRoot = app.cacheDir
+            if (cacheRoot == null) {
+                0L
+            } else {
+                listOf(
+                    File(cacheRoot, "WebView"),
+                    File(cacheRoot, "org.chromium.android_webview"),
+                    File(cacheRoot, "http_cache")
+                ).sumOf { dir -> if (dir.exists()) calculateRecursiveSize(dir) else 0L }
+            }
+        }
+        val extractorCacheDir = File(app.cacheDir, com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor.COOKIE_CACHE_SUBDIR)
+        val extractorCacheBytes = if (extractorCacheDir.exists()) calculateRecursiveSize(extractorCacheDir) else 0L
+
+        return StorageBreakdown(
+            completedDownloadsBytes = completedBytes,
+            activePartialTempBytes = activeTempBytes,
+            orphanTempBytes = orphanTempBytes,
+            browserCacheBytes = browserCacheBytes,
+            extractorCacheBytes = extractorCacheBytes
+        )
     }
 
     companion object {

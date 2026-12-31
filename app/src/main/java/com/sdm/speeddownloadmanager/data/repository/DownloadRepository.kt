@@ -36,7 +36,8 @@ class DownloadRepository(
     private val downloadDao: DownloadDao,
     private val appContext: Context? = null,
     private val fileExporter: FileExporter? = null,
-    private val domainRuleDao: DomainRuleDao? = null
+    private val domainRuleDao: DomainRuleDao? = null,
+    private val onTaskCompletedObserver: (suspend (Long) -> Unit)? = null
 ) {
     private val _runtimeMetrics = MutableStateFlow<Map<Long, DownloadRuntimeMetrics>>(emptyMap())
     val runtimeMetrics: StateFlow<Map<Long, DownloadRuntimeMetrics>> = _runtimeMetrics.asStateFlow()
@@ -616,6 +617,10 @@ class DownloadRepository(
             targetSubdir = resolvedSubdir
         )
         clearRuntimeMetrics(taskId)
+        val finalBytes = maxOf(downloadedBytes, totalBytes).coerceAtLeast(0L)
+        onTaskCompletedObserver?.let { observer ->
+            runCatching { observer(finalBytes) }
+        }
     }
 
     suspend fun deleteTask(taskId: Long) {

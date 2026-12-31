@@ -1448,4 +1448,36 @@
     <string name="browser_bookmark_folder_input_label">Folder name (leave blank for Unfiled)</string>
     <string name="browser_bookmark_folder_updated">Bookmark folder updated</string>
     <string name="cd_move_bookmark_folder">Move bookmark to folder</string>
+
+    <!-- v1.5.0 Phase 5: Duplicate Guard, Storage Breakdown, Analytics & Queue Export/Import -->
+    <string name="dialog_duplicate_title">Duplicate download detected</string>
+    <string name="dialog_duplicate_body_url">This URL already exists as \"%1$s\" (%2$s). What would you like to do?</string>
+    <string name="dialog_duplicate_body_filename">A download named \"%1$s\" already exists (%2$s). What would you like to do?</string>
+    <string name="action_duplicate_open_existing">Open existing</string>
+    <string name="action_duplicate_resume_existing">Resume existing</string>
+    <string name="action_duplicate_download_copy">Download as copy</string>
+    <string name="action_duplicate_replace">Replace</string>
+
+    <string name="settings_storage_breakdown_title">Storage Breakdown</string>
+    <string name="settings_storage_completed_files">Completed downloads</string>
+    <string name="settings_storage_active_temp">Active partial files (protected)</string>
+    <string name="settings_storage_orphan_temp">Orphaned temp files</string>
+    <string name="settings_storage_browser_cache">Browser cache</string>
+    <string name="settings_storage_extractor_cache">Extractor cache</string>
+
+    <string name="settings_stats_title">Download Statistics</string>
+    <string name="settings_stats_total_data">Total downloaded</string>
+    <string name="settings_stats_completed_count">Completed files</string>
+    <string name="settings_stats_wifi_vs_mobile">Wi-Fi: %1$s • Mobile: %2$s</string>
+    <string name="settings_stats_reset">Reset stats</string>
+    <string name="msg_stats_reset">Download statistics reset</string>
+
+    <string name="settings_queue_io_title">Download Queue Export / Import</string>
+    <string name="settings_queue_io_desc">Export your download list to JSON or import URLs from a saved queue file (.json or .txt).</string>
+    <string name="settings_queue_export_button">Export queue</string>
+    <string name="settings_queue_import_button">Import queue</string>
+    <string name="msg_queue_exported">Exported %1$d downloads</string>
+    <string name="msg_queue_export_empty">No downloads to export</string>
+    <string name="msg_queue_imported">Queued %1$d downloads</string>
+    <string name="msg_queue_import_empty">No valid URLs found in file</string>
 </resources>

@@ -325,6 +325,7 @@ data class DownloadListUiState(
     val clipboardBannerUrl: String? = null,
     val refreshUrlTarget: DownloadItemUiModel? = null,
     val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
+    val duplicateConflict: DuplicateConflictState? = null,
     val snackbarEvent: SnackbarEvent? = null
 ) {
     val isMultiSelectMode: Boolean
@@ -333,6 +334,25 @@ data class DownloadListUiState(
     val hasLiveDownloads: Boolean
         get() = downloadingCount > 0 || queuedCount > 0
 }
+
+@Immutable
+data class DuplicateConflictState(
+    val existingTaskId: Long,
+    val existingFileName: String,
+    val existingStatus: DownloadStatus,
+    val existingExportedUri: String?,
+    val reason: com.sdm.speeddownloadmanager.util.DuplicateMatchReason,
+    val url: String,
+    val customFileName: String?,
+    val threadCount: Int,
+    val cookie: String?,
+    val referer: String?,
+    val userAgent: String?,
+    val sourcePageUrl: String?,
+    val category: String?,
+    val targetSubdir: String?,
+    val customHeadersJson: String
+)
 
 data class SnackbarEvent(
     val id: Long,
@@ -364,6 +384,7 @@ private data class LocalUiFlags(
     val clipboardBannerUrl: String? = null,
     val refreshUrlTargetId: Long? = null,
     val refreshUrlDialogState: RefreshUrlDialogState = RefreshUrlDialogState(),
+    val duplicateConflict: DuplicateConflictState? = null,
     val snackbarEvent: SnackbarEvent? = null
 )
 
@@ -607,6 +628,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             clipboardBannerUrl = effectiveClipboardUrl,
             refreshUrlTarget = refreshTarget,
             refreshUrlDialogState = flags.refreshUrlDialogState,
+            duplicateConflict = flags.duplicateConflict,
             snackbarEvent = flags.snackbarEvent
         )
     }
@@ -1451,7 +1473,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         sourcePageUrl: String? = null,
         category: String? = null,
         targetSubdir: String? = null,
-        customHeadersJson: String = ""
+        customHeadersJson: String = "",
+        skipDuplicateCheck: Boolean = false
     ) {
         val cleanUrl = url.trim()
         val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
@@ -1510,10 +1533,47 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
-        sessionAddedUrls.add(cleanUrl)
-        dismissedClipboardUrls.add(cleanUrl)
-
         viewModelScope.launch {
+            if (!skipDuplicateCheck) {
+                val candidateName = customFileName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: DownloadRepository.inferFileNameFromUrl(cleanUrl)
+                val candidates = repository.findPotentialDuplicates(cleanUrl, candidateName)
+                val match = com.sdm.speeddownloadmanager.util.DuplicateDownloadDetector.findBestDuplicate(
+                    candidateUrl = cleanUrl,
+                    candidateFileName = candidateName,
+                    existingTasks = candidates
+                )
+                if (match != null) {
+                    localFlags.update { current ->
+                        current.copy(
+                            isAddDialogVisible = false,
+                            prefilledAddRequest = null,
+                            duplicateConflict = DuplicateConflictState(
+                                existingTaskId = match.existingTask.id,
+                                existingFileName = match.existingTask.fileName,
+                                existingStatus = match.existingTask.status,
+                                existingExportedUri = match.existingTask.exportedUri,
+                                reason = match.reason,
+                                url = cleanUrl,
+                                customFileName = customFileName,
+                                threadCount = threadCount,
+                                cookie = cookie,
+                                referer = referer,
+                                userAgent = userAgent,
+                                sourcePageUrl = sourcePageUrl,
+                                category = category,
+                                targetSubdir = targetSubdir,
+                                customHeadersJson = normalizedHeadersJson
+                            )
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            sessionAddedUrls.add(cleanUrl)
+            dismissedClipboardUrls.add(cleanUrl)
+
             val taskId = repository.createTask(
                 url = cleanUrl,
                 customFileName = customFileName,
@@ -1531,6 +1591,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 current.copy(
                     isAddDialogVisible = false,
                     prefilledAddRequest = null,
+                    duplicateConflict = null,
                     clipboardBannerUrl = if (current.clipboardBannerUrl == cleanUrl) {
                         null
                     } else {
@@ -1544,6 +1605,64 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             DownloadForegroundService.startOrResume(app, taskId)
+        }
+    }
+
+    fun dismissDuplicateConflict() {
+        localFlags.update { it.copy(duplicateConflict = null) }
+    }
+
+    fun resolveDuplicateAsCopy() {
+        val conflict = localFlags.value.duplicateConflict ?: return
+        localFlags.update { it.copy(duplicateConflict = null) }
+        viewModelScope.launch {
+            val allNames = repository.getAllTasks().map { it.fileName }
+            val baseName = conflict.customFileName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: conflict.existingFileName
+            val copyName = com.sdm.speeddownloadmanager.util.DuplicateDownloadDetector
+                .buildCopyFileName(baseName, allNames)
+            addDownload(
+                url = conflict.url,
+                customFileName = copyName,
+                threadCount = conflict.threadCount,
+                cookie = conflict.cookie,
+                referer = conflict.referer,
+                userAgent = conflict.userAgent,
+                sourcePageUrl = conflict.sourcePageUrl,
+                category = conflict.category,
+                targetSubdir = conflict.targetSubdir,
+                customHeadersJson = conflict.customHeadersJson,
+                skipDuplicateCheck = true
+            )
+        }
+    }
+
+    fun resolveDuplicateReplace() {
+        val conflict = localFlags.value.duplicateConflict ?: return
+        localFlags.update { it.copy(duplicateConflict = null) }
+        viewModelScope.launch {
+            repository.deleteTask(conflict.existingTaskId)
+            addDownload(
+                url = conflict.url,
+                customFileName = conflict.customFileName,
+                threadCount = conflict.threadCount,
+                cookie = conflict.cookie,
+                referer = conflict.referer,
+                userAgent = conflict.userAgent,
+                sourcePageUrl = conflict.sourcePageUrl,
+                category = conflict.category,
+                targetSubdir = conflict.targetSubdir,
+                customHeadersJson = conflict.customHeadersJson,
+                skipDuplicateCheck = true
+            )
+        }
+    }
+
+    fun resolveDuplicateResumeExisting() {
+        val conflict = localFlags.value.duplicateConflict ?: return
+        localFlags.update { it.copy(duplicateConflict = null) }
+        if (conflict.existingStatus != DownloadStatus.COMPLETED) {
+            DownloadForegroundService.startOrResume(app, conflict.existingTaskId)
         }
     }
 

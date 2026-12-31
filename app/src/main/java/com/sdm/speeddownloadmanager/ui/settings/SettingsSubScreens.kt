@@ -1631,7 +1631,10 @@ fun StorageDataSettingsScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAutoOrganizeByFileTypeChange: (Boolean) -> Unit = {},
-    onAutoOrganizeByGroupChange: (Boolean) -> Unit = {}
+    onAutoOrganizeByGroupChange: (Boolean) -> Unit = {},
+    onResetStatsClick: () -> Unit = {},
+    onExportQueueToUri: (Uri) -> Unit = {},
+    onImportQueueFromUri: (Uri) -> Unit = {}
 ) {
     val settings = uiState.settings
     val storage = uiState.storageInfo
@@ -1662,6 +1665,22 @@ fun StorageDataSettingsScreen(
     ) { uri ->
         if (uri != null) {
             onInspectBackupFromUri(uri)
+        }
+    }
+
+    val exportQueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportQueueToUri(uri)
+        }
+    }
+
+    val importQueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportQueueFromUri(uri)
         }
     }
 
@@ -2133,6 +2152,166 @@ fun StorageDataSettingsScreen(
                 }
             }
 
+            // Card 4b: Storage Breakdown Dashboard
+            item(key = "storage_breakdown_card") {
+                val breakdown = uiState.storageBreakdown
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_storage_breakdown_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_completed_files),
+                            value = FormatUtils.formatBytes(breakdown.completedDownloadsBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_active_temp),
+                            value = FormatUtils.formatBytes(breakdown.activePartialTempBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_orphan_temp),
+                            value = FormatUtils.formatBytes(breakdown.orphanTempBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_browser_cache),
+                            value = FormatUtils.formatBytes(breakdown.browserCacheBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_extractor_cache),
+                            value = FormatUtils.formatBytes(breakdown.extractorCacheBytes)
+                        )
+                    }
+                }
+            }
+
+            // Card 4c: Download Statistics & Wi-Fi vs Mobile Breakdown
+            item(key = "download_analytics_card") {
+                val stats = uiState.downloadAnalytics
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_stats_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = onResetStatsClick) {
+                                Text(stringResource(R.string.settings_stats_reset))
+                            }
+                        }
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_stats_total_data),
+                            value = FormatUtils.formatBytes(stats.totalBytesDownloaded)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_stats_completed_count),
+                            value = stats.completedCount.toString()
+                        )
+                        if (stats.wifiBytesDownloaded > 0L || stats.cellularBytesDownloaded > 0L) {
+                            LinearProgressIndicator(
+                                progress = { stats.wifiFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                drawStopIndicator = {}
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_stats_wifi_vs_mobile,
+                                    FormatUtils.formatBytes(stats.wifiBytesDownloaded),
+                                    FormatUtils.formatBytes(stats.cellularBytesDownloaded)
+                                ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (stats.categoryDistribution.isNotEmpty()) {
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                stats.categoryDistribution.forEach { (cat, count) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ) {
+                                        Text(
+                                            text = "$cat: $count",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 4d: Queue Export / Import (.json / .txt)
+            item(key = "queue_export_import_card") {
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_queue_io_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_queue_io_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        exportQueueLauncher.launch(
+                                            com.sdm.speeddownloadmanager.util.QueueExportImportManager.defaultExportFileName()
+                                        )
+                                    }.onFailure { onShowMessage(backupPickerErrorMsg) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_queue_export_button))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        importQueueLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "*/*")
+                                        )
+                                    }.onFailure { onShowMessage(backupPickerErrorMsg) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_queue_import_button))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Card 3: Separated Reset to defaults section at bottom
             item(key = SettingsHighlightKeys.RESET_DEFAULTS) {
                 Column(
@@ -2274,6 +2453,33 @@ fun StorageDataSettingsScreen(
                     Text(stringResource(R.string.action_cancel))
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun StorageMetricRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
