@@ -3,6 +3,7 @@ package com.sdm.speeddownloadmanager.data.local
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.sdm.speeddownloadmanager.engine.DownloadPriority
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 
@@ -49,6 +50,8 @@ data class DownloadTaskEntity(
     val groupId: String? = null,
     val groupTitle: String? = null,
     val queueOrder: Int = 0,
+    val priority: Int = DownloadPriority.NORMAL,
+    val speedLimitKbps: Int = 0,
     val scheduledAt: Long? = null,
     val scheduleEndAt: Long? = null,
     val scheduleConstraints: Int = 0,
