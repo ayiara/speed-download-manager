@@ -131,6 +131,7 @@ fun ConnectionsSettingsScreen(
     onDefaultThreadCountChange: (Int) -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
+    onScheduledSpeedProfileChange: (Boolean, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onSaveProxyConfig: (ProxyConfig) -> Unit,
     onTestProxyConnection: (ProxyConfig) -> Unit,
     onClearProxyTestState: () -> Unit,
@@ -384,6 +385,14 @@ fun ConnectionsSettingsScreen(
                 }
             }
 
+            // Card 3b: Scheduled Bandwidth Profile (Daytime cap / Night full speed)
+            item(key = "scheduled_bandwidth_profile") {
+                ScheduledBandwidthProfileCard(
+                    settings = settings,
+                    onSaveProfile = onScheduledSpeedProfileChange
+                )
+            }
+
             // Card 4: Proxy Server Configuration
             item(key = SettingsHighlightKeys.PROXY) {
                 ProxySettingsCard(
@@ -445,6 +454,149 @@ fun ConnectionsSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledBandwidthProfileCard(
+    settings: AppSettings,
+    onSaveProfile: (Boolean, Int, Int, Int) -> Unit
+) {
+    val activeNow = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .isScheduledWindowActiveNow(settings)
+    val startText = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .formatMinuteOfDay(settings.scheduledSpeedStartMinute)
+    val endText = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .formatMinuteOfDay(settings.scheduledSpeedEndMinute)
+
+    SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = settings.scheduledSpeedLimitEnabled,
+                    onCheckedChange = { enabled ->
+                        val defaultLimit = if (settings.scheduledSpeedLimitKBps > 0) {
+                            settings.scheduledSpeedLimitKBps
+                        } else {
+                            1024
+                        }
+                        onSaveProfile(
+                            enabled,
+                            defaultLimit,
+                            settings.scheduledSpeedStartMinute,
+                            settings.scheduledSpeedEndMinute
+                        )
+                    }
+                )
+            }
+
+            AnimatedVisibility(visible = settings.scheduledSpeedLimitEnabled) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = SdmTheme.dividerColor)
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_window, startText, endText),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (activeNow) {
+                            val capText = if (settings.scheduledSpeedLimitKBps <= 0) {
+                                stringResource(R.string.settings_speed_limit_unlimited)
+                            } else {
+                                "${settings.scheduledSpeedLimitKBps} KB/s"
+                            }
+                            stringResource(R.string.settings_scheduled_speed_status_active, capText)
+                        } else {
+                            stringResource(R.string.settings_scheduled_speed_status_inactive)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val windowPresets = listOf(
+                            Triple(R.string.settings_scheduled_speed_preset_daytime, 8 * 60, 23 * 60),
+                            Triple(R.string.settings_scheduled_speed_preset_work, 9 * 60, 18 * 60),
+                            Triple(R.string.settings_scheduled_speed_preset_night, 22 * 60, 6 * 60)
+                        )
+                        windowPresets.forEach { (labelRes, startMin, endMin) ->
+                            val selected = settings.scheduledSpeedStartMinute == startMin &&
+                                settings.scheduledSpeedEndMinute == endMin
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onSaveProfile(true, settings.scheduledSpeedLimitKBps, startMin, endMin)
+                                },
+                                label = { Text(stringResource(labelRes)) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_cap_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val capPresets = listOf(
+                            0 to stringResource(R.string.settings_speed_limit_unlimited),
+                            512 to "512 KB/s",
+                            1024 to "1 MB/s",
+                            2048 to "2 MB/s",
+                            5120 to "5 MB/s"
+                        )
+                        capPresets.forEach { (kbps, label) ->
+                            FilterChip(
+                                selected = settings.scheduledSpeedLimitKBps == kbps,
+                                onClick = {
+                                    onSaveProfile(
+                                        true,
+                                        kbps,
+                                        settings.scheduledSpeedStartMinute,
+                                        settings.scheduledSpeedEndMinute
+                                    )
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

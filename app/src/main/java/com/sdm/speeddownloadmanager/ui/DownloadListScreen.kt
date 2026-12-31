@@ -237,6 +237,8 @@ fun DownloadListRoute(
         onScheduleTaskClick = viewModel::openScheduleDialogForTask,
         onCancelTaskScheduleClick = viewModel::cancelTaskSchedule,
         onStartScheduledTaskNowClick = viewModel::startScheduledTaskNow,
+        onTaskPriorityChange = viewModel::setTaskPriority,
+        onTaskSpeedLimitChange = viewModel::setTaskSpeedLimit,
         onScheduleGroupClick = viewModel::openScheduleDialogForGroup,
         onCancelGroupScheduleClick = viewModel::cancelGroupSchedule,
         onStartScheduledGroupNowClick = viewModel::startScheduledGroupNow,
@@ -358,6 +360,8 @@ fun DownloadListScreen(
     onScheduleTaskClick: (Long) -> Unit = {},
     onCancelTaskScheduleClick: (Long) -> Unit = {},
     onStartScheduledTaskNowClick: (Long) -> Unit = {},
+    onTaskPriorityChange: (Long, Int) -> Unit = { _, _ -> },
+    onTaskSpeedLimitChange: (Long, Int) -> Unit = { _, _ -> },
     onScheduleGroupClick: (String) -> Unit = {},
     onCancelGroupScheduleClick: (String) -> Unit = {},
     onStartScheduledGroupNowClick: (String) -> Unit = {},
@@ -1044,7 +1048,9 @@ fun DownloadListScreen(
                 onSmartReAuthClick = onSmartReAuthClick,
                 onScheduleClick = onScheduleTaskClick,
                 onCancelScheduleClick = onCancelTaskScheduleClick,
-                onStartScheduledNowClick = onStartScheduledTaskNowClick
+                onStartScheduledNowClick = onStartScheduledTaskNowClick,
+                onPriorityChange = onTaskPriorityChange,
+                onTaskSpeedLimitChange = onTaskSpeedLimitChange
             )
         }
     }

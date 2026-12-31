@@ -1402,4 +1402,22 @@
     <string name="msg_domain_rule_saved">Rule saved for %1$s</string>
     <string name="msg_domain_rule_invalid_host">Enter a valid domain (e.g. example.com or *.example.com)</string>
     <string name="msg_domain_rule_deleted">Rule deleted</string>
+
+    <!-- v1.5.0 Phase 2: Priority Queue & Scheduled Bandwidth Profile -->
+    <string name="priority_label">Priority</string>
+    <string name="priority_high">High</string>
+    <string name="priority_normal">Normal</string>
+    <string name="priority_low">Low</string>
+    <string name="task_speed_limit_label">Task speed cap</string>
+    <string name="task_speed_limit_inherit">Global limit</string>
+    <string name="task_speed_limit_value">%1$d KB/s</string>
+    <string name="settings_scheduled_speed_title">Scheduled Bandwidth Profile</string>
+    <string name="settings_scheduled_speed_desc">Apply an alternate speed limit during selected hours (e.g., daytime cap, full speed at night).</string>
+    <string name="settings_scheduled_speed_window">Active window: %1$s – %2$s</string>
+    <string name="settings_scheduled_speed_status_active">Scheduled limit active right now (%1$s)</string>
+    <string name="settings_scheduled_speed_status_inactive">Outside scheduled window — using base limit</string>
+    <string name="settings_scheduled_speed_preset_daytime">Daytime (08:00–23:00)</string>
+    <string name="settings_scheduled_speed_preset_work">Work (09:00–18:00)</string>
+    <string name="settings_scheduled_speed_preset_night">Night (22:00–06:00)</string>
+    <string name="settings_scheduled_speed_cap_label">Window speed limit</string>
 </resources>

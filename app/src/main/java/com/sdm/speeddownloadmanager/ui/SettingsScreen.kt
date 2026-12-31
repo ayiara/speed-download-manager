@@ -388,6 +388,7 @@ fun SettingsRoute(
                                     onDefaultThreadCountChange = viewModel::setDefaultThreadCount,
                                     onMaxConcurrentChange = viewModel::setMaxConcurrentDownloads,
                                     onSpeedLimitChange = viewModel::setSpeedLimitKBps,
+                                    onScheduledSpeedProfileChange = viewModel::setScheduledSpeedProfile,
                                     onSaveProxyConfig = { config ->
                                         viewModel.saveProxyConfig(config, onShowMessage)
                                     },

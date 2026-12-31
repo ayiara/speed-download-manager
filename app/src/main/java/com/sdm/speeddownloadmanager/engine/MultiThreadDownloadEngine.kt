@@ -173,6 +173,7 @@ class MultiThreadDownloadEngine(
 
         repository.clearRuntimeMetrics(taskId)
         repository.updateTaskStatus(taskId, DownloadStatus.DOWNLOADING, errorMessage = null)
+        bandwidthLimiter.setTaskSpeedLimitKBps(taskId, initialTask.speedLimitKbps)
 
         val totalDownloadedAtomic = AtomicLong(existingChunks.sumOf { it.downloadedBytes })
         val activeThreadsAtomic = AtomicInteger(0)
@@ -2176,7 +2177,7 @@ class MultiThreadDownloadEngine(
                             onFirstByte()
                         }
 
-                        bandwidthLimiter.acquire(bytesRead)
+                        bandwidthLimiter.acquire(bytesRead, taskId = taskId)
                         currentCoroutineContext().ensureActive()
 
                         buffered += bytesRead

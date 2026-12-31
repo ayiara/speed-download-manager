@@ -1460,6 +1460,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setScheduledSpeedProfile(
+        enabled: Boolean,
+        limitKBps: Int,
+        startMinute: Int,
+        endMinute: Int
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.setScheduledSpeedProfile(
+                enabled = enabled,
+                limitKBps = limitKBps,
+                startMinute = startMinute,
+                endMinute = endMinute
+            )
+        }
+    }
+
     fun refreshImportedCookieStatus() {
         viewModelScope.launch(Dispatchers.IO) {
             val status = app.extractorCookieManager.getImportedStatus()

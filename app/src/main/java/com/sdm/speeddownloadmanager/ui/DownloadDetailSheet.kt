@@ -134,6 +134,9 @@ fun DownloadDetailSheet(
     onScheduleClick: ((Long) -> Unit)? = null,
     onCancelScheduleClick: ((Long) -> Unit)? = null,
     onStartScheduledNowClick: ((Long) -> Unit)? = null,
+    onPriorityChange: ((Long, Int) -> Unit)? = null,
+    onTaskSpeedLimitChange: ((Long, Int) -> Unit)? = null,
+    onPreviewMediaClick: ((DownloadItemUiModel) -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState()
 ) {
     // Keep sheetState and ModalBottomSheet isolated from high-frequency telemetry ticks:
@@ -166,7 +169,10 @@ fun DownloadDetailSheet(
                 onSmartReAuthClick = onSmartReAuthClick,
                 onScheduleClick = onScheduleClick,
                 onCancelScheduleClick = onCancelScheduleClick,
-                onStartScheduledNowClick = onStartScheduledNowClick
+                onStartScheduledNowClick = onStartScheduledNowClick,
+                onPriorityChange = onPriorityChange,
+                onTaskSpeedLimitChange = onTaskSpeedLimitChange,
+                onPreviewMediaClick = onPreviewMediaClick
             )
         }
     }
@@ -183,7 +189,10 @@ private fun DownloadDetailSheetContent(
     onSmartReAuthClick: ((Long) -> Unit)?,
     onScheduleClick: ((Long) -> Unit)? = null,
     onCancelScheduleClick: ((Long) -> Unit)? = null,
-    onStartScheduledNowClick: ((Long) -> Unit)? = null
+    onStartScheduledNowClick: ((Long) -> Unit)? = null,
+    onPriorityChange: ((Long, Int) -> Unit)? = null,
+    onTaskSpeedLimitChange: ((Long, Int) -> Unit)? = null,
+    onPreviewMediaClick: ((DownloadItemUiModel) -> Unit)? = null
 ) {
     val item = itemProvider()
     if (item == null) {
@@ -291,6 +300,111 @@ private fun DownloadDetailSheetContent(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+
+    if (item.status != DownloadStatus.COMPLETED && (onPriorityChange != null || onTaskSpeedLimitChange != null)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onPriorityChange != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.priority_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val priorityOptions = listOf(
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.HIGH to R.string.priority_high,
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.NORMAL to R.string.priority_normal,
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.LOW to R.string.priority_low
+                            )
+                            priorityOptions.forEach { (value, labelRes) ->
+                                val selected = com.sdm.speeddownloadmanager.engine.DownloadPriority.normalize(item.priority) == value
+                                Surface(
+                                    modifier = Modifier.clickable { onPriorityChange(item.id, value) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ) {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (onTaskSpeedLimitChange != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.task_speed_limit_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val speedOptions = listOf(0, 512, 1024, 2048)
+                            speedOptions.forEach { cap ->
+                                val selected = item.speedLimitKbps == cap
+                                val label = if (cap == 0) {
+                                    stringResource(R.string.task_speed_limit_inherit)
+                                } else {
+                                    stringResource(R.string.task_speed_limit_value, cap)
+                                }
+                                Surface(
+                                    modifier = Modifier.clickable { onTaskSpeedLimitChange(item.id, cap) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

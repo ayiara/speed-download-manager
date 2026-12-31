@@ -1393,4 +1393,22 @@
     <string name="msg_domain_rule_saved">Aturan disimpan untuk %1$s</string>
     <string name="msg_domain_rule_invalid_host">Masukkan domain yang valid (mis. example.com atau *.example.com)</string>
     <string name="msg_domain_rule_deleted">Aturan dihapus</string>
+
+    <!-- v1.5.0 Phase 2: Priority Queue & Scheduled Bandwidth Profile -->
+    <string name="priority_label">Prioritas</string>
+    <string name="priority_high">Tinggi</string>
+    <string name="priority_normal">Normal</string>
+    <string name="priority_low">Rendah</string>
+    <string name="task_speed_limit_label">Batas kecepatan tugas</string>
+    <string name="task_speed_limit_inherit">Ikuti global</string>
+    <string name="task_speed_limit_value">%1$d KB/s</string>
+    <string name="settings_scheduled_speed_title">Profil Bandwidth Terjadwal</string>
+    <string name="settings_scheduled_speed_desc">Terapkan batas kecepatan alternatif pada jam tertentu (mis. batasi siang hari, kecepatan penuh malam hari).</string>
+    <string name="settings_scheduled_speed_window">Jadwal aktif: %1$s – %2$s</string>
+    <string name="settings_scheduled_speed_status_active">Batas terjadwal sedang aktif sekarang (%1$s)</string>
+    <string name="settings_scheduled_speed_status_inactive">Di luar jam jadwal — menggunakan batas utama</string>
+    <string name="settings_scheduled_speed_preset_daytime">Siang (08:00–23:00)</string>
+    <string name="settings_scheduled_speed_preset_work">Jam Kerja (09:00–18:00)</string>
+    <string name="settings_scheduled_speed_preset_night">Malam (22:00–06:00)</string>
+    <string name="settings_scheduled_speed_cap_label">Batas kecepatan saat jadwal aktif</string>
 </resources>

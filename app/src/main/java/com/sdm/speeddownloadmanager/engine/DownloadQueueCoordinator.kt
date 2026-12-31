@@ -3,8 +3,13 @@ package com.sdm.speeddownloadmanager.engine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+data class PrioritizedQueuedTask(
+    val taskId: Long,
+    val priority: Int = DownloadPriority.NORMAL
+)
+
 /**
- * Pure Kotlin FIFO queue promotion helper enforcing [maxConcurrentDownloads].
+ * Pure Kotlin priority-aware FIFO queue promotion helper enforcing [maxConcurrentDownloads].
  */
 object DownloadQueueCoordinator {
 
@@ -36,11 +41,33 @@ object DownloadQueueCoordinator {
         }
         return promoted
     }
+
+    /**
+     * Selects queued tasks ordered by descending [DownloadPriority] (`HIGH > NORMAL > LOW`)
+     * while preserving FIFO order among tasks with identical priority.
+     */
+    fun selectTasksToPromoteByPriority(
+        activeTaskIds: Set<Long>,
+        queuedTasksInFifoOrder: List<PrioritizedQueuedTask>,
+        maxConcurrentDownloads: Int
+    ): List<Long> {
+        if (queuedTasksInFifoOrder.isEmpty()) return emptyList()
+        val orderedIds = queuedTasksInFifoOrder
+            .withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<PrioritizedQueuedTask>> {
+                    DownloadPriority.normalize(it.value.priority)
+                }.thenBy { it.index }
+            )
+            .map { it.value.taskId }
+        return selectTasksToPromote(activeTaskIds, orderedIds, maxConcurrentDownloads)
+    }
 }
 
 /**
- * Thread-safe, coroutine-serialized FIFO queue controller that enforces `maxConcurrentDownloads`
- * across enqueue, completion, pause, failure, cancellation, and concurrency limit updates.
+ * Thread-safe, coroutine-serialized priority + FIFO queue controller that enforces
+ * `maxConcurrentDownloads` across enqueue, completion, pause, failure, cancellation,
+ * priority updates, and concurrency limit updates.
  */
 class DownloadQueueController(
     initialMaxConcurrent: Int,
@@ -50,14 +77,20 @@ class DownloadQueueController(
     private var maxConcurrent: Int = initialMaxConcurrent.coerceAtLeast(1)
     private val activeIds = LinkedHashSet<Long>()
     private val queuedIds = ArrayDeque<Long>()
+    private val priorities = HashMap<Long, Int>()
 
-    suspend fun enqueue(taskId: Long): List<Long> = enqueueBatch(listOf(taskId))
+    suspend fun enqueue(taskId: Long, priority: Int = DownloadPriority.NORMAL): List<Long> =
+        enqueueBatchWithPriorities(listOf(PrioritizedQueuedTask(taskId, priority)))
 
-    suspend fun enqueueBatch(taskIds: List<Long>): List<Long> {
+    suspend fun enqueueBatch(taskIds: List<Long>): List<Long> =
+        enqueueBatchWithPriorities(taskIds.map { PrioritizedQueuedTask(it, DownloadPriority.NORMAL) })
+
+    suspend fun enqueueBatchWithPriorities(tasks: List<PrioritizedQueuedTask>): List<Long> {
         val promoted = mutex.withLock {
-            for (id in taskIds) {
-                if (id !in activeIds && id !in queuedIds) {
-                    queuedIds.addLast(id)
+            for (item in tasks) {
+                priorities[item.taskId] = DownloadPriority.normalize(item.priority)
+                if (item.taskId !in activeIds && item.taskId !in queuedIds) {
+                    queuedIds.addLast(item.taskId)
                 }
             }
             promoteLocked()
@@ -66,6 +99,12 @@ class DownloadQueueController(
             onPromote(id)
         }
         return promoted
+    }
+
+    suspend fun updatePriority(taskId: Long, priority: Int) {
+        mutex.withLock {
+            priorities[taskId] = DownloadPriority.normalize(priority)
+        }
     }
 
     suspend fun onTaskFinished(taskId: Long): List<Long> = releaseSlotAndPromote(taskId)
@@ -95,6 +134,7 @@ class DownloadQueueController(
         val promoted = mutex.withLock {
             activeIds.remove(taskId)
             queuedIds.remove(taskId)
+            priorities.remove(taskId)
             promoteLocked()
         }
         for (id in promoted) {
@@ -104,9 +144,15 @@ class DownloadQueueController(
     }
 
     private fun promoteLocked(): List<Long> {
-        val toPromote = DownloadQueueCoordinator.selectTasksToPromote(
+        val prioritized = queuedIds.map { id ->
+            PrioritizedQueuedTask(
+                taskId = id,
+                priority = priorities[id] ?: DownloadPriority.NORMAL
+            )
+        }
+        val toPromote = DownloadQueueCoordinator.selectTasksToPromoteByPriority(
             activeTaskIds = activeIds,
-            queuedTaskIdsInFifoOrder = queuedIds.toList(),
+            queuedTasksInFifoOrder = prioritized,
             maxConcurrentDownloads = maxConcurrent
         )
         for (id in toPromote) {

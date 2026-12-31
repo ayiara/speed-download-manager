@@ -191,6 +191,8 @@ data class DownloadItemUiModel(
     val groupId: String? = null,
     val groupTitle: String? = null,
     val queueOrder: Int = 0,
+    val priority: Int = com.sdm.speeddownloadmanager.engine.DownloadPriority.NORMAL,
+    val speedLimitKbps: Int = 0,
     val scheduledAt: Long? = null,
     val scheduleEndAt: Long? = null,
     val scheduleConstraints: Int = 0,
@@ -2997,6 +2999,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             groupId = groupId,
             groupTitle = groupTitle,
             queueOrder = queueOrder,
+            priority = priority,
+            speedLimitKbps = speedLimitKbps,
             scheduledAt = scheduledAt,
             scheduleEndAt = scheduleEndAt,
             scheduleConstraints = scheduleConstraints,
@@ -3007,6 +3011,19 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 storedCategory = category
             )
         )
+    }
+
+    fun setTaskPriority(taskId: Long, priority: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateTaskPriority(taskId, priority)
+        }
+    }
+
+    fun setTaskSpeedLimit(taskId: Long, speedLimitKbps: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.updateTaskSpeedLimit(taskId, speedLimitKbps)
+            app.bandwidthLimiter.setTaskSpeedLimitKBps(taskId, speedLimitKbps)
+        }
     }
 
     companion object {
