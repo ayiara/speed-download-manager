@@ -56,30 +56,40 @@ class ExtractorCookieManager(
         val validation = parseAndValidateNetscapeCookies(rawContent)
         if (!validation.isValid) return validation
 
+        val tmp = File(storageDir, "$IMPORTED_COOKIE_FILE_NAME.tmp")
         return runCatching {
             if (!storageDir.exists()) {
                 storageDir.mkdirs()
             }
-            val tmp = File(storageDir, "$IMPORTED_COOKIE_FILE_NAME.tmp")
             tmp.writeText(validation.sanitizedContent, Charsets.UTF_8)
+            restrictToOwner(tmp)
             val target = importedCookieFile
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 target.writeText(validation.sanitizedContent, Charsets.UTF_8)
                 tmp.delete()
             }
+            restrictToOwner(target)
             AppLog.d(
                 TAG,
                 "Imported Netscape cookies.txt (cookies=${validation.cookieCount}, domains=${validation.domainCount})"
             )
             validation
         }.getOrElse { err ->
+            runCatching { if (tmp.exists()) tmp.delete() }
             AppLog.w(TAG, "Failed saving imported cookies.txt", err)
             NetscapeCookieValidation(
                 isValid = false,
                 errorReason = err.message ?: "Failed to save cookie file"
             )
         }
+    }
+
+    private fun restrictToOwner(file: File) {
+        file.setReadable(false, false)
+        file.setReadable(true, true)
+        file.setWritable(false, false)
+        file.setWritable(true, true)
     }
 
     fun clearImportedCookies(): Boolean {

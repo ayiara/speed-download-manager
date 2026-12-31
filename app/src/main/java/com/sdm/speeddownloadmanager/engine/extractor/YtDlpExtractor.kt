@@ -842,12 +842,19 @@ class YtDlpExtractor(
 
     private fun copyImportedCookieToEphemeral(source: File): File? {
         val baseDir = cookieCacheDir ?: return null
+        var temp: File? = null
         return runCatching {
             val dir = File(baseDir, COOKIE_CACHE_SUBDIR).apply { if (!exists()) mkdirs() }
-            val temp = File(dir, "imported_cookies_${UUID.randomUUID()}.txt")
-            source.copyTo(temp, overwrite = true)
-            temp
+            val ephemeral = File(dir, "imported_cookies_${UUID.randomUUID()}.txt")
+            temp = ephemeral
+            source.copyTo(ephemeral, overwrite = true)
+            ephemeral.setReadable(false, false)
+            ephemeral.setReadable(true, true)
+            ephemeral.setWritable(false, false)
+            ephemeral.setWritable(true, true)
+            ephemeral
         }.onFailure { err ->
+            temp?.let { file -> runCatching { file.delete() } }
             AppLog.w(TAG, "Failed creating ephemeral copy of imported cookies.txt", err)
         }.getOrNull()
     }
