@@ -1161,6 +1161,29 @@ private fun DownloadDetailSheetContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val canPreviewInApp = remember(item.fileName, item.mimeType) {
+                    InAppMediaPreviewSupport.classifyPreviewKind(item.fileName, item.mimeType) != MediaPreviewKind.NONE
+                }
+                if (canPreviewInApp && onPreviewMediaClick != null) {
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onPreviewMediaClick(item)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Movie,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_preview_in_app))
+                    }
+                }
                 Button(
                     onClick = {
                         onDismiss()

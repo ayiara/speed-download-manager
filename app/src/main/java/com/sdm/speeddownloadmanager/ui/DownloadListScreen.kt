@@ -1033,6 +1033,8 @@ fun DownloadListScreen(
         }
     }
 
+    var previewMediaItem by remember { mutableStateOf<DownloadItemUiModel?>(null) }
+
     selectedDetailItemId?.let { activeDetailId ->
         key(activeDetailId) {
             val itemProvider = remember(activeDetailId, latestItemsState) {
@@ -1050,9 +1052,18 @@ fun DownloadListScreen(
                 onCancelScheduleClick = onCancelTaskScheduleClick,
                 onStartScheduledNowClick = onStartScheduledTaskNowClick,
                 onPriorityChange = onTaskPriorityChange,
-                onTaskSpeedLimitChange = onTaskSpeedLimitChange
+                onTaskSpeedLimitChange = onTaskSpeedLimitChange,
+                onPreviewMediaClick = { previewItem -> previewMediaItem = previewItem }
             )
         }
+    }
+
+    previewMediaItem?.let { activePreview ->
+        InAppMediaPreviewDialog(
+            item = activePreview,
+            onDismiss = { previewMediaItem = null },
+            onOpenExternally = onOpenCompletedClick
+        )
     }
 
     pendingDeleteItem?.let { targetItem ->

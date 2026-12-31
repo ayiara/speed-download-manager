@@ -1411,4 +1411,23 @@
     <string name="settings_scheduled_speed_preset_work">Jam Kerja (09:00–18:00)</string>
     <string name="settings_scheduled_speed_preset_night">Malam (22:00–06:00)</string>
     <string name="settings_scheduled_speed_cap_label">Batas kecepatan saat jadwal aktif</string>
+
+    <!-- v1.5.0 Phase 3: In-App Media3 Player, Home Screen Widget & Quick Settings Tile -->
+    <string name="action_preview_in_app">Pratinjau di aplikasi</string>
+    <string name="media_preview_open_external">Buka di aplikasi lain</string>
+    <string name="media_preview_load_error">Tidak dapat memuat pratinjau file media ini.</string>
+    <string name="media_preview_speed_label">%1$sx</string>
+    <string name="media_preview_audio_badge">Pemutar audio</string>
+    <string name="widget_description">Pantau unduhan aktif serta jeda atau lanjutkan langsung dari layar beranda</string>
+    <string name="widget_idle_title">Tidak ada unduhan aktif</string>
+    <string name="widget_idle_subtitle">Ketuk untuk membuka Speed Download Manager</string>
+    <string name="widget_active_header">%1$d aktif • %2$s</string>
+    <string name="widget_paused_summary">%1$d dijeda • %2$d selesai</string>
+    <string name="widget_action_pause_all">Jeda semua</string>
+    <string name="widget_action_resume_all">Lanjutkan</string>
+    <string name="widget_action_open_app">Buka</string>
+    <string name="qs_tile_label">Speed Downloads</string>
+    <string name="qs_tile_subtitle_active">%1$d aktif • %2$s</string>
+    <string name="qs_tile_subtitle_paused">%1$d dijeda</string>
+    <string name="qs_tile_subtitle_idle">Siaga</string>
 </resources>

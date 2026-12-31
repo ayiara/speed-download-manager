@@ -1420,4 +1420,23 @@
     <string name="settings_scheduled_speed_preset_work">Work (09:00–18:00)</string>
     <string name="settings_scheduled_speed_preset_night">Night (22:00–06:00)</string>
     <string name="settings_scheduled_speed_cap_label">Window speed limit</string>
+
+    <!-- v1.5.0 Phase 3: In-App Media3 Player, Home Screen Widget & Quick Settings Tile -->
+    <string name="action_preview_in_app">Preview in app</string>
+    <string name="media_preview_open_external">Open externally</string>
+    <string name="media_preview_load_error">Unable to preview this media file.</string>
+    <string name="media_preview_speed_label">%1$sx</string>
+    <string name="media_preview_audio_badge">Audio playback</string>
+    <string name="widget_description">Monitor active downloads and pause or resume right from your home screen</string>
+    <string name="widget_idle_title">No active downloads</string>
+    <string name="widget_idle_subtitle">Tap to open Speed Download Manager</string>
+    <string name="widget_active_header">%1$d active • %2$s</string>
+    <string name="widget_paused_summary">%1$d paused • %2$d completed</string>
+    <string name="widget_action_pause_all">Pause all</string>
+    <string name="widget_action_resume_all">Resume all</string>
+    <string name="widget_action_open_app">Open</string>
+    <string name="qs_tile_label">Speed Downloads</string>
+    <string name="qs_tile_subtitle_active">%1$d active • %2$s</string>
+    <string name="qs_tile_subtitle_paused">%1$d paused</string>
+    <string name="qs_tile_subtitle_idle">Idle</string>
 </resources>
