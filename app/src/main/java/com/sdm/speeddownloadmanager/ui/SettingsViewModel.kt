@@ -30,6 +30,7 @@ import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.AutoUpdateCheckCoordinator
+import com.sdm.speeddownloadmanager.util.AutoUpdatePolicy
 import com.sdm.speeddownloadmanager.util.AutoUpdateRunOutcome
 import com.sdm.speeddownloadmanager.util.BackupManager
 import com.sdm.speeddownloadmanager.util.BackupParseResult
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -167,6 +169,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     internal var updateScheduleController: UpdateScheduleController =
         WorkManagerUpdateScheduleController(app.applicationContext)
     @androidx.annotation.VisibleForTesting
+    internal var canPostUpdateNotification: () -> Boolean = {
+        UpdateNotificationHelper.hasNotificationPermission(app.applicationContext)
+    }
+    @androidx.annotation.VisibleForTesting
+    internal var ensureUpdateNotificationChannel: () -> Unit = {
+        UpdateNotificationHelper.ensureAppUpdatesChannel(app.applicationContext)
+    }
+    @androidx.annotation.VisibleForTesting
     internal var postUpdateNotification: (UpdateCheckResult.UpdateAvailable) -> Boolean = { update ->
         UpdateNotificationHelper.showUpdateAvailableNotification(app.applicationContext, update)
     }
@@ -177,6 +187,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val pendingOpenAboutEvent: StateFlow<Long?> = _pendingOpenAboutEvent.asStateFlow()
     @Volatile
     private var lastAutoDiscoveredUpdate: UpdateCheckResult.UpdateAvailable? = null
+    private val autoUpdateSyncMutex = Mutex()
     private var updateDownloadJob: Job? = null
     private var proxyTestJob: Job? = null
 
@@ -187,6 +198,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             readNotifyUpdates = { settingsRepository.readCurrentSettings().notifyUpdates },
             readLastAutoUpdateCheckMs = { settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs },
             readLastNotifiedVersion = { settingsRepository.readCurrentSettings().lastNotifiedVersion },
+            canPostNotifications = { canPostUpdateNotification() },
             persistCheckTimestamps = { ts ->
                 settingsRepository.setLastAutoUpdateCheckMs(ts)
                 settingsRepository.setLastUpdateCheckMs(ts)
@@ -693,37 +705,76 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setNotifyUpdates(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             settingsRepository.setNotifyUpdates(enabled)
+            if (enabled) {
+                runCatching { ensureUpdateNotificationChannel() }
+            }
             updateScheduleController.syncSchedule(enabled)
         }
     }
 
     /**
-     * Dual-trigger entry point invoked from MainActivity when the main UI is mounted:
-     * 1. Syncs periodic 24h WorkManager backup schedule according to [notifyUpdates].
-     * 2. If enabled and the 12h cooldown has elapsed, performs one lightweight passive GitHub
-     *    Releases check on Dispatchers.IO so devices with strict OEM battery savers (e.g. XOS)
-     *    still reliably notify users of new releases.
+     * Dual-trigger entry point invoked from MainActivity when the main UI is mounted/resumed:
+     * 1. Reads persisted [AppSettings.notifyUpdates] from DataStore so cold start never briefly
+     *    schedules work against an unloaded default.
+     * 2. Ensures the App Updates notification channel exists and syncs the 24h WorkManager backup.
+     * 3. If notification permission is granted and the 12h cooldown has elapsed, performs one
+     *    lightweight passive GitHub Releases check on Dispatchers.IO (or flushes an already
+     *    discovered update whose notification was previously suppressed).
      */
     fun onMainScreenVisibleSyncAutoUpdates(notifyUpdates: Boolean) {
-        updateScheduleController.syncSchedule(notifyUpdates)
-        if (!notifyUpdates) return
         viewModelScope.launch(Dispatchers.IO) {
-            runSuspendCatching {
-                when (val outcome = autoUpdateCoordinator.runCheck(enforceCooldown = true)) {
-                    is AutoUpdateRunOutcome.Notified -> {
-                        lastAutoDiscoveredUpdate = outcome.update
+            if (!autoUpdateSyncMutex.tryLock()) return@launch
+            try {
+                runSuspendCatching {
+                    val settings = settingsRepository.readCurrentSettings()
+                    val effectiveNotify = notifyUpdates && settings.notifyUpdates
+                    updateScheduleController.syncSchedule(effectiveNotify)
+                    if (!effectiveNotify) return@runSuspendCatching
+
+                    runCatching { ensureUpdateNotificationChannel() }
+
+                    val pending = lastAutoDiscoveredUpdate
+                    if (pending != null && canPostUpdateNotification()) {
+                        if (AutoUpdatePolicy.shouldNotifyVersion(
+                                remoteVersion = pending.latestVersion,
+                                currentVersion = BuildConfig.VERSION_NAME,
+                                lastNotifiedVersion = settings.lastNotifiedVersion
+                            ) && postUpdateNotification(pending)
+                        ) {
+                            val nowMs = System.currentTimeMillis()
+                            settingsRepository.setLastAutoUpdateCheckMs(nowMs)
+                            settingsRepository.setLastUpdateCheckMs(nowMs)
+                            settingsRepository.setLastNotifiedVersion(pending.latestVersion)
+                            return@runSuspendCatching
+                        }
                     }
-                    is AutoUpdateRunOutcome.NotificationSuppressed -> {
-                        lastAutoDiscoveredUpdate = outcome.update
+
+                    when (val outcome = autoUpdateCoordinator.runCheck(enforceCooldown = true)) {
+                        is AutoUpdateRunOutcome.Notified -> {
+                            lastAutoDiscoveredUpdate = outcome.update
+                        }
+                        is AutoUpdateRunOutcome.NotificationSuppressed -> {
+                            lastAutoDiscoveredUpdate = outcome.update
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
+                }.onFailure { err ->
+                    AppLog.w(TAG, "Passive foreground update check failed", err)
                 }
-            }.onFailure { err ->
-                AppLog.w(TAG, "Passive foreground update check failed", err)
+            } finally {
+                autoUpdateSyncMutex.unlock()
             }
         }
+    }
+
+    /**
+     * Invoked immediately when POST_NOTIFICATIONS is newly granted by the user so any pending
+     * auto-update check or previously suppressed notification is delivered without waiting 12h.
+     */
+    fun onNotificationPermissionGranted() {
+        onMainScreenVisibleSyncAutoUpdates(notifyUpdates = true)
     }
 
     fun openAboutFromUpdateNotification() {

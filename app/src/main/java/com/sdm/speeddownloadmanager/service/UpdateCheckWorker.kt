@@ -40,6 +40,9 @@ class UpdateCheckWorker(
             readNotifyUpdates = { settingsRepo.readCurrentSettings().notifyUpdates },
             readLastAutoUpdateCheckMs = { settingsRepo.readCurrentSettings().lastAutoUpdateCheckMs },
             readLastNotifiedVersion = { settingsRepo.readCurrentSettings().lastNotifiedVersion },
+            canPostNotifications = {
+                UpdateNotificationHelper.hasNotificationPermission(applicationContext)
+            },
             persistCheckTimestamps = { ts ->
                 settingsRepo.setLastAutoUpdateCheckMs(ts)
                 settingsRepo.setLastUpdateCheckMs(ts)

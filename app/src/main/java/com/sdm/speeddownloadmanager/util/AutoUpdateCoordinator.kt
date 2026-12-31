@@ -96,6 +96,10 @@ class WorkManagerUpdateScheduleController(
                 AutoUpdatePolicy.PERIODIC_WORK_INTERVAL_HOURS,
                 TimeUnit.HOURS
             )
+                .setInitialDelay(
+                    AutoUpdatePolicy.PERIODIC_WORK_INTERVAL_HOURS,
+                    TimeUnit.HOURS
+                )
                 .setConstraints(constraints)
                 .build()
             WorkManager.getInstance(appContext).enqueueUniquePeriodicWork(
@@ -213,6 +217,7 @@ object UpdateNotificationHelper {
 
 sealed interface AutoUpdateRunOutcome {
     data object SkippedDisabled : AutoUpdateRunOutcome
+    data object SkippedNoPermission : AutoUpdateRunOutcome
     data object SkippedCooldown : AutoUpdateRunOutcome
     data object SkippedInFlight : AutoUpdateRunOutcome
     data object UpToDate : AutoUpdateRunOutcome
@@ -234,6 +239,7 @@ class AutoUpdateCheckCoordinator(
     private val readNotifyUpdates: suspend () -> Boolean,
     private val readLastAutoUpdateCheckMs: suspend () -> Long,
     private val readLastNotifiedVersion: suspend () -> String?,
+    private val canPostNotifications: () -> Boolean = { true },
     private val persistCheckTimestamps: suspend (Long) -> Unit,
     private val persistLastNotifiedVersion: suspend (String) -> Unit,
     private val postNotification: (UpdateCheckResult.UpdateAvailable) -> Boolean
@@ -242,6 +248,7 @@ class AutoUpdateCheckCoordinator(
 
     suspend fun runCheck(enforceCooldown: Boolean): AutoUpdateRunOutcome {
         if (!readNotifyUpdates()) return AutoUpdateRunOutcome.SkippedDisabled
+        if (!canPostNotifications()) return AutoUpdateRunOutcome.SkippedNoPermission
 
         val nowMs = clockMs()
         if (enforceCooldown) {
@@ -269,7 +276,6 @@ class AutoUpdateCheckCoordinator(
                 }
 
                 is UpdateCheckResult.UpdateAvailable -> {
-                    persistCheckTimestamps(nowMs)
                     val lastNotified = readLastNotifiedVersion()
                     if (!AutoUpdatePolicy.shouldNotifyVersion(
                             remoteVersion = result.latestVersion,
@@ -277,11 +283,16 @@ class AutoUpdateCheckCoordinator(
                             lastNotifiedVersion = lastNotified
                         )
                     ) {
+                        persistCheckTimestamps(nowMs)
                         AutoUpdateRunOutcome.AlreadyNotified(result.latestVersion)
                     } else if (postNotification(result)) {
+                        persistCheckTimestamps(nowMs)
                         persistLastNotifiedVersion(result.latestVersion)
                         AutoUpdateRunOutcome.Notified(result)
                     } else {
+                        // Notification could not be posted (e.g., permission denied/revoked
+                        // mid-flight). Do NOT lock cooldown or lastNotifiedVersion so the next
+                        // foreground resume or permission grant retries cleanly.
                         AutoUpdateRunOutcome.NotificationSuppressed(result)
                     }
                 }

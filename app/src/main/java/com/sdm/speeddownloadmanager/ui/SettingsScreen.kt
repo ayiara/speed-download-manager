@@ -546,6 +546,7 @@ fun SettingsRoute(
                                         viewModel.checkForUpdates(onShowMessage)
                                     },
                                     onNotifyUpdatesChange = viewModel::setNotifyUpdates,
+                                    onNotificationPermissionGranted = viewModel::onNotificationPermissionGranted,
                                     onDismissUpdateDialog = { viewModel.dismissUpdateDialog() },
                                     onDownloadAndInstallUpdate = viewModel::startUpdateDownloadAndInstall,
                                     onCancelUpdateDownload = {
