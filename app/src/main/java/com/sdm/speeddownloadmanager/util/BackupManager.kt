@@ -5,6 +5,8 @@ import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserDao
+import com.sdm.speeddownloadmanager.data.local.DomainRuleDao
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -43,6 +45,8 @@ data class BackupSettings(
     val autoResumeOnNetworkRestore: Boolean = true,
     val pauseOnLowBattery: Boolean = false,
     val autoCategorizeFolders: Boolean = true,
+    val autoOrganizeByFileType: Boolean = false,
+    val autoOrganizeByGroup: Boolean = false,
     val clipboardMonitorEnabled: Boolean = true,
     val adBlockerDefaultEnabled: Boolean = true,
     val adBlockerWhitelistedDomains: Set<String> = emptySet(),
@@ -61,10 +65,15 @@ data class BackupSettings(
     val proxyPort: Int = 0,
     val proxyUsername: String = "",
     val dohMode: DohMode = DohMode.OFF,
-    val customDohUrl: String = ""
+    val customDohUrl: String = "",
+    val universalBrowserCookieSync: Boolean = false,
+    val scheduledSpeedLimitEnabled: Boolean = false,
+    val scheduledSpeedLimitKBps: Int = 0,
+    val scheduledSpeedStartMinute: Int = AppSettings.DEFAULT_SCHEDULED_SPEED_START_MINUTE,
+    val scheduledSpeedEndMinute: Int = AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 28
+        const val EXPORTED_SETTINGS_COUNT = 35
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -76,6 +85,8 @@ data class BackupSettings(
             autoResumeOnNetworkRestore = settings.autoResumeOnNetworkRestore,
             pauseOnLowBattery = settings.pauseOnLowBattery,
             autoCategorizeFolders = settings.autoCategorizeFolders,
+            autoOrganizeByFileType = settings.autoOrganizeByFileType,
+            autoOrganizeByGroup = settings.autoOrganizeByGroup,
             clipboardMonitorEnabled = settings.clipboardMonitorEnabled,
             adBlockerDefaultEnabled = settings.adBlockerDefaultEnabled,
             adBlockerWhitelistedDomains = settings.adBlockerWhitelistedDomains
@@ -108,7 +119,12 @@ data class BackupSettings(
             proxyPort = settings.proxyPort.coerceIn(0, ProxyConfig.MAX_PORT),
             proxyUsername = settings.proxyUsername.trim(),
             dohMode = settings.dohMode,
-            customDohUrl = settings.customDohUrl.trim()
+            customDohUrl = settings.customDohUrl.trim(),
+            universalBrowserCookieSync = settings.universalBrowserCookieSync,
+            scheduledSpeedLimitEnabled = settings.scheduledSpeedLimitEnabled,
+            scheduledSpeedLimitKBps = settings.scheduledSpeedLimitKBps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+            scheduledSpeedStartMinute = settings.scheduledSpeedStartMinute.coerceIn(0, 1439),
+            scheduledSpeedEndMinute = settings.scheduledSpeedEndMinute.coerceIn(0, 1439)
         )
     }
 }
@@ -120,13 +136,24 @@ data class BackupBookmark(
     val folder: String = ""
 )
 
+data class BackupDomainRule(
+    val hostPattern: String,
+    val threadCount: Int = 0,
+    val speedLimitKbps: Int = 0,
+    val targetSubdir: String = "",
+    val customHeadersJson: String = "",
+    val useBrowserCookies: Boolean = false,
+    val enabled: Boolean = true
+)
+
 data class BackupPayload(
     val schemaVersion: Int = BackupManager.CURRENT_SCHEMA_VERSION,
     val appVersion: String,
     val exportedAtUtc: String,
     val settings: BackupSettings,
     val presentSettingsCount: Int = BackupSettings.EXPORTED_SETTINGS_COUNT,
-    val bookmarks: List<BackupBookmark>
+    val bookmarks: List<BackupBookmark>,
+    val domainRules: List<BackupDomainRule> = emptyList()
 )
 
 sealed interface BackupParseResult {
@@ -138,21 +165,24 @@ sealed interface BackupParseResult {
 data class BackupRestoreSummary(
     val restoredSettingsCount: Int,
     val insertedBookmarksCount: Int,
-    val skippedBookmarksCount: Int
+    val skippedBookmarksCount: Int,
+    val restoredDomainRulesCount: Int = 0
 )
 
 /**
- * Versioned JSON serializer/deserializer and restore coordinator for app settings and bookmarks.
+ * Versioned JSON serializer/deserializer and restore coordinator for app settings, bookmarks,
+ * and per-domain download rules.
  */
 object BackupManager {
 
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
 
     private const val KEY_SCHEMA_VERSION = "schemaVersion"
     private const val KEY_APP_VERSION = "appVersion"
     private const val KEY_EXPORTED_AT_UTC = "exportedAtUtc"
     private const val KEY_SETTINGS = "settings"
     private const val KEY_BOOKMARKS = "bookmarks"
+    private const val KEY_DOMAIN_RULES = "domainRules"
 
     // Settings keys
     private const val KEY_DEFAULT_THREAD_COUNT = "defaultThreadCount"
@@ -164,6 +194,8 @@ object BackupManager {
     private const val KEY_AUTO_RESUME_NETWORK = "autoResumeOnNetworkRestore"
     private const val KEY_PAUSE_LOW_BATTERY = "pauseOnLowBattery"
     private const val KEY_AUTO_CATEGORIZE = "autoCategorizeFolders"
+    private const val KEY_AUTO_ORGANIZE_BY_FILE_TYPE = "autoOrganizeByFileType"
+    private const val KEY_AUTO_ORGANIZE_BY_GROUP = "autoOrganizeByGroup"
     private const val KEY_CLIPBOARD_MONITOR = "clipboardMonitorEnabled"
     private const val KEY_ADBLOCK_DEFAULT = "adBlockerDefaultEnabled"
     private const val KEY_ADBLOCK_WHITELIST = "adBlockerWhitelistedDomains"
@@ -186,12 +218,26 @@ object BackupManager {
     private const val KEY_PROXY_USERNAME = "proxyUsername"
     private const val KEY_DOH_MODE = "dohMode"
     private const val KEY_CUSTOM_DOH_URL = "customDohUrl"
+    private const val KEY_UNIVERSAL_BROWSER_COOKIE_SYNC = "universalBrowserCookieSync"
+    private const val KEY_SCHEDULED_SPEED_LIMIT_ENABLED = "scheduledSpeedLimitEnabled"
+    private const val KEY_SCHEDULED_SPEED_LIMIT_KBPS = "scheduledSpeedLimitKBps"
+    private const val KEY_SCHEDULED_SPEED_START_MINUTE = "scheduledSpeedStartMinute"
+    private const val KEY_SCHEDULED_SPEED_END_MINUTE = "scheduledSpeedEndMinute"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
     private const val KEY_BOOKMARK_URL = "url"
     private const val KEY_BOOKMARK_CREATED_AT = "createdAt"
     private const val KEY_BOOKMARK_FOLDER = "folder"
+
+    // Domain rule keys
+    private const val KEY_DOMAIN_RULE_HOST_PATTERN = "hostPattern"
+    private const val KEY_DOMAIN_RULE_THREAD_COUNT = "threadCount"
+    private const val KEY_DOMAIN_RULE_SPEED_LIMIT_KBPS = "speedLimitKbps"
+    private const val KEY_DOMAIN_RULE_TARGET_SUBDIR = "targetSubdir"
+    private const val KEY_DOMAIN_RULE_CUSTOM_HEADERS_JSON = "customHeadersJson"
+    private const val KEY_DOMAIN_RULE_USE_BROWSER_COOKIES = "useBrowserCookies"
+    private const val KEY_DOMAIN_RULE_ENABLED = "enabled"
 
     fun defaultBackupFileName(epochMs: Long = System.currentTimeMillis()): String {
         val formatter = SimpleDateFormat("yyyyMMdd", Locale.US)
@@ -209,7 +255,8 @@ object BackupManager {
         settings: AppSettings,
         bookmarks: List<BookmarkEntity>,
         appVersion: String,
-        exportedAtEpochMs: Long = System.currentTimeMillis()
+        exportedAtEpochMs: Long = System.currentTimeMillis(),
+        domainRules: List<DomainRuleEntity> = emptyList()
     ): String {
         val backupSettings = BackupSettings.fromAppSettings(settings)
         val deduplicatedBookmarks = deduplicateBookmarks(
@@ -219,6 +266,21 @@ object BackupManager {
                     url = entity.url.trim(),
                     createdAt = entity.createdAt.coerceAtLeast(0L),
                     folder = entity.folder.trim()
+                )
+            }
+        )
+        val deduplicatedRules = deduplicateDomainRules(
+            domainRules.mapNotNull { entity ->
+                val normalizedHost = DomainRuleMatcher.normalizePattern(entity.hostPattern)
+                    ?: return@mapNotNull null
+                BackupDomainRule(
+                    hostPattern = normalizedHost,
+                    threadCount = entity.threadCount.coerceIn(0, AppSettings.MAX_THREADS),
+                    speedLimitKbps = entity.speedLimitKbps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+                    targetSubdir = FileCategoryMapper.sanitizeTargetSubdir(entity.targetSubdir),
+                    customHeadersJson = CustomHeadersParser.normalizeJson(entity.customHeadersJson),
+                    useBrowserCookies = entity.useBrowserCookies,
+                    enabled = entity.enabled
                 )
             }
         )
@@ -233,6 +295,8 @@ object BackupManager {
             put(KEY_AUTO_RESUME_NETWORK, backupSettings.autoResumeOnNetworkRestore)
             put(KEY_PAUSE_LOW_BATTERY, backupSettings.pauseOnLowBattery)
             put(KEY_AUTO_CATEGORIZE, backupSettings.autoCategorizeFolders)
+            put(KEY_AUTO_ORGANIZE_BY_FILE_TYPE, backupSettings.autoOrganizeByFileType)
+            put(KEY_AUTO_ORGANIZE_BY_GROUP, backupSettings.autoOrganizeByGroup)
             put(KEY_CLIPBOARD_MONITOR, backupSettings.clipboardMonitorEnabled)
             put(KEY_ADBLOCK_DEFAULT, backupSettings.adBlockerDefaultEnabled)
             put(
@@ -285,6 +349,12 @@ object BackupManager {
             // DNS-over-HTTPS (DoH) configuration
             put(KEY_DOH_MODE, backupSettings.dohMode.name)
             put(KEY_CUSTOM_DOH_URL, backupSettings.customDohUrl)
+            // Universal cookie sync & scheduled speed profile (schema v2)
+            put(KEY_UNIVERSAL_BROWSER_COOKIE_SYNC, backupSettings.universalBrowserCookieSync)
+            put(KEY_SCHEDULED_SPEED_LIMIT_ENABLED, backupSettings.scheduledSpeedLimitEnabled)
+            put(KEY_SCHEDULED_SPEED_LIMIT_KBPS, backupSettings.scheduledSpeedLimitKBps)
+            put(KEY_SCHEDULED_SPEED_START_MINUTE, backupSettings.scheduledSpeedStartMinute)
+            put(KEY_SCHEDULED_SPEED_END_MINUTE, backupSettings.scheduledSpeedEndMinute)
         }
 
         val bookmarksJson = JSONArray().apply {
@@ -302,12 +372,33 @@ object BackupManager {
             }
         }
 
+        val domainRulesJson = JSONArray().apply {
+            deduplicatedRules.forEach { rule ->
+                put(
+                    JSONObject().apply {
+                        put(KEY_DOMAIN_RULE_HOST_PATTERN, rule.hostPattern)
+                        put(KEY_DOMAIN_RULE_THREAD_COUNT, rule.threadCount)
+                        put(KEY_DOMAIN_RULE_SPEED_LIMIT_KBPS, rule.speedLimitKbps)
+                        if (rule.targetSubdir.isNotBlank()) {
+                            put(KEY_DOMAIN_RULE_TARGET_SUBDIR, rule.targetSubdir)
+                        }
+                        if (rule.customHeadersJson.isNotBlank()) {
+                            put(KEY_DOMAIN_RULE_CUSTOM_HEADERS_JSON, rule.customHeadersJson)
+                        }
+                        put(KEY_DOMAIN_RULE_USE_BROWSER_COOKIES, rule.useBrowserCookies)
+                        put(KEY_DOMAIN_RULE_ENABLED, rule.enabled)
+                    }
+                )
+            }
+        }
+
         val root = JSONObject().apply {
             put(KEY_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)
             put(KEY_APP_VERSION, appVersion)
             put(KEY_EXPORTED_AT_UTC, formatUtcTimestamp(exportedAtEpochMs))
             put(KEY_SETTINGS, settingsJson)
             put(KEY_BOOKMARKS, bookmarksJson)
+            put(KEY_DOMAIN_RULES, domainRulesJson)
         }
 
         return root.toString(2)
@@ -355,11 +446,23 @@ object BackupManager {
             else -> return BackupParseResult.InvalidFormat("Invalid 'bookmarks' array.")
         }
 
+        val domainRulesRaw = root.opt(KEY_DOMAIN_RULES)
+        val domainRulesArray = when (domainRulesRaw) {
+            null, JSONObject.NULL -> JSONArray()
+            is JSONArray -> domainRulesRaw
+            else -> return BackupParseResult.InvalidFormat("Invalid 'domainRules' array.")
+        }
+
         val (parsedSettings, presentCount) = parseSettings(settingsObj)
         val parsedBookmarks = try {
             parseBookmarks(bookmarksArray)
         } catch (e: IllegalArgumentException) {
             return BackupParseResult.InvalidFormat(e.message ?: "Invalid bookmarks entry.")
+        }
+        val parsedDomainRules = try {
+            parseDomainRules(domainRulesArray)
+        } catch (e: IllegalArgumentException) {
+            return BackupParseResult.InvalidFormat(e.message ?: "Invalid domainRules entry.")
         }
 
         val appVersion = root.optString(KEY_APP_VERSION, "").trim()
@@ -372,7 +475,8 @@ object BackupManager {
                 exportedAtUtc = exportedAtUtc,
                 settings = parsedSettings,
                 presentSettingsCount = presentCount,
-                bookmarks = parsedBookmarks
+                bookmarks = parsedBookmarks,
+                domainRules = parsedDomainRules
             )
         )
     }
@@ -380,7 +484,8 @@ object BackupManager {
     suspend fun restoreToStorage(
         payload: BackupPayload,
         settingsRepository: SettingsRepository,
-        browserDao: BrowserDao
+        browserDao: BrowserDao,
+        domainRuleDao: DomainRuleDao? = null
     ): BackupRestoreSummary {
         settingsRepository.applyBackupSettings(payload.settings)
 
@@ -403,11 +508,54 @@ object BackupManager {
             }
         }
 
+        var restoredRules = 0
+        if (domainRuleDao != null) {
+            for (rule in deduplicateDomainRules(payload.domainRules)) {
+                val normalizedHost = DomainRuleMatcher.normalizePattern(rule.hostPattern) ?: continue
+                val existing = domainRuleDao.getRuleByPattern(normalizedHost)
+                domainRuleDao.upsertRule(
+                    DomainRuleEntity(
+                        id = existing?.id ?: 0L,
+                        hostPattern = normalizedHost,
+                        threadCount = rule.threadCount.coerceIn(0, AppSettings.MAX_THREADS),
+                        speedLimitKbps = rule.speedLimitKbps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+                        targetSubdir = FileCategoryMapper.sanitizeTargetSubdir(rule.targetSubdir),
+                        customHeadersJson = CustomHeadersParser.normalizeJson(rule.customHeadersJson),
+                        useBrowserCookies = rule.useBrowserCookies,
+                        enabled = rule.enabled,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                restoredRules++
+            }
+        }
+
         return BackupRestoreSummary(
             restoredSettingsCount = payload.presentSettingsCount,
             insertedBookmarksCount = inserted,
-            skippedBookmarksCount = skipped
+            skippedBookmarksCount = skipped,
+            restoredDomainRulesCount = restoredRules
         )
+    }
+
+    /**
+     * Pure helper for deduplicating a list of domain rules by normalized hostPattern while preserving order.
+     */
+    fun deduplicateDomainRules(rules: List<BackupDomainRule>): List<BackupDomainRule> {
+        val seen = LinkedHashMap<String, BackupDomainRule>()
+        for (rule in rules) {
+            val normalizedHost = DomainRuleMatcher.normalizePattern(rule.hostPattern) ?: continue
+            if (!seen.containsKey(normalizedHost)) {
+                seen[normalizedHost] = rule.copy(
+                    hostPattern = normalizedHost,
+                    threadCount = rule.threadCount.coerceIn(0, AppSettings.MAX_THREADS),
+                    speedLimitKbps = rule.speedLimitKbps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+                    targetSubdir = FileCategoryMapper.sanitizeTargetSubdir(rule.targetSubdir),
+                    customHeadersJson = CustomHeadersParser.normalizeJson(rule.customHeadersJson)
+                )
+            }
+        }
+        return seen.values.toList()
     }
 
     /**
@@ -485,6 +633,8 @@ object BackupManager {
         val autoResume = optBooleanSafe(KEY_AUTO_RESUME_NETWORK, defaults.autoResumeOnNetworkRestore)
         val pauseLowBattery = optBooleanSafe(KEY_PAUSE_LOW_BATTERY, defaults.pauseOnLowBattery)
         val autoCategorize = optBooleanSafe(KEY_AUTO_CATEGORIZE, defaults.autoCategorizeFolders)
+        val autoOrganizeByFileType = optBooleanSafe(KEY_AUTO_ORGANIZE_BY_FILE_TYPE, defaults.autoOrganizeByFileType)
+        val autoOrganizeByGroup = optBooleanSafe(KEY_AUTO_ORGANIZE_BY_GROUP, defaults.autoOrganizeByGroup)
         val clipboardMonitor = optBooleanSafe(KEY_CLIPBOARD_MONITOR, defaults.clipboardMonitorEnabled)
         val adBlockDefault = optBooleanSafe(KEY_ADBLOCK_DEFAULT, defaults.adBlockerDefaultEnabled)
         val webDarkMode = optBooleanSafe(KEY_WEB_DARK_MODE, defaults.webDarkModeEnabled)
@@ -628,6 +778,27 @@ object BackupManager {
             parsedDohMode
         }
 
+        val universalBrowserCookieSync = optBooleanSafe(
+            KEY_UNIVERSAL_BROWSER_COOKIE_SYNC,
+            defaults.universalBrowserCookieSync
+        )
+        val scheduledSpeedLimitEnabled = optBooleanSafe(
+            KEY_SCHEDULED_SPEED_LIMIT_ENABLED,
+            defaults.scheduledSpeedLimitEnabled
+        )
+        val scheduledSpeedLimitKBps = optIntSafe(
+            KEY_SCHEDULED_SPEED_LIMIT_KBPS,
+            defaults.scheduledSpeedLimitKBps
+        ).coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+        val scheduledSpeedStartMinute = optIntSafe(
+            KEY_SCHEDULED_SPEED_START_MINUTE,
+            defaults.scheduledSpeedStartMinute
+        ).coerceIn(0, 1439)
+        val scheduledSpeedEndMinute = optIntSafe(
+            KEY_SCHEDULED_SPEED_END_MINUTE,
+            defaults.scheduledSpeedEndMinute
+        ).coerceIn(0, 1439)
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -638,6 +809,8 @@ object BackupManager {
             autoResumeOnNetworkRestore = autoResume,
             pauseOnLowBattery = pauseLowBattery,
             autoCategorizeFolders = autoCategorize,
+            autoOrganizeByFileType = autoOrganizeByFileType,
+            autoOrganizeByGroup = autoOrganizeByGroup,
             clipboardMonitorEnabled = clipboardMonitor,
             adBlockerDefaultEnabled = adBlockDefault,
             adBlockerWhitelistedDomains = whitelist,
@@ -656,7 +829,12 @@ object BackupManager {
             proxyPort = proxyPort,
             proxyUsername = proxyUsername,
             dohMode = dohMode,
-            customDohUrl = customDohUrl
+            customDohUrl = customDohUrl,
+            universalBrowserCookieSync = universalBrowserCookieSync,
+            scheduledSpeedLimitEnabled = scheduledSpeedLimitEnabled,
+            scheduledSpeedLimitKBps = scheduledSpeedLimitKBps,
+            scheduledSpeedStartMinute = scheduledSpeedStartMinute,
+            scheduledSpeedEndMinute = scheduledSpeedEndMinute
         ) to presentCount
     }
 
@@ -676,5 +854,43 @@ object BackupManager {
             parsed.add(BackupBookmark(title = title, url = url, createdAt = createdAt, folder = folder))
         }
         return deduplicateBookmarks(parsed)
+    }
+
+    private fun parseDomainRules(array: JSONArray): List<BackupDomainRule> {
+        val parsed = mutableListOf<BackupDomainRule>()
+        for (i in 0 until array.length()) {
+            val item = array.opt(i) as? JSONObject
+                ?: throw IllegalArgumentException("Domain rule at index $i is not a JSON object.")
+            val rawPattern = (item.opt(KEY_DOMAIN_RULE_HOST_PATTERN) as? String).orEmpty()
+            val normalizedPattern = DomainRuleMatcher.normalizePattern(rawPattern) ?: continue
+            val threadCount = (item.opt(KEY_DOMAIN_RULE_THREAD_COUNT) as? Number)
+                ?.toInt()
+                ?.coerceIn(0, AppSettings.MAX_THREADS)
+                ?: 0
+            val speedLimitKbps = (item.opt(KEY_DOMAIN_RULE_SPEED_LIMIT_KBPS) as? Number)
+                ?.toInt()
+                ?.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+                ?: 0
+            val targetSubdir = FileCategoryMapper.sanitizeTargetSubdir(
+                item.opt(KEY_DOMAIN_RULE_TARGET_SUBDIR) as? String
+            )
+            val customHeadersJson = CustomHeadersParser.normalizeJson(
+                item.opt(KEY_DOMAIN_RULE_CUSTOM_HEADERS_JSON) as? String
+            )
+            val useBrowserCookies = (item.opt(KEY_DOMAIN_RULE_USE_BROWSER_COOKIES) as? Boolean) ?: false
+            val enabled = (item.opt(KEY_DOMAIN_RULE_ENABLED) as? Boolean) ?: true
+            parsed.add(
+                BackupDomainRule(
+                    hostPattern = normalizedPattern,
+                    threadCount = threadCount,
+                    speedLimitKbps = speedLimitKbps,
+                    targetSubdir = targetSubdir,
+                    customHeadersJson = customHeadersJson,
+                    useBrowserCookies = useBrowserCookies,
+                    enabled = enabled
+                )
+            )
+        }
+        return deduplicateDomainRules(parsed)
     }
 }

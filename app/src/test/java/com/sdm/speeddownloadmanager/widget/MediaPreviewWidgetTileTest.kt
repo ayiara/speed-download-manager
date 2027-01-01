@@ -120,15 +120,45 @@ class MediaPreviewWidgetTileTest {
         assertEquals(Tile.STATE_ACTIVE, activeTile.tileState)
         assertEquals(QuickSettingsTileAction.PAUSE_ALL, activeTile.action)
 
-        val idleSnapshot = DownloadWidgetStateBuilder.buildSnapshot(
+        val pausedSnapshot = DownloadWidgetStateBuilder.buildSnapshot(
             listOf(activeTasks[2].copy(status = DownloadStatus.PAUSED))
         )
+        assertFalse(pausedSnapshot.hasActiveDownloads)
+        assertTrue(pausedSnapshot.hasPausedOrFailedDownloads)
+        assertEquals(1, pausedSnapshot.pausedCount)
+        assertNull(pausedSnapshot.primaryFileName)
+
+        val pausedTile = QuickSettingsTileStateResolver.resolve(pausedSnapshot)
+        assertEquals(Tile.STATE_INACTIVE, pausedTile.tileState)
+        assertEquals(QuickSettingsTileAction.RESUME_ALL, pausedTile.action)
+
+        val failedSnapshot = DownloadWidgetStateBuilder.buildSnapshot(
+            listOf(activeTasks[2].copy(status = DownloadStatus.FAILED))
+        )
+        assertFalse(failedSnapshot.hasActiveDownloads)
+        assertTrue(failedSnapshot.hasPausedOrFailedDownloads)
+
+        val failedTile = QuickSettingsTileStateResolver.resolve(failedSnapshot)
+        assertEquals(Tile.STATE_INACTIVE, failedTile.tileState)
+        assertEquals(QuickSettingsTileAction.RESUME_ALL, failedTile.action)
+
+        val idleSnapshot = DownloadWidgetStateBuilder.buildSnapshot(
+            listOf(activeTasks[2]) // COMPLETED only
+        )
         assertFalse(idleSnapshot.hasActiveDownloads)
-        assertTrue(idleSnapshot.hasPausedOrFailedDownloads)
+        assertFalse(idleSnapshot.hasPausedOrFailedDownloads)
         assertNull(idleSnapshot.primaryFileName)
 
         val idleTile = QuickSettingsTileStateResolver.resolve(idleSnapshot)
         assertEquals(Tile.STATE_INACTIVE, idleTile.tileState)
         assertEquals(QuickSettingsTileAction.OPEN_APP, idleTile.action)
+    }
+
+    @Test
+    fun computeSafeImageSampleSize_downsamplesExtremeDimensionsWithoutOverflow() {
+        assertEquals(1, com.sdm.speeddownloadmanager.ui.computeSafeImageSampleSize(1024, 768, 2048))
+        val extremeSample = com.sdm.speeddownloadmanager.ui.computeSafeImageSampleSize(65_536, 65_536, 2048)
+        assertTrue("Expected power-of-two sample >= 32, got $extremeSample", extremeSample >= 32)
+        assertTrue(65_536L / extremeSample <= 2048L)
     }
 }

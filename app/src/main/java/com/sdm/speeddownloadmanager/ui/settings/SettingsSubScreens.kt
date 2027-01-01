@@ -2381,11 +2381,20 @@ fun StorageDataSettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = stringResource(
-                            R.string.settings_backup_restore_dialog_body,
-                            pendingRestore.presentSettingsCount,
-                            pendingRestore.bookmarks.size
-                        ),
+                        text = if (pendingRestore.domainRules.isNotEmpty()) {
+                            stringResource(
+                                R.string.settings_backup_restore_dialog_body_with_rules,
+                                pendingRestore.presentSettingsCount,
+                                pendingRestore.bookmarks.size,
+                                pendingRestore.domainRules.size
+                            )
+                        } else {
+                            stringResource(
+                                R.string.settings_backup_restore_dialog_body,
+                                pendingRestore.presentSettingsCount,
+                                pendingRestore.bookmarks.size
+                            )
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

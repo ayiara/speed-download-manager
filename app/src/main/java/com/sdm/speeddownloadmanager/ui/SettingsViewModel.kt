@@ -1074,10 +1074,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 runCatching {
                     val settings = settingsRepository.currentSettings
                     val bookmarks = app.database.browserDao().getAllBookmarks()
+                    val domainRules = app.database.domainRuleDao().getAllRules()
                     val json = BackupManager.serialize(
                         settings = settings,
                         bookmarks = bookmarks,
-                        appVersion = BuildConfig.VERSION_NAME
+                        appVersion = BuildConfig.VERSION_NAME,
+                        domainRules = domainRules
                     )
                     val outStream = try {
                         app.contentResolver.openOutputStream(uri, "wt")
@@ -1089,20 +1091,32 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         stream.write(json.toByteArray(StandardCharsets.UTF_8))
                         stream.flush()
                     }
-                    BackupSettings.EXPORTED_SETTINGS_COUNT to bookmarks.distinctBy { it.url.trim() }.size
+                    Triple(
+                        BackupSettings.EXPORTED_SETTINGS_COUNT,
+                        bookmarks.distinctBy { it.url.trim() }.size,
+                        domainRules.mapNotNull { com.sdm.speeddownloadmanager.util.DomainRuleMatcher.normalizePattern(it.hostPattern) }.distinct().size
+                    )
                 }
             }
 
             deviceState.update { it.copy(isBackupBusy = false) }
             exportResult.fold(
-                onSuccess = { (settingsCount, bookmarksCount) ->
-                    onMessage(
+                onSuccess = { (settingsCount, bookmarksCount, rulesCount) ->
+                    val message = if (rulesCount > 0) {
+                        localizedCtx.getString(
+                            R.string.settings_backup_export_success_with_rules,
+                            settingsCount,
+                            bookmarksCount,
+                            rulesCount
+                        )
+                    } else {
                         localizedCtx.getString(
                             R.string.settings_backup_export_success,
                             settingsCount,
                             bookmarksCount
                         )
-                    )
+                    }
+                    onMessage(message)
                 },
                 onFailure = { error ->
                     AppLog.w(TAG, "Backup export failed", error)
@@ -1179,7 +1193,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     BackupManager.restoreToStorage(
                         payload = payload,
                         settingsRepository = settingsRepository,
-                        browserDao = app.database.browserDao()
+                        browserDao = app.database.browserDao(),
+                        domainRuleDao = app.database.domainRuleDao()
                     ).also {
                         runSuspendCatching { app.adBlockFilterManager.reloadFromStorage() }
                         runSuspendCatching { app.adBlockFilterRepository.loadCachedListsIntoAdBlocker() }
@@ -1196,19 +1211,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val localizedCtx = LocaleHelper.localizedContext(app)
             restoreResult.fold(
                 onSuccess = { summary ->
-                    val message = if (summary.skippedBookmarksCount > 0) {
-                        localizedCtx.getString(
-                            R.string.settings_backup_restore_success,
-                            summary.restoredSettingsCount,
-                            summary.insertedBookmarksCount,
-                            summary.skippedBookmarksCount
-                        )
-                    } else {
-                        localizedCtx.getString(
-                            R.string.settings_backup_restore_success_no_dups,
-                            summary.restoredSettingsCount,
-                            summary.insertedBookmarksCount
-                        )
+                    val message = when {
+                        summary.restoredDomainRulesCount > 0 && summary.skippedBookmarksCount > 0 ->
+                            localizedCtx.getString(
+                                R.string.settings_backup_restore_success_with_rules,
+                                summary.restoredSettingsCount,
+                                summary.insertedBookmarksCount,
+                                summary.skippedBookmarksCount,
+                                summary.restoredDomainRulesCount
+                            )
+                        summary.restoredDomainRulesCount > 0 ->
+                            localizedCtx.getString(
+                                R.string.settings_backup_restore_success_no_dups_with_rules,
+                                summary.restoredSettingsCount,
+                                summary.insertedBookmarksCount,
+                                summary.restoredDomainRulesCount
+                            )
+                        summary.skippedBookmarksCount > 0 ->
+                            localizedCtx.getString(
+                                R.string.settings_backup_restore_success,
+                                summary.restoredSettingsCount,
+                                summary.insertedBookmarksCount,
+                                summary.skippedBookmarksCount
+                            )
+                        else ->
+                            localizedCtx.getString(
+                                R.string.settings_backup_restore_success_no_dups,
+                                summary.restoredSettingsCount,
+                                summary.insertedBookmarksCount
+                            )
                     }
                     onMessage(message)
                 },

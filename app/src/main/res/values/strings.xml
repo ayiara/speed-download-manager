@@ -943,6 +943,7 @@
     <string name="settings_backup_restore_button">Restore backup</string>
     <string name="settings_backup_busy">Processing…</string>
     <string name="settings_backup_export_success">Backup exported (%1$d settings, %2$d bookmarks)</string>
+    <string name="settings_backup_export_success_with_rules">Backup exported (%1$d settings, %2$d bookmarks, %3$d domain rules)</string>
     <string name="settings_backup_export_failed">Failed to export backup file.</string>
     <string name="settings_backup_read_failed">Unable to read the selected backup file.</string>
     <string name="settings_backup_invalid_format">Invalid or corrupted backup file. No existing data was changed.</string>
@@ -950,10 +951,13 @@
     <string name="settings_backup_picker_error">Unable to open the file picker on this device.</string>
     <string name="settings_backup_restore_dialog_title">Restore backup?</string>
     <string name="settings_backup_restore_dialog_body">This will apply %1$d settings and import up to %2$d bookmarks. Duplicate bookmark links will be skipped safely.</string>
+    <string name="settings_backup_restore_dialog_body_with_rules">This will apply %1$d settings, import up to %2$d bookmarks, and restore %3$d domain rules. Duplicate bookmark links will be skipped safely.</string>
     <string name="settings_backup_restore_dialog_meta">Backup date: %1$s</string>
     <string name="settings_backup_restore_confirm">Restore</string>
     <string name="settings_backup_restore_success">Restored %1$d settings and %2$d new bookmarks (%3$d duplicates skipped)</string>
     <string name="settings_backup_restore_success_no_dups">Restored %1$d settings and %2$d bookmarks</string>
+    <string name="settings_backup_restore_success_with_rules">Restored %1$d settings, %2$d new bookmarks (%3$d duplicates skipped), and %4$d domain rules</string>
+    <string name="settings_backup_restore_success_no_dups_with_rules">Restored %1$d settings, %2$d bookmarks, and %3$d domain rules</string>
     <string name="settings_backup_restore_failed">Failed to apply backup.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
@@ -1424,6 +1428,7 @@
     <!-- v1.5.0 Phase 3: In-App Media3 Player, Home Screen Widget & Quick Settings Tile -->
     <string name="action_preview_in_app">Preview in app</string>
     <string name="media_preview_open_external">Open externally</string>
+    <string name="media_preview_share">Share file</string>
     <string name="media_preview_load_error">Unable to preview this media file.</string>
     <string name="media_preview_speed_label">%1$sx</string>
     <string name="media_preview_audio_badge">Audio playback</string>
@@ -1485,6 +1490,8 @@
     <string name="media_preview_pdf_page">Page %1$d of %2$d</string>
     <string name="media_preview_pdf_prev">Previous page</string>
     <string name="media_preview_pdf_next">Next page</string>
+    <string name="media_preview_pdf_password_protected">This PDF is password-protected and cannot be previewed in-app. Open externally instead.</string>
+    <string name="media_preview_pdf_corrupted">This PDF file appears corrupted or unreadable.</string>
     <string name="media_preview_text_truncated">Showing first %1$s — open externally to view full file</string>
     <string name="media_preview_text_copied">Text copied to clipboard</string>
     <string name="media_preview_zip_summary">%1$d items • %2$s uncompressed</string>

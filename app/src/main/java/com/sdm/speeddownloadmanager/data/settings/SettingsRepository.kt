@@ -466,6 +466,8 @@ class SettingsRepository(context: Context) {
             prefs[KEY_AUTO_RESUME_NETWORK] = backup.autoResumeOnNetworkRestore
             prefs[KEY_PAUSE_LOW_BATTERY] = backup.pauseOnLowBattery
             prefs[KEY_AUTO_CATEGORIZE_FOLDERS] = backup.autoCategorizeFolders
+            prefs[KEY_AUTO_ORGANIZE_BY_FILE_TYPE] = backup.autoOrganizeByFileType
+            prefs[KEY_AUTO_ORGANIZE_BY_GROUP] = backup.autoOrganizeByGroup
             prefs[KEY_CLIPBOARD_MONITOR] = backup.clipboardMonitorEnabled
             prefs[KEY_AD_BLOCKER_DEFAULT] = backup.adBlockerDefaultEnabled
             val cleanWhitelist = backup.adBlockerWhitelistedDomains
@@ -550,6 +552,14 @@ class SettingsRepository(context: Context) {
             } else {
                 prefs[KEY_CUSTOM_DOH_URL] = cleanCustomDohUrl
             }
+            prefs[KEY_UNIVERSAL_BROWSER_COOKIE_SYNC] = backup.universalBrowserCookieSync
+            prefs[KEY_SCHEDULED_SPEED_LIMIT_ENABLED] = backup.scheduledSpeedLimitEnabled
+            prefs[KEY_SCHEDULED_SPEED_LIMIT_KBPS] = backup.scheduledSpeedLimitKBps
+                .coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+            prefs[KEY_SCHEDULED_SPEED_START_MINUTE] = backup.scheduledSpeedStartMinute
+                .coerceIn(0, 1439)
+            prefs[KEY_SCHEDULED_SPEED_END_MINUTE] = backup.scheduledSpeedEndMinute
+                .coerceIn(0, 1439)
         }
     }
 

@@ -1,12 +1,16 @@
 package com.sdm.speeddownloadmanager.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.view.SurfaceView
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +71,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -94,11 +101,16 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -243,6 +255,8 @@ fun InAppMediaPreviewDialog(
         onDismiss()
         return
     }
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val previewKind = remember(item.fileName, item.mimeType) {
         InAppMediaPreviewSupport.classifyPreviewKind(item.fileName, item.mimeType)
     }
@@ -270,7 +284,7 @@ fun InAppMediaPreviewDialog(
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
@@ -288,6 +302,19 @@ fun InAppMediaPreviewDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    IconButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                sharePreviewedFile(context, item)
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = stringResource(R.string.media_preview_share),
+                            tint = Color.White
+                        )
+                    }
                     IconButton(
                         onClick = {
                             onDismiss()
@@ -348,6 +375,13 @@ fun InAppMediaPreviewDialog(
     }
 }
 
+private sealed interface PdfRenderResult {
+    data class Success(val pageCount: Int, val bitmap: Bitmap) : PdfRenderResult
+    data object PasswordProtected : PdfRenderResult
+    data object Corrupted : PdfRenderResult
+    data object GenericError : PdfRenderResult
+}
+
 @Composable
 private fun NativePdfPreview(uriString: String) {
     val context = LocalContext.current
@@ -355,23 +389,33 @@ private fun NativePdfPreview(uriString: String) {
     var pageCount by remember(uriString) { mutableIntStateOf(0) }
     var renderedBitmap by remember(uriString) { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember(uriString) { mutableStateOf(true) }
-    var hasError by remember(uriString) { mutableStateOf(false) }
+    var errorResult by remember(uriString) { mutableStateOf<PdfRenderResult?>(null) }
 
     var scale by remember(uriString, pageIndex) { mutableFloatStateOf(1f) }
     var offset by remember(uriString, pageIndex) { mutableStateOf(Offset.Zero) }
 
+    DisposableEffect(uriString) {
+        onDispose {
+            renderedBitmap = null
+        }
+    }
+
     LaunchedEffect(uriString, pageIndex) {
         isLoading = true
-        hasError = false
+        errorResult = null
         val result = withContext(Dispatchers.IO) {
             renderPdfPage(context, uriString, pageIndex, maxWidthPx = 1440)
         }
-        if (result == null) {
-            hasError = true
-            renderedBitmap = null
-        } else {
-            pageCount = result.first
-            renderedBitmap = result.second
+        when (result) {
+            is PdfRenderResult.Success -> {
+                pageCount = result.pageCount
+                renderedBitmap = result.bitmap
+                errorResult = null
+            }
+            else -> {
+                errorResult = result
+                renderedBitmap = null
+            }
         }
         isLoading = false
     }
@@ -389,11 +433,19 @@ private fun NativePdfPreview(uriString: String) {
         ) {
             when {
                 isLoading && renderedBitmap == null -> CircularProgressIndicator(color = Color.White)
-                hasError || renderedBitmap == null -> Text(
-                    text = stringResource(R.string.media_preview_load_error),
-                    color = Color.White.copy(alpha = 0.85f),
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                errorResult != null || renderedBitmap == null -> {
+                    val errorRes = when (errorResult) {
+                        PdfRenderResult.PasswordProtected -> R.string.media_preview_pdf_password_protected
+                        PdfRenderResult.Corrupted -> R.string.media_preview_pdf_corrupted
+                        else -> R.string.media_preview_load_error
+                    }
+                    Text(
+                        text = stringResource(errorRes),
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
                 else -> {
                     Image(
                         bitmap = renderedBitmap!!.asImageBitmap(),
@@ -486,11 +538,15 @@ private fun TextFilePreview(uriString: String) {
     val copiedMsg = stringResource(R.string.media_preview_text_copied)
     val state by produceState<Pair<Boolean, TextPreviewPayload?>>(initialValue = true to null, uriString) {
         val loaded = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 context.contentResolver.openInputStream(uriString.toUri())?.use { input ->
                     InAppMediaPreviewSupport.readTruncatedUtf8Text(input)
                 }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         }
         value = false to loaded
     }
@@ -580,11 +636,15 @@ private fun LocalZipArchivePreview(uriString: String) {
     val context = LocalContext.current
     val state by produceState<Pair<Boolean, LocalZipPreviewPayload?>>(initialValue = true to null, uriString) {
         val loaded = withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 context.contentResolver.openInputStream(uriString.toUri())?.use { input ->
                     InAppMediaPreviewSupport.readLocalZipEntries(input)
                 }
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
         }
         value = false to loaded
     }
@@ -783,7 +843,7 @@ private fun Media3AudioVideoPlayer(
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 exoPlayer.pause()
             }
         }
@@ -792,6 +852,10 @@ private fun Media3AudioVideoPlayer(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
+            runCatching {
+                exoPlayer.stop()
+                exoPlayer.clearVideoSurface()
+            }
             exoPlayer.release()
         }
     }
@@ -861,6 +925,9 @@ private fun Media3AudioVideoPlayer(
                         SurfaceView(ctx).also { surfaceView ->
                             exoPlayer.setVideoSurfaceView(surfaceView)
                         }
+                    },
+                    onRelease = { surfaceView ->
+                        runCatching { exoPlayer.clearVideoSurfaceView(surfaceView) }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -995,35 +1062,139 @@ private fun Media3AudioVideoPlayer(
     }
 }
 
+private suspend fun sharePreviewedFile(
+    context: Context,
+    item: DownloadItemUiModel
+) {
+    val resolved = withContext(Dispatchers.IO) {
+        val rawUri = item.exportedUri?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val parsed = runCatching { rawUri.toUri() }.getOrNull() ?: return@withContext null
+        val authority = "${context.packageName}.fileprovider"
+        val shareUri: Uri = when {
+            parsed.scheme.equals("file", ignoreCase = true) -> {
+                val target = parsed.path?.let(::File)
+                    ?.takeIf { it.exists() && it.isFile && it.canRead() }
+                    ?: return@withContext null
+                runCatching { FileProvider.getUriForFile(context, authority, target) }
+                    .getOrNull() ?: return@withContext null
+            }
+            parsed.scheme.equals("content", ignoreCase = true) -> {
+                if (!FileExporter.isExportedFileReadable(context, rawUri)) {
+                    return@withContext null
+                }
+                parsed
+            }
+            else -> return@withContext null
+        }
+        val mime = item.mimeType
+            .takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: runCatching { context.contentResolver.getType(shareUri) }.getOrNull()
+            ?: "*/*"
+        shareUri to mime
+    }
+
+    if (resolved == null) {
+        Toast.makeText(context, context.getString(R.string.msg_share_files_missing), Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val (shareUri, mime) = resolved
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, shareUri)
+        clipData = ClipData.newRawUri(null, shareUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(
+        shareIntent,
+        context.getString(R.string.share_downloads_chooser_title)
+    ).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    try {
+        context.startActivity(chooser)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, context.getString(R.string.msg_no_app_to_share), Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, context.getString(R.string.msg_share_permission_denied), Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+        Toast.makeText(context, context.getString(R.string.msg_share_files_failed), Toast.LENGTH_SHORT).show()
+    }
+}
+
 private fun renderPdfPage(
     context: Context,
     uriString: String,
     pageIndex: Int,
     maxWidthPx: Int
-): Pair<Int, Bitmap>? {
-    return runCatching {
-        context.contentResolver.openFileDescriptor(uriString.toUri(), "r")?.use { pfd ->
-            PdfRenderer(pfd).use { renderer ->
-                val count = renderer.pageCount
-                if (count <= 0) return null
-                val safeIndex = pageIndex.coerceIn(0, count - 1)
-                renderer.openPage(safeIndex).use { page ->
-                    val pageWidth = page.width.coerceAtLeast(1)
-                    val pageHeight = page.height.coerceAtLeast(1)
-                    val scale = (maxWidthPx.toFloat() / pageWidth.toFloat()).coerceIn(1f, 3f)
-                    val targetWidth = (pageWidth * scale).toInt().coerceAtMost(maxWidthPx)
-                    val targetHeight = ((pageHeight.toFloat() / pageWidth.toFloat()) * targetWidth)
-                        .toInt()
-                        .coerceIn(1, 3200)
-                    val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(bitmap)
-                    canvas.drawColor(android.graphics.Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    count to bitmap
-                }
-            }
-        }
-    }.getOrNull()
+): PdfRenderResult {
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    var page: PdfRenderer.Page? = null
+    var bitmap: Bitmap? = null
+    return try {
+        pfd = context.contentResolver.openFileDescriptor(uriString.toUri(), "r")
+            ?: return PdfRenderResult.Corrupted
+        renderer = PdfRenderer(pfd)
+        val count = renderer.pageCount
+        if (count <= 0) return PdfRenderResult.Corrupted
+        val safeIndex = pageIndex.coerceIn(0, count - 1)
+        page = renderer.openPage(safeIndex)
+        val pageWidth = page.width.coerceAtLeast(1)
+        val pageHeight = page.height.coerceAtLeast(1)
+        val scale = (maxWidthPx.toFloat() / pageWidth.toFloat()).coerceIn(1f, 3f)
+        val targetWidth = (pageWidth * scale).toInt().coerceIn(1, maxWidthPx)
+        val targetHeight = ((pageHeight.toFloat() / pageWidth.toFloat()) * targetWidth)
+            .toInt()
+            .coerceIn(1, 3200)
+        val rendered = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+        bitmap = rendered
+        val canvas = Canvas(rendered)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        bitmap = null // ownership transferred to result
+        PdfRenderResult.Success(pageCount = count, bitmap = rendered)
+    } catch (_: SecurityException) {
+        PdfRenderResult.PasswordProtected
+    } catch (_: IOException) {
+        PdfRenderResult.Corrupted
+    } catch (_: OutOfMemoryError) {
+        PdfRenderResult.GenericError
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        PdfRenderResult.GenericError
+    } finally {
+        runCatching { bitmap?.recycle() }
+        runCatching { page?.close() }
+        runCatching { renderer?.close() }
+        runCatching { pfd?.close() }
+    }
+}
+
+private const val MAX_PREVIEW_BITMAP_PIXELS = 4_194_304L // ~4 MP (~16 MB ARGB_8888)
+
+internal fun computeSafeImageSampleSize(
+    outWidth: Int,
+    outHeight: Int,
+    maxDimensionPx: Int,
+    maxPixels: Long = MAX_PREVIEW_BITMAP_PIXELS
+): Int {
+    if (outWidth <= 0 || outHeight <= 0 || maxDimensionPx <= 0) return 1
+    var sampleSize = 1L
+    val w = outWidth.toLong()
+    val h = outHeight.toLong()
+    val maxDim = maxDimensionPx.toLong()
+    while (sampleSize < Int.MAX_VALUE / 2) {
+        val scaledW = (w / sampleSize).coerceAtLeast(1L)
+        val scaledH = (h / sampleSize).coerceAtLeast(1L)
+        val fitsDimension = scaledW <= maxDim && scaledH <= maxDim
+        val fitsPixels = scaledW <= maxPixels / scaledH
+        if (fitsDimension && fitsPixels) break
+        sampleSize *= 2L
+    }
+    return sampleSize.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 }
 
 private fun decodeSampledBitmap(
@@ -1033,24 +1204,41 @@ private fun decodeSampledBitmap(
 ): Bitmap? {
     val uri = uriString.toUri()
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    runCatching {
+    try {
         context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
         }
-    }.onFailure { return null }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        return null
+    }
 
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    var sampleSize = 1
-    while (bounds.outWidth / sampleSize > maxDimensionPx || bounds.outHeight / sampleSize > maxDimensionPx) {
-        sampleSize *= 2
-    }
-    val decodeOpts = BitmapFactory.Options().apply {
-        inSampleSize = sampleSize
-        inPreferredConfig = Bitmap.Config.ARGB_8888
-    }
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+    val baseSampleSize = computeSafeImageSampleSize(bounds.outWidth, bounds.outHeight, maxDimensionPx)
+
+    fun attemptDecode(sampleSize: Int, config: Bitmap.Config): Bitmap? {
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = config
+        }
+        return context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         }
-    }.getOrNull()
+    }
+
+    return try {
+        attemptDecode(baseSampleSize, Bitmap.Config.ARGB_8888)
+    } catch (_: OutOfMemoryError) {
+        val fallbackSample = (baseSampleSize.toLong() * 2L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        try {
+            attemptDecode(fallbackSample, Bitmap.Config.RGB_565)
+        } catch (_: Throwable) {
+            null
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        null
+    }
 }

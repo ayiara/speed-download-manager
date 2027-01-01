@@ -934,6 +934,7 @@
     <string name="settings_backup_restore_button">Pulihkan cadangan</string>
     <string name="settings_backup_busy">Memproses…</string>
     <string name="settings_backup_export_success">Cadangan diekspor (%1$d pengaturan, %2$d bookmark)</string>
+    <string name="settings_backup_export_success_with_rules">Cadangan diekspor (%1$d pengaturan, %2$d bookmark, %3$d aturan domain)</string>
     <string name="settings_backup_export_failed">Gagal mengekspor file cadangan.</string>
     <string name="settings_backup_read_failed">Tidak dapat membaca file cadangan yang dipilih.</string>
     <string name="settings_backup_invalid_format">File cadangan tidak valid atau rusak. Data yang ada tidak diubah.</string>
@@ -941,10 +942,13 @@
     <string name="settings_backup_picker_error">Tidak dapat membuka pemilih file di perangkat ini.</string>
     <string name="settings_backup_restore_dialog_title">Pulihkan cadangan?</string>
     <string name="settings_backup_restore_dialog_body">Tindakan ini akan menerapkan %1$d pengaturan dan mengimpor hingga %2$d bookmark. Tautan bookmark yang duplikat akan dilewati dengan aman.</string>
+    <string name="settings_backup_restore_dialog_body_with_rules">Tindakan ini akan menerapkan %1$d pengaturan, mengimpor hingga %2$d bookmark, dan memulihkan %3$d aturan domain. Tautan bookmark yang duplikat akan dilewati dengan aman.</string>
     <string name="settings_backup_restore_dialog_meta">Tanggal cadangan: %1$s</string>
     <string name="settings_backup_restore_confirm">Pulihkan</string>
     <string name="settings_backup_restore_success">Memulihkan %1$d pengaturan dan %2$d bookmark baru (%3$d duplikat dilewati)</string>
     <string name="settings_backup_restore_success_no_dups">Memulihkan %1$d pengaturan dan %2$d bookmark</string>
+    <string name="settings_backup_restore_success_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark baru (%3$d duplikat dilewati), dan %4$d aturan domain</string>
+    <string name="settings_backup_restore_success_no_dups_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark, dan %3$d aturan domain</string>
     <string name="settings_backup_restore_failed">Gagal menerapkan cadangan.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
@@ -1415,6 +1419,7 @@
     <!-- v1.5.0 Phase 3: In-App Media3 Player, Home Screen Widget & Quick Settings Tile -->
     <string name="action_preview_in_app">Pratinjau di aplikasi</string>
     <string name="media_preview_open_external">Buka di aplikasi lain</string>
+    <string name="media_preview_share">Bagikan file</string>
     <string name="media_preview_load_error">Tidak dapat memuat pratinjau file media ini.</string>
     <string name="media_preview_speed_label">%1$sx</string>
     <string name="media_preview_audio_badge">Pemutar audio</string>
@@ -1476,6 +1481,8 @@
     <string name="media_preview_pdf_page">Halaman %1$d dari %2$d</string>
     <string name="media_preview_pdf_prev">Halaman sebelumnya</string>
     <string name="media_preview_pdf_next">Halaman berikutnya</string>
+    <string name="media_preview_pdf_password_protected">PDF ini dilindungi kata sandi sehingga tidak dapat dipratinjau di aplikasi. Buka di aplikasi lain.</string>
+    <string name="media_preview_pdf_corrupted">File PDF ini tampak rusak atau tidak dapat dibaca.</string>
     <string name="media_preview_text_truncated">Menampilkan %1$s pertama — buka di aplikasi lain untuk file penuh</string>
     <string name="media_preview_text_copied">Teks disalin ke papan klip</string>
     <string name="media_preview_zip_summary">%1$d item • %2$s tanpa kompresi</string>

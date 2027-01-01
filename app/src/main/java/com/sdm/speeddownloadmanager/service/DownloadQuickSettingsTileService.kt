@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 
 enum class QuickSettingsTileAction {
     PAUSE_ALL,
+    RESUME_ALL,
     OPEN_APP
 }
 
@@ -28,13 +29,16 @@ data class QuickSettingsTilePresentation(
 
 object QuickSettingsTileStateResolver {
     fun resolve(snapshot: DownloadWidgetSnapshot): QuickSettingsTilePresentation {
-        return if (snapshot.hasActiveDownloads) {
-            QuickSettingsTilePresentation(
+        return when {
+            snapshot.hasActiveDownloads -> QuickSettingsTilePresentation(
                 tileState = Tile.STATE_ACTIVE,
                 action = QuickSettingsTileAction.PAUSE_ALL
             )
-        } else {
-            QuickSettingsTilePresentation(
+            snapshot.hasPausedOrFailedDownloads -> QuickSettingsTilePresentation(
+                tileState = Tile.STATE_INACTIVE,
+                action = QuickSettingsTileAction.RESUME_ALL
+            )
+            else -> QuickSettingsTilePresentation(
                 tileState = Tile.STATE_INACTIVE,
                 action = QuickSettingsTileAction.OPEN_APP
             )
@@ -44,7 +48,7 @@ object QuickSettingsTileStateResolver {
 
 /**
  * Android Quick Settings Tile allowing instant status visibility (active count & speed)
- * and 1-tap Pause All / Open Speed Download Manager from the system Quick Settings panel.
+ * and 1-tap Pause All / Resume All / Open Speed Download Manager from the system Quick Settings panel.
  */
 class DownloadQuickSettingsTileService : TileService() {
 
@@ -75,6 +79,20 @@ class DownloadQuickSettingsTileService : TileService() {
                     }
                     SpeedDownloadWidgetProvider.requestUpdate(applicationContext)
                     refreshTileState()
+                }
+
+                QuickSettingsTileAction.RESUME_ALL -> {
+                    val started = runCatching {
+                        DownloadForegroundService.startAll(applicationContext)
+                    }.isSuccess
+                    if (started) {
+                        SpeedDownloadWidgetProvider.requestUpdate(applicationContext)
+                        refreshTileState()
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            openMainAppAndCollapse()
+                        }
+                    }
                 }
 
                 QuickSettingsTileAction.OPEN_APP -> {

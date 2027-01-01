@@ -7,6 +7,7 @@ import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -618,5 +619,232 @@ class BackupManagerTest {
         } finally {
             settingsRepository.resetToDefaults()
         }
+    }
+
+    @Test
+    fun schemaV2RoundTrip_preservesNewSettingsAndDomainRules_andNeverExportsProxyPassword() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+        val domainRuleDao = database.domainRuleDao()
+
+        try {
+            val v2Settings = AppSettings(
+                autoOrganizeByFileType = true,
+                autoOrganizeByGroup = true,
+                universalBrowserCookieSync = true,
+                scheduledSpeedLimitEnabled = true,
+                scheduledSpeedLimitKBps = 4096,
+                scheduledSpeedStartMinute = 9 * 60 + 30,
+                scheduledSpeedEndMinute = 22 * 60 + 15,
+                proxyType = ProxyType.SOCKS5,
+                proxyHost = "socks.example.net",
+                proxyPort = 1080,
+                proxyUsername = "user_v2",
+                proxyPassword = "TopSecretPasswordV2!"
+            )
+            val originalRules = listOf(
+                DomainRuleEntity(
+                    hostPattern = "YOUTUBE.COM",
+                    threadCount = 8,
+                    speedLimitKbps = 5000,
+                    targetSubdir = "Videos/YouTube",
+                    customHeadersJson = """{"X-Test":"1"}""",
+                    useBrowserCookies = true,
+                    enabled = true
+                ),
+                DomainRuleEntity(
+                    hostPattern = "*.pixeldrain.com",
+                    threadCount = 4,
+                    speedLimitKbps = 0,
+                    targetSubdir = "Archives",
+                    customHeadersJson = "",
+                    useBrowserCookies = false,
+                    enabled = false
+                )
+            )
+
+            val json = BackupManager.serialize(
+                settings = v2Settings,
+                bookmarks = emptyList(),
+                appVersion = "1.6.0",
+                exportedAtEpochMs = 1_767_225_600_000L,
+                domainRules = originalRules
+            )
+
+            assertFalse(json.contains("proxyPassword"))
+            assertFalse(json.contains("TopSecretPasswordV2!"))
+
+            val parsed = BackupManager.parse(json)
+            assertTrue(parsed is BackupParseResult.Success)
+            val payload = (parsed as BackupParseResult.Success).payload
+            assertEquals(2, payload.schemaVersion)
+            assertEquals(BackupSettings.EXPORTED_SETTINGS_COUNT, payload.presentSettingsCount)
+            assertTrue(payload.settings.autoOrganizeByFileType)
+            assertTrue(payload.settings.autoOrganizeByGroup)
+            assertTrue(payload.settings.universalBrowserCookieSync)
+            assertTrue(payload.settings.scheduledSpeedLimitEnabled)
+            assertEquals(4096, payload.settings.scheduledSpeedLimitKBps)
+            assertEquals(9 * 60 + 30, payload.settings.scheduledSpeedStartMinute)
+            assertEquals(22 * 60 + 15, payload.settings.scheduledSpeedEndMinute)
+
+            assertEquals(2, payload.domainRules.size)
+            assertEquals("youtube.com", payload.domainRules[0].hostPattern)
+            assertEquals(8, payload.domainRules[0].threadCount)
+            assertEquals(5000, payload.domainRules[0].speedLimitKbps)
+            assertEquals("Videos/YouTube", payload.domainRules[0].targetSubdir)
+            assertTrue(payload.domainRules[0].useBrowserCookies)
+            assertTrue(payload.domainRules[0].enabled)
+            assertEquals("*.pixeldrain.com", payload.domainRules[1].hostPattern)
+            assertFalse(payload.domainRules[1].enabled)
+
+            // Seed an existing rule for youtube.com to verify upsert-by-hostPattern
+            domainRuleDao.upsertRule(
+                DomainRuleEntity(
+                    hostPattern = "youtube.com",
+                    threadCount = 2,
+                    speedLimitKbps = 500,
+                    targetSubdir = "OldFolder",
+                    useBrowserCookies = false,
+                    enabled = false
+                )
+            )
+
+            val summary = BackupManager.restoreToStorage(
+                payload = payload,
+                settingsRepository = settingsRepository,
+                browserDao = browserDao,
+                domainRuleDao = domainRuleDao
+            )
+            assertEquals(2, summary.restoredDomainRulesCount)
+
+            val storedSettings = settingsRepository.readCurrentSettings()
+            assertTrue(storedSettings.autoOrganizeByFileType)
+            assertTrue(storedSettings.autoOrganizeByGroup)
+            assertTrue(storedSettings.universalBrowserCookieSync)
+            assertTrue(storedSettings.scheduledSpeedLimitEnabled)
+            assertEquals(4096, storedSettings.scheduledSpeedLimitKBps)
+            assertEquals(9 * 60 + 30, storedSettings.scheduledSpeedStartMinute)
+            assertEquals(22 * 60 + 15, storedSettings.scheduledSpeedEndMinute)
+            assertEquals("", storedSettings.proxyPassword)
+
+            val storedRules = domainRuleDao.getAllRules()
+            assertEquals(2, storedRules.size)
+            val ytRule = domainRuleDao.getRuleByPattern("youtube.com")!!
+            assertEquals(8, ytRule.threadCount)
+            assertEquals(5000, ytRule.speedLimitKbps)
+            assertEquals("Videos/YouTube", ytRule.targetSubdir)
+            assertTrue(ytRule.useBrowserCookies)
+            assertTrue(ytRule.enabled)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
+    }
+
+    @Test
+    fun parse_schemaV1BackwardCompatibility_defaultsNewFieldsAndEmptyDomainRules() = runBlocking {
+        val settingsRepository = SettingsRepository(app)
+        val browserDao = database.browserDao()
+        val domainRuleDao = database.domainRuleDao()
+
+        try {
+            val v1Json = """
+                {
+                  "schemaVersion": 1,
+                  "appVersion": "1.5.0",
+                  "exportedAtUtc": "2026-06-01T00:00:00Z",
+                  "settings": {
+                    "defaultThreadCount": 6,
+                    "wifiOnly": true
+                  },
+                  "bookmarks": [
+                    { "title": "Example", "url": "https://example.com", "createdAt": 1700000000000 }
+                  ]
+                }
+            """.trimIndent()
+
+            val result = BackupManager.parse(v1Json)
+            assertTrue(result is BackupParseResult.Success)
+            val payload = (result as BackupParseResult.Success).payload
+            assertEquals(1, payload.schemaVersion)
+            assertEquals(6, payload.settings.defaultThreadCount)
+            assertTrue(payload.settings.wifiOnly)
+            assertFalse(payload.settings.autoOrganizeByFileType)
+            assertFalse(payload.settings.autoOrganizeByGroup)
+            assertFalse(payload.settings.universalBrowserCookieSync)
+            assertFalse(payload.settings.scheduledSpeedLimitEnabled)
+            assertEquals(0, payload.settings.scheduledSpeedLimitKBps)
+            assertEquals(AppSettings.DEFAULT_SCHEDULED_SPEED_START_MINUTE, payload.settings.scheduledSpeedStartMinute)
+            assertEquals(AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE, payload.settings.scheduledSpeedEndMinute)
+            assertTrue(payload.domainRules.isEmpty())
+
+            val summary = BackupManager.restoreToStorage(
+                payload = payload,
+                settingsRepository = settingsRepository,
+                browserDao = browserDao,
+                domainRuleDao = domainRuleDao
+            )
+            assertEquals(2, summary.restoredSettingsCount)
+            assertEquals(1, summary.insertedBookmarksCount)
+            assertEquals(0, summary.restoredDomainRulesCount)
+        } finally {
+            settingsRepository.resetToDefaults()
+        }
+    }
+
+    @Test
+    fun parse_sanitizesInvalidDomainRulesAndClampsScheduledSpeedRanges() {
+        val dirtyV2Json = """
+            {
+              "schemaVersion": 2,
+              "appVersion": "1.6.0",
+              "exportedAtUtc": "2027-01-01T00:00:00Z",
+              "settings": {
+                "scheduledSpeedLimitEnabled": true,
+                "scheduledSpeedLimitKBps": 9999999,
+                "scheduledSpeedStartMinute": -42,
+                "scheduledSpeedEndMinute": 2000
+              },
+              "bookmarks": [],
+              "domainRules": [
+                {
+                  "hostPattern": "   not a valid host!!  ",
+                  "threadCount": 8
+                },
+                {
+                  "hostPattern": "https://CDN.Example.COM/path?q=1",
+                  "threadCount": 99,
+                  "speedLimitKbps": -50,
+                  "targetSubdir": "../../secret/MyFolder",
+                  "customHeadersJson": "not-json-at-all",
+                  "useBrowserCookies": true,
+                  "enabled": true
+                },
+                {
+                  "hostPattern": "cdn.example.com",
+                  "threadCount": 2,
+                  "speedLimitKbps": 100
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val result = BackupManager.parse(dirtyV2Json)
+        assertTrue(result is BackupParseResult.Success)
+        val payload = (result as BackupParseResult.Success).payload
+
+        // Clamped scheduled speed ranges
+        assertEquals(AppSettings.MAX_SPEED_LIMIT_KBPS, payload.settings.scheduledSpeedLimitKBps)
+        assertEquals(0, payload.settings.scheduledSpeedStartMinute)
+        assertEquals(1439, payload.settings.scheduledSpeedEndMinute)
+
+        // Invalid host skipped, duplicate hostPattern deduplicated (first wins)
+        assertEquals(1, payload.domainRules.size)
+        val rule = payload.domainRules.single()
+        assertEquals("cdn.example.com", rule.hostPattern)
+        assertEquals(AppSettings.MAX_THREADS, rule.threadCount)
+        assertEquals(0, rule.speedLimitKbps)
+        assertFalse(rule.targetSubdir.contains(".."))
+        assertEquals("", rule.customHeadersJson)
+        assertTrue(rule.useBrowserCookies)
     }
 }

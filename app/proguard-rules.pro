@@ -50,6 +50,7 @@
 -keep class com.sdm.speeddownloadmanager.util.BackupAdBlockSubscription { *; }
 -keep class com.sdm.speeddownloadmanager.util.BackupSettings { *; }
 -keep class com.sdm.speeddownloadmanager.util.BackupBookmark { *; }
+-keep class com.sdm.speeddownloadmanager.util.BackupDomainRule { *; }
 -keep class com.sdm.speeddownloadmanager.util.BackupPayload { *; }
 -keep class com.sdm.speeddownloadmanager.util.BackupRestoreSummary { *; }
 -keep interface com.sdm.speeddownloadmanager.util.BackupParseResult { *; }
