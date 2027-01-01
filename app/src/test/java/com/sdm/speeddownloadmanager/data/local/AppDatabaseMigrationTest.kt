@@ -149,7 +149,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
                 AppDatabase.MIGRATION_10_11,
-                AppDatabase.MIGRATION_11_12
+                AppDatabase.MIGRATION_11_12,
+                AppDatabase.MIGRATION_12_13
             )
             .allowMainThreadQueries()
             .build()
@@ -308,7 +309,8 @@ class AppDatabaseMigrationTest {
                     AppDatabase.MIGRATION_8_9,
                     AppDatabase.MIGRATION_9_10,
                     AppDatabase.MIGRATION_10_11,
-                    AppDatabase.MIGRATION_11_12
+                    AppDatabase.MIGRATION_11_12,
+                    AppDatabase.MIGRATION_12_13
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -397,7 +399,11 @@ class AppDatabaseMigrationTest {
             v10Helper.close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, v10DbName)
-                .addMigrations(AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12)
+                .addMigrations(
+                    AppDatabase.MIGRATION_10_11,
+                    AppDatabase.MIGRATION_11_12,
+                    AppDatabase.MIGRATION_12_13
+                )
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -584,7 +590,7 @@ class AppDatabaseMigrationTest {
             v11Helper.close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, v11DbName)
-                .addMigrations(AppDatabase.MIGRATION_11_12)
+                .addMigrations(AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -622,6 +628,120 @@ class AppDatabaseMigrationTest {
             }
         } finally {
             context.deleteDatabase(v11DbName)
+        }
+    }
+
+    @Test
+    fun migration12To13_preservesExistingTasksAndAddsChecksumColumns() = runBlocking {
+        val v12DbName = "test_migration_v12_to_v13_${System.nanoTime()}.db"
+        context.deleteDatabase(v12DbName)
+        try {
+            val v12Helper = LegacyV12DatabaseHelper(context, v12DbName)
+            v12Helper.writableDatabase.use { sqliteDb ->
+                sqliteDb.execSQL(
+                    """
+                    INSERT INTO download_tasks (
+                        id, url, fileName, mimeType, tempFilePath, exportedUri, exportedRelativePath,
+                        category, targetSubdir, totalBytes, downloadedBytes, threadCount, supportsRange,
+                        status, errorMessage, cookie, referer, userAgent, customHeadersJson, downloadType,
+                        totalSegments, completedSegments, audioPlaylistUrl, sourcePageUrl, trimStartSec,
+                        trimEndSec, remoteZipEntryName, remoteZipLocalHeaderOffset, remoteZipCompressedSize,
+                        remoteZipUncompressedSize, remoteZipMethod, remoteZipCrc32, etag, lastModified,
+                        groupId, groupTitle, queueOrder, priority, speedLimitKbps,
+                        scheduledAt, scheduleEndAt, scheduleConstraints, createdAt, updatedAt
+                    ) VALUES (
+                        33,
+                        'https://cdn.example.com/firmware.zip',
+                        'firmware.zip',
+                        'application/zip',
+                        '',
+                        'content://media/external/downloads/33',
+                        'Download/SpeedDownloadManager/Archives/',
+                        'Archives',
+                        'SpeedDownloadManager/Archives',
+                        4096,
+                        4096,
+                        4,
+                        1,
+                        'COMPLETED',
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        '',
+                        'DIRECT',
+                        0,
+                        0,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        0,
+                        1,
+                        512,
+                        NULL,
+                        NULL,
+                        0,
+                        1735600000000,
+                        1735600005000
+                    )
+                    """.trimIndent()
+                )
+            }
+            v12Helper.close()
+
+            val db = Room.databaseBuilder(context, AppDatabase::class.java, v12DbName)
+                .addMigrations(AppDatabase.MIGRATION_12_13)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                // Verify PRAGMA table_info has nullable expectedChecksum and checksumStatus columns
+                val columns = mutableMapOf<String, Int>()
+                db.openHelper.readableDatabase.query("PRAGMA table_info(download_tasks)").use { cursor ->
+                    val nameIdx = cursor.getColumnIndexOrThrow("name")
+                    val notNullIdx = cursor.getColumnIndexOrThrow("notnull")
+                    while (cursor.moveToNext()) {
+                        columns[cursor.getString(nameIdx)] = cursor.getInt(notNullIdx)
+                    }
+                }
+                assertEquals(0, columns["expectedChecksum"])
+                assertEquals(0, columns["checksumStatus"])
+
+                // Existing v12 task survives intact with null checksum columns
+                val task = db.downloadDao().getTaskById(33L)
+                assertNotNull(task)
+                assertEquals("firmware.zip", task!!.fileName)
+                assertEquals(1, task.priority)
+                assertEquals(512, task.speedLimitKbps)
+                assertEquals(null, task.expectedChecksum)
+                assertEquals(null, task.checksumStatus)
+
+                // Verify new DAO update helpers persist expectedChecksum & checksumStatus cleanly
+                val sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                db.downloadDao().updateTaskChecksum(33L, sha256, "PENDING")
+                val pending = db.downloadDao().getTaskById(33L)
+                assertEquals(sha256, pending?.expectedChecksum)
+                assertEquals("PENDING", pending?.checksumStatus)
+
+                db.downloadDao().updateTaskChecksumStatus(33L, "VERIFIED")
+                val verified = db.downloadDao().getTaskById(33L)
+                assertEquals(sha256, verified?.expectedChecksum)
+                assertEquals("VERIFIED", verified?.checksumStatus)
+            } finally {
+                db.close()
+            }
+        } finally {
+            context.deleteDatabase(v12DbName)
         }
     }
 
@@ -1083,6 +1203,146 @@ class AppDatabaseMigrationTest {
                 """.trimIndent()
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS `index_browser_history_visitedAt` ON `browser_history` (`visitedAt`)")
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    private class LegacyV12DatabaseHelper(
+        context: Context,
+        dbName: String
+    ) : SQLiteOpenHelper(context, dbName, null, 12) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_tasks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `fileName` TEXT NOT NULL,
+                    `mimeType` TEXT NOT NULL,
+                    `tempFilePath` TEXT NOT NULL,
+                    `exportedUri` TEXT,
+                    `exportedRelativePath` TEXT,
+                    `category` TEXT NOT NULL,
+                    `targetSubdir` TEXT NOT NULL,
+                    `totalBytes` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `threadCount` INTEGER NOT NULL,
+                    `supportsRange` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `errorMessage` TEXT,
+                    `cookie` TEXT,
+                    `referer` TEXT,
+                    `userAgent` TEXT,
+                    `customHeadersJson` TEXT NOT NULL,
+                    `downloadType` TEXT NOT NULL,
+                    `totalSegments` INTEGER NOT NULL,
+                    `completedSegments` INTEGER NOT NULL,
+                    `audioPlaylistUrl` TEXT,
+                    `sourcePageUrl` TEXT,
+                    `trimStartSec` REAL,
+                    `trimEndSec` REAL,
+                    `remoteZipEntryName` TEXT,
+                    `remoteZipLocalHeaderOffset` INTEGER,
+                    `remoteZipCompressedSize` INTEGER,
+                    `remoteZipUncompressedSize` INTEGER,
+                    `remoteZipMethod` INTEGER,
+                    `remoteZipCrc32` INTEGER,
+                    `etag` TEXT,
+                    `lastModified` TEXT,
+                    `groupId` TEXT,
+                    `groupTitle` TEXT,
+                    `queueOrder` INTEGER NOT NULL DEFAULT 0,
+                    `priority` INTEGER NOT NULL DEFAULT 0,
+                    `speedLimitKbps` INTEGER NOT NULL DEFAULT 0,
+                    `scheduledAt` INTEGER,
+                    `scheduleEndAt` INTEGER,
+                    `scheduleConstraints` INTEGER NOT NULL DEFAULT 0,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_groupId` ON `download_tasks` (`groupId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_chunks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `chunkIndex` INTEGER NOT NULL,
+                    `startByte` INTEGER NOT NULL,
+                    `endByte` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_chunks_taskId` ON `download_chunks` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `hls_segments` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `segmentIndex` INTEGER NOT NULL,
+                    `segmentUrl` TEXT NOT NULL,
+                    `durationSeconds` REAL NOT NULL,
+                    `keyUri` TEXT,
+                    `ivHex` TEXT,
+                    `initSegmentUrl` TEXT,
+                    `localFilePath` TEXT NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    `trackType` TEXT NOT NULL,
+                    `byteRangeOffset` INTEGER,
+                    `byteRangeLength` INTEGER,
+                    `initByteRangeOffset` INTEGER,
+                    `initByteRangeLength` INTEGER,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_hls_segments_taskId` ON `hls_segments` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `bookmarks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `folder` TEXT NOT NULL DEFAULT '',
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_bookmarks_url` ON `bookmarks` (`url`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `browser_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `visitedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_browser_history_visitedAt` ON `browser_history` (`visitedAt`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `domain_rules` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `hostPattern` TEXT NOT NULL,
+                    `threadCount` INTEGER NOT NULL,
+                    `speedLimitKbps` INTEGER NOT NULL,
+                    `targetSubdir` TEXT NOT NULL,
+                    `customHeadersJson` TEXT NOT NULL,
+                    `useBrowserCookies` INTEGER NOT NULL,
+                    `enabled` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_domain_rules_hostPattern` ON `domain_rules` (`hostPattern`)")
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit

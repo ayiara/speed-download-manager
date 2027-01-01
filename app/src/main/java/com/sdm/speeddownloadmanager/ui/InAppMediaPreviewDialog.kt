@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.view.SurfaceView
 import android.widget.Toast
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,21 +44,29 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,10 +111,16 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.engine.FileExporter
+import com.sdm.speeddownloadmanager.engine.zip.LocalZipErrorReason
+import com.sdm.speeddownloadmanager.engine.zip.LocalZipExtractProgress
+import com.sdm.speeddownloadmanager.engine.zip.LocalZipExtractionResult
+import com.sdm.speeddownloadmanager.engine.zip.LocalZipExtractor
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -358,7 +374,10 @@ fun InAppMediaPreviewDialog(
                         }
 
                         MediaPreviewKind.ZIP -> {
-                            LocalZipArchivePreview(uriString = exportedUri)
+                            LocalZipArchivePreview(
+                                uriString = exportedUri,
+                                archiveFileName = item.fileName
+                            )
                         }
 
                         MediaPreviewKind.NONE -> {
@@ -632,8 +651,12 @@ private fun TextFilePreview(uriString: String) {
 }
 
 @Composable
-private fun LocalZipArchivePreview(uriString: String) {
+private fun LocalZipArchivePreview(
+    uriString: String,
+    archiveFileName: String
+) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by produceState<Pair<Boolean, LocalZipPreviewPayload?>>(initialValue = true to null, uriString) {
         val loaded = withContext(Dispatchers.IO) {
             try {
@@ -649,7 +672,61 @@ private fun LocalZipArchivePreview(uriString: String) {
         value = false to loaded
     }
 
+    var selectedEntries by remember(uriString) { mutableStateOf<Set<String>>(emptySet()) }
+    var isExtracting by remember(uriString) { mutableStateOf(false) }
+    var extractProgress by remember(uriString) { mutableStateOf<LocalZipExtractProgress?>(null) }
+    var extractResult by remember(uriString) { mutableStateOf<LocalZipExtractionResult?>(null) }
+    var extractCancelled by remember(uriString) { mutableStateOf(false) }
+    var extractJob by remember(uriString) { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(uriString) {
+        onDispose {
+            extractJob?.cancel()
+            extractJob = null
+        }
+    }
+
     val (loading, payload) = state
+    val extractableEntries = remember(payload) {
+        payload?.entries?.filterNot { it.isDirectory }.orEmpty()
+    }
+    val allSelected = extractableEntries.isNotEmpty() &&
+        selectedEntries.size == extractableEntries.size
+
+    fun launchExtraction(selection: Set<String>?) {
+        if (isExtracting) return
+        val app = context.applicationContext as? SpeedDownloadApp
+        extractResult = null
+        extractCancelled = false
+        extractProgress = null
+        isExtracting = true
+        val estimatedTotal = selection?.size ?: extractableEntries.size
+        extractJob = scope.launch {
+            try {
+                val result = LocalZipExtractor.extractToPublicStorage(
+                    context = context,
+                    zipUriString = uriString,
+                    archiveFileName = archiveFileName,
+                    settingsRepository = app?.settingsRepository,
+                    selectedEntries = selection,
+                    estimatedTotalFiles = estimatedTotal,
+                    onProgress = { progress ->
+                        extractProgress = progress
+                    }
+                )
+                extractResult = result
+                if (result is LocalZipExtractionResult.Success && selection != null) {
+                    selectedEntries = emptySet()
+                }
+            } catch (_: CancellationException) {
+                extractCancelled = true
+            } finally {
+                isExtracting = false
+                extractJob = null
+            }
+        }
+    }
+
     when {
         loading -> CircularProgressIndicator(color = Color.White)
         payload == null -> Text(
@@ -671,30 +748,292 @@ private fun LocalZipArchivePreview(uriString: String) {
                     shape = RoundedCornerShape(12.dp),
                     color = Color.White.copy(alpha = 0.08f)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = stringResource(
-                                R.string.media_preview_zip_summary,
-                                payload.entries.size,
-                                FormatUtils.formatBytes(payload.totalUncompressedBytes)
-                            ),
-                            style = MaterialTheme.typography.labelLarge.tabular(),
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (payload.isTruncated) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = stringResource(
-                                    R.string.media_preview_zip_truncated,
-                                    InAppMediaPreviewSupport.MAX_ZIP_PREVIEW_ENTRIES
+                                    R.string.media_preview_zip_summary,
+                                    payload.entries.size,
+                                    FormatUtils.formatBytes(payload.totalUncompressedBytes)
                                 ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFBBF24)
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
                             )
+                            if (payload.isTruncated) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.media_preview_zip_truncated,
+                                        InAppMediaPreviewSupport.MAX_ZIP_PREVIEW_ENTRIES
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFFFBBF24)
+                                )
+                            }
                         }
+
+                        if (extractableEntries.isNotEmpty() && !isExtracting) {
+                            TextButton(
+                                onClick = {
+                                    selectedEntries = if (allSelected) {
+                                        emptySet()
+                                    } else {
+                                        extractableEntries.map { it.name }.toSet()
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        if (allSelected) {
+                                            R.string.media_preview_zip_clear_selection
+                                        } else {
+                                            R.string.media_preview_zip_select_all
+                                        }
+                                    ),
+                                    color = Color(0xFF93C5FD),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Extraction progress banner
+                if (isExtracting) {
+                    val progress = extractProgress
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF1E3A5F).copy(alpha = 0.85f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (progress != null && progress.totalFiles > 0) {
+                                        stringResource(
+                                            R.string.media_preview_zip_extracting_progress,
+                                            progress.completedFiles,
+                                            progress.totalFiles
+                                        )
+                                    } else {
+                                        stringResource(R.string.media_preview_zip_extracting_starting)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium.tabular(),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = { extractJob?.cancel() }
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.action_cancel),
+                                        color = Color(0xFFFCA5A5),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                            if (progress != null && progress.totalFiles > 0) {
+                                LinearProgressIndicator(
+                                    progress = {
+                                        (progress.completedFiles.toFloat() / progress.totalFiles.toFloat())
+                                            .coerceIn(0f, 1f)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color(0xFF60A5FA),
+                                    trackColor = Color.White.copy(alpha = 0.15f)
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = Color(0xFF60A5FA),
+                                    trackColor = Color.White.copy(alpha = 0.15f)
+                                )
+                            }
+                            if (progress != null && progress.currentEntryName.isNotBlank()) {
+                                Text(
+                                    text = progress.currentEntryName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else if (extractCancelled) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.media_preview_zip_extract_cancelled),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { extractCancelled = false },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_close),
+                                    tint = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    when (val result = extractResult) {
+                        is LocalZipExtractionResult.Success -> {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF064E3B).copy(alpha = 0.9f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = Color(0xFF34D399),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = stringResource(
+                                                R.string.media_preview_zip_extract_success,
+                                                result.extractedCount,
+                                                result.destinationDisplayPath
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White
+                                        )
+                                        if (result.skippedUnsafeCount > 0) {
+                                            Text(
+                                                text = stringResource(
+                                                    R.string.media_preview_zip_extract_skipped_unsafe,
+                                                    result.skippedUnsafeCount
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFFBBF24)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { extractResult = null },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.action_close),
+                                            tint = Color.White.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        is LocalZipExtractionResult.Error -> {
+                            val errorMsg = when (result.reason) {
+                                LocalZipErrorReason.ENCRYPTED_OR_UNSUPPORTED ->
+                                    stringResource(R.string.media_preview_zip_error_encrypted)
+                                LocalZipErrorReason.CORRUPT_OR_INVALID ->
+                                    stringResource(R.string.media_preview_zip_error_corrupt)
+                                LocalZipErrorReason.ZIP_BOMB_LIMIT_EXCEEDED ->
+                                    stringResource(R.string.media_preview_zip_error_bomb_limit)
+                                LocalZipErrorReason.NO_EXTRACTABLE_ENTRIES ->
+                                    stringResource(R.string.media_preview_zip_error_no_entries)
+                                LocalZipErrorReason.STORAGE_FULL ->
+                                    stringResource(R.string.media_preview_zip_error_storage_full)
+                                LocalZipErrorReason.IO_ERROR ->
+                                    stringResource(R.string.media_preview_zip_error_generic)
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF7F1D1D).copy(alpha = 0.9f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFCA5A5),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = errorMsg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { extractResult = null },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.action_close),
+                                            tint = Color.White.copy(alpha = 0.7f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        null -> Unit
                     }
                 }
 
@@ -705,13 +1044,44 @@ private fun LocalZipArchivePreview(uriString: String) {
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     items(payload.entries, key = { it.name }) { entry ->
+                        val isSelected = !entry.isDirectory && entry.name in selectedEntries
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 10.dp),
+                                .clickable(enabled = !entry.isDirectory && !isExtracting) {
+                                    selectedEntries = if (isSelected) {
+                                        selectedEntries - entry.name
+                                    } else {
+                                        selectedEntries + entry.name
+                                    }
+                                }
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            if (!entry.isDirectory) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = { checked ->
+                                        if (!isExtracting) {
+                                            selectedEntries = if (checked) {
+                                                selectedEntries + entry.name
+                                            } else {
+                                                selectedEntries - entry.name
+                                            }
+                                        }
+                                    },
+                                    enabled = !isExtracting,
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = Color(0xFF60A5FA),
+                                        uncheckedColor = Color.White.copy(alpha = 0.55f),
+                                        checkmarkColor = Color.Black
+                                    ),
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.width(24.dp))
+                            }
                             Icon(
                                 imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
                                 contentDescription = null,
@@ -735,6 +1105,57 @@ private fun LocalZipArchivePreview(uriString: String) {
                             }
                         }
                         HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    }
+                }
+
+                if (extractableEntries.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding(),
+                        color = Color.Black.copy(alpha = 0.8f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { launchExtraction(selection = null) },
+                                enabled = !isExtracting,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderZip,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.media_preview_zip_extract_all),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { launchExtraction(selection = selectedEntries) },
+                                enabled = !isExtracting && selectedEntries.isNotEmpty(),
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(
+                                        R.string.media_preview_zip_extract_selected,
+                                        selectedEntries.size
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

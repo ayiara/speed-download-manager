@@ -19,16 +19,24 @@ import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ThreadBlockProgress
 import com.sdm.speeddownloadmanager.engine.media.FastStreamRemuxer
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.ChecksumParseResult
+import com.sdm.speeddownloadmanager.util.ChecksumStatus
+import com.sdm.speeddownloadmanager.util.ChecksumValidator
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.DomainRuleMatcher
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.io.File
 import java.net.URLDecoder
 
@@ -41,6 +49,8 @@ class DownloadRepository(
 ) {
     private val _runtimeMetrics = MutableStateFlow<Map<Long, DownloadRuntimeMetrics>>(emptyMap())
     val runtimeMetrics: StateFlow<Map<Long, DownloadRuntimeMetrics>> = _runtimeMetrics.asStateFlow()
+
+    private val checksumVerificationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun observeAllTasks(): Flow<List<DownloadTaskEntity>> = downloadDao.observeAllTasks()
 
@@ -90,7 +100,8 @@ class DownloadRepository(
         speedLimitKbps: Int = 0,
         scheduledAt: Long? = null,
         scheduleEndAt: Long? = null,
-        scheduleConstraints: Int = 0
+        scheduleConstraints: Int = 0,
+        expectedChecksum: String? = null
     ): Long {
         val cleanUrl = url.trim()
         val matchedRule = runCatching {
@@ -199,6 +210,15 @@ class DownloadRepository(
                     mimeType = initialMimeType
                 ).folderName
             }
+        val parsedExpectedChecksum = when (val parsed = ChecksumValidator.parse(expectedChecksum)) {
+            is ChecksumParseResult.Valid -> parsed.checksum.normalizedHex
+            else -> null
+        }
+        val initialChecksumStatus = if (parsedExpectedChecksum != null) {
+            ChecksumStatus.PENDING
+        } else {
+            null
+        }
         val entity = DownloadTaskEntity(
             url = cleanUrl,
             fileName = initialFileName,
@@ -236,9 +256,27 @@ class DownloadRepository(
             speedLimitKbps = effectiveSpeedLimitKbps,
             scheduledAt = scheduledAt,
             scheduleEndAt = scheduleEndAt,
-            scheduleConstraints = scheduleConstraints
+            scheduleConstraints = scheduleConstraints,
+            expectedChecksum = parsedExpectedChecksum,
+            checksumStatus = initialChecksumStatus
         )
         return downloadDao.insertTask(entity)
+    }
+
+    suspend fun updateTaskChecksumStatus(taskId: Long, checksumStatus: String?) {
+        downloadDao.updateTaskChecksumStatus(taskId = taskId, checksumStatus = checksumStatus)
+    }
+
+    suspend fun updateTaskChecksum(
+        taskId: Long,
+        expectedChecksum: String?,
+        checksumStatus: String?
+    ) {
+        downloadDao.updateTaskChecksum(
+            taskId = taskId,
+            expectedChecksum = expectedChecksum,
+            checksumStatus = checksumStatus
+        )
     }
 
     suspend fun updateTaskPriority(taskId: Long, priority: Int) {
@@ -617,6 +655,34 @@ class DownloadRepository(
             targetSubdir = resolvedSubdir
         )
         clearRuntimeMetrics(taskId)
+        val expectedHash = existingTask?.expectedChecksum?.takeIf { it.isNotBlank() }
+        val ctx = appContext
+        if (expectedHash != null && exportedUri.isNotBlank() && ctx != null) {
+            // Auto-verify checksum asynchronously on Dispatchers.IO without ever deleting the file on MISMATCH
+            checksumVerificationScope.launch {
+                try {
+                    val outcome = ChecksumValidator.verifyUri(
+                        context = ctx,
+                        exportedUri = exportedUri,
+                        expectedChecksum = expectedHash
+                    )
+                    downloadDao.updateTaskChecksumStatus(
+                        taskId = taskId,
+                        checksumStatus = outcome.status
+                    )
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    AppLog.w(TAG, "Auto checksum verification failed for task $taskId", t)
+                    runCatching {
+                        downloadDao.updateTaskChecksumStatus(
+                            taskId = taskId,
+                            checksumStatus = ChecksumStatus.ERROR
+                        )
+                    }
+                }
+            }
+        }
         val finalBytes = maxOf(downloadedBytes, totalBytes).coerceAtLeast(0L)
         onTaskCompletedObserver?.let { observer ->
             runCatching { observer(finalBytes) }

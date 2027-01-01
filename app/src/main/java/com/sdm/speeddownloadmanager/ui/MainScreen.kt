@@ -986,7 +986,21 @@ private fun MainDialogsHost(
             autoCategorizeEnabled = dialogsState.autoCategorizeEnabled,
             autoOrganizeByFileType = dialogsState.autoOrganizeByFileType,
             onDismiss = downloadViewModel::closeAddDialog,
-            onConfirm = downloadViewModel::addDownload,
+            onConfirm = { url, customFileName, threadCount, cookie, referer, userAgent, sourcePageUrl, category, targetSubdir, customHeadersJson, expectedChecksum ->
+                downloadViewModel.addDownload(
+                    url = url,
+                    customFileName = customFileName,
+                    threadCount = threadCount,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    sourcePageUrl = sourcePageUrl,
+                    category = category,
+                    targetSubdir = targetSubdir,
+                    customHeadersJson = customHeadersJson,
+                    expectedChecksum = expectedChecksum
+                )
+            },
             onPeekZip = downloadViewModel::peekZipArchive,
             onOpenVideoExtractor = onOpenVideoExtractor,
             onOpenInSpeedBrowser = onOpenInSpeedBrowser,
@@ -995,7 +1009,22 @@ private fun MainDialogsHost(
                 downloadViewModel.openBatchDialog()
             },
             defaultWifiOnly = dialogsState.wifiOnly,
-            onScheduleConfirm = downloadViewModel::addScheduledDownload
+            onScheduleConfirm = { url, customFileName, threadCount, cookie, referer, userAgent, sourcePageUrl, category, targetSubdir, customHeadersJson, scheduleConfig, expectedChecksum ->
+                downloadViewModel.addScheduledDownload(
+                    url = url,
+                    customFileName = customFileName,
+                    threadCount = threadCount,
+                    cookie = cookie,
+                    referer = referer,
+                    userAgent = userAgent,
+                    sourcePageUrl = sourcePageUrl,
+                    category = category,
+                    targetSubdir = targetSubdir,
+                    customHeadersJson = customHeadersJson,
+                    scheduleConfig = scheduleConfig,
+                    expectedChecksum = expectedChecksum
+                )
+            }
         )
     }
 

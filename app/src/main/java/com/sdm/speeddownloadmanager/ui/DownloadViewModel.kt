@@ -196,6 +196,8 @@ data class DownloadItemUiModel(
     val scheduledAt: Long? = null,
     val scheduleEndAt: Long? = null,
     val scheduleConstraints: Int = 0,
+    val expectedChecksum: String? = null,
+    val checksumStatus: String? = null,
     val category: DownloadCategoryFilter = DownloadCategoryFilter.classify(
         fileName = fileName,
         mimeType = mimeType,
@@ -351,7 +353,8 @@ data class DuplicateConflictState(
     val sourcePageUrl: String?,
     val category: String?,
     val targetSubdir: String?,
-    val customHeadersJson: String
+    val customHeadersJson: String,
+    val expectedChecksum: String? = null
 )
 
 data class SnackbarEvent(
@@ -1474,6 +1477,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         category: String? = null,
         targetSubdir: String? = null,
         customHeadersJson: String = "",
+        expectedChecksum: String? = null,
         skipDuplicateCheck: Boolean = false
     ) {
         val cleanUrl = url.trim()
@@ -1563,7 +1567,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                                 sourcePageUrl = sourcePageUrl,
                                 category = category,
                                 targetSubdir = targetSubdir,
-                                customHeadersJson = normalizedHeadersJson
+                                customHeadersJson = normalizedHeadersJson,
+                                expectedChecksum = expectedChecksum
                             )
                         )
                     }
@@ -1585,7 +1590,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 downloadType = DownloadType.DIRECT,
                 sourcePageUrl = sourcePageUrl,
                 category = category,
-                targetSubdir = targetSubdir
+                targetSubdir = targetSubdir,
+                expectedChecksum = expectedChecksum
             )
             localFlags.update { current ->
                 current.copy(
@@ -1632,6 +1638,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 category = conflict.category,
                 targetSubdir = conflict.targetSubdir,
                 customHeadersJson = conflict.customHeadersJson,
+                expectedChecksum = conflict.expectedChecksum,
                 skipDuplicateCheck = true
             )
         }
@@ -1653,6 +1660,7 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 category = conflict.category,
                 targetSubdir = conflict.targetSubdir,
                 customHeadersJson = conflict.customHeadersJson,
+                expectedChecksum = conflict.expectedChecksum,
                 skipDuplicateCheck = true
             )
         }
@@ -1677,7 +1685,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
         category: String? = null,
         targetSubdir: String? = null,
         customHeadersJson: String = "",
-        scheduleConfig: DownloadScheduleConfig
+        scheduleConfig: DownloadScheduleConfig,
+        expectedChecksum: String? = null
     ) {
         val cleanUrl = url.trim()
         val normalizedHeadersJson = CustomHeadersParser.normalizeJson(customHeadersJson)
@@ -1709,7 +1718,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
                 targetSubdir = targetSubdir,
                 scheduledAt = scheduleConfig.scheduledAtMs,
                 scheduleEndAt = scheduleConfig.scheduleEndAtMs,
-                scheduleConstraints = scheduleConfig.constraintsMask
+                scheduleConstraints = scheduleConfig.constraintsMask,
+                expectedChecksum = expectedChecksum
             )
             repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
             ScheduledDownloadWorker.scheduleForTasks(
@@ -3123,6 +3133,8 @@ class DownloadViewModel(application: Application) : AndroidViewModel(application
             scheduledAt = scheduledAt,
             scheduleEndAt = scheduleEndAt,
             scheduleConstraints = scheduleConstraints,
+            expectedChecksum = expectedChecksum,
+            checksumStatus = checksumStatus,
             category = DownloadCategoryFilter.classify(
                 fileName = fileName,
                 mimeType = mimeType,

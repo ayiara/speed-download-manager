@@ -529,6 +529,36 @@ interface DownloadDao {
 
     @Query(
         """
+        UPDATE download_tasks
+        SET checksumStatus = :checksumStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskChecksumStatus(
+        taskId: Long,
+        checksumStatus: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET expectedChecksum = :expectedChecksum,
+            checksumStatus = :checksumStatus,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskChecksum(
+        taskId: Long,
+        expectedChecksum: String?,
+        checksumStatus: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
         SELECT * FROM download_tasks
         WHERE (url = :url OR (:fileName != '' AND LOWER(fileName) = LOWER(:fileName)))
           AND status != :canceledStatus

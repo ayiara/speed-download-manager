@@ -105,6 +105,8 @@ import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.ChecksumParseResult
+import com.sdm.speeddownloadmanager.util.ChecksumValidator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -216,7 +218,9 @@ private fun DownloadDetailSheetContent(
     var checksumState by remember(item.id, item.exportedUri) {
         mutableStateOf<ChecksumUiState>(ChecksumUiState.Idle)
     }
-    var expectedHashInput by remember(item.id) { mutableStateOf("") }
+    var expectedHashInput by remember(item.id, item.expectedChecksum) {
+        mutableStateOf(item.expectedChecksum.orEmpty())
+    }
     var technicalExpanded by remember(item.id) { mutableStateOf(false) }
 
     val formattedError = remember(item.errorMessage, item.status) {
@@ -306,6 +310,13 @@ private fun DownloadDetailSheetContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+
+            if (!item.expectedChecksum.isNullOrBlank()) {
+                ChecksumStatusChip(
+                    checksumStatus = item.checksumStatus,
+                    downloadStatus = item.status
+                )
             }
         }
     }
@@ -1243,6 +1254,9 @@ private fun DownloadDetailSheetContent(
         ChecksumVerifierCard(
             checksumState = checksumState,
             expectedHashInput = expectedHashInput,
+            storedExpectedChecksum = item.expectedChecksum,
+            checksumStatus = item.checksumStatus,
+            downloadStatus = item.status,
             onExpectedHashChange = { expectedHashInput = it },
             onPasteExpectedHash = {
                 readClipboardTextForChecksum(context)?.let { pasted ->
@@ -1279,6 +1293,9 @@ private fun DownloadDetailSheetContent(
 private fun ChecksumVerifierCard(
     checksumState: ChecksumUiState,
     expectedHashInput: String,
+    storedExpectedChecksum: String?,
+    checksumStatus: String?,
+    downloadStatus: DownloadStatus,
     onExpectedHashChange: (String) -> Unit,
     onPasteExpectedHash: () -> Unit,
     onComputeClick: () -> Unit,
@@ -1312,8 +1329,32 @@ private fun ChecksumVerifierCard(
                     text = stringResource(R.string.checksum_title),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
+                if (!storedExpectedChecksum.isNullOrBlank()) {
+                    ChecksumStatusChip(
+                        checksumStatus = checksumStatus,
+                        downloadStatus = downloadStatus
+                    )
+                }
+            }
+
+            if (!storedExpectedChecksum.isNullOrBlank() && checksumState !is ChecksumUiState.Success) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(R.string.checksum_expected_label),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = storedExpectedChecksum,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             when (checksumState) {
@@ -1409,9 +1450,12 @@ private fun ChecksumVerifierCard(
                         }
                     )
 
-                    val normalizedExpected = expectedHashInput
-                        .filterNot { it.isWhitespace() }
-                        .lowercase()
+                    val normalizedExpected = when (val parsed = ChecksumValidator.parse(expectedHashInput)) {
+                        is ChecksumParseResult.Valid -> parsed.checksum.normalizedHex
+                        else -> expectedHashInput
+                            .filterNot { it.isWhitespace() }
+                            .lowercase()
+                    }
 
                     if (normalizedExpected.isNotEmpty()) {
                         val isMatch = normalizedExpected == result.sha256.lowercase() ||

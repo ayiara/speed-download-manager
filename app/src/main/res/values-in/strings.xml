@@ -1488,4 +1488,33 @@
     <string name="media_preview_zip_summary">%1$d item • %2$s tanpa kompresi</string>
     <string name="media_preview_zip_empty">Arsip ZIP ini kosong.</string>
     <string name="media_preview_zip_truncated">Menampilkan %1$d entri pertama</string>
+
+    <!-- v1.6.0 Phase 2: Local ZIP Extractor & Expected Checksum Auto-Verify -->
+    <string name="media_preview_zip_select_all">Pilih semua</string>
+    <string name="media_preview_zip_clear_selection">Bersihkan</string>
+    <string name="media_preview_zip_extract_all">Ekstrak semua</string>
+    <string name="media_preview_zip_extract_selected">Ekstrak terpilih (%1$d)</string>
+    <string name="media_preview_zip_extracting_progress">Mengekstrak %1$d/%2$d file…</string>
+    <string name="media_preview_zip_extracting_starting">Menyiapkan ekstraksi…</string>
+    <string name="media_preview_zip_extract_success">%1$d file berhasil diekstrak ke %2$s</string>
+    <string name="media_preview_zip_extract_skipped_unsafe">%1$d entri path tidak aman dilewati</string>
+    <string name="media_preview_zip_extract_cancelled">Ekstraksi dibatalkan</string>
+    <string name="media_preview_zip_error_encrypted">Arsip ZIP ini terenkripsi atau menggunakan metode kompresi yang tidak didukung.</string>
+    <string name="media_preview_zip_error_corrupt">Arsip ZIP ini rusak atau tidak valid.</string>
+    <string name="media_preview_zip_error_bomb_limit">Ekstraksi dihentikan: arsip melebihi batas keamanan jumlah entri atau ukuran dekompresi.</string>
+    <string name="media_preview_zip_error_no_entries">Tidak ada file aman yang dapat diekstrak dari arsip ini.</string>
+    <string name="media_preview_zip_error_storage_full">Ruang penyimpanan tidak cukup untuk mengekstrak arsip ini.</string>
+    <string name="media_preview_zip_error_generic">Gagal mengekstrak arsip ZIP ini.</string>
+
+    <string name="dialog_add_checksum_label">Expected Checksum (SHA-256 / MD5)</string>
+    <string name="dialog_add_checksum_placeholder">Tempel SHA-256, MD5, sha256:…, atau baris SHA256SUMS</string>
+    <string name="dialog_add_checksum_helper">Opsional — verifikasi otomatis integritas file setelah unduhan selesai</string>
+    <string name="dialog_add_checksum_detected">%1$s terdeteksi — akan diverifikasi otomatis setelah selesai</string>
+    <string name="dialog_add_checksum_invalid">Masukkan hash MD5 (32 karakter) atau SHA-256 (64 karakter) yang valid</string>
+    <string name="checksum_badge_verified">Terverifikasi</string>
+    <string name="checksum_badge_mismatch">Checksum Tidak Cocok</string>
+    <string name="checksum_badge_verifying">Memverifikasi…</string>
+    <string name="checksum_badge_pending">Verifikasi otomatis</string>
+    <string name="checksum_badge_error">Gagal Verifikasi</string>
+    <string name="checksum_expected_label">Checksum yang diharapkan</string>
 </resources>

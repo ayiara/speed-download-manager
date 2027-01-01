@@ -78,6 +78,8 @@ import com.sdm.speeddownloadmanager.browser.DetectedMediaType
 import com.sdm.speeddownloadmanager.engine.hls.HlsPlaylistParser
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.util.AutoOrganizeFolderHelper
+import com.sdm.speeddownloadmanager.util.ChecksumParseResult
+import com.sdm.speeddownloadmanager.util.ChecksumValidator
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
 import com.sdm.speeddownloadmanager.util.FileCategory
 import com.sdm.speeddownloadmanager.util.FileCategoryMapper
@@ -130,7 +132,8 @@ fun AddDownloadDialog(
         sourcePageUrl: String?,
         category: String?,
         targetSubdir: String?,
-        customHeadersJson: String
+        customHeadersJson: String,
+        expectedChecksum: String?
     ) -> Unit,
     onPeekZip: (
         url: String,
@@ -157,7 +160,8 @@ fun AddDownloadDialog(
         category: String?,
         targetSubdir: String?,
         customHeadersJson: String,
-        scheduleConfig: DownloadScheduleConfig
+        scheduleConfig: DownloadScheduleConfig,
+        expectedChecksum: String?
     ) -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -176,6 +180,11 @@ fun AddDownloadDialog(
         mutableStateOf<DownloadScheduleConfig?>(null)
     }
     var showSchedulePicker by remember { mutableStateOf(false) }
+    var expectedChecksumInput by remember(prefilledRequest) { mutableStateOf("") }
+    val parsedExpectedChecksum = remember(expectedChecksumInput) {
+        ChecksumValidator.parse(expectedChecksumInput)
+    }
+    val isChecksumInvalid = parsedExpectedChecksum is ChecksumParseResult.Invalid
     var destinationChoice by remember(prefilledRequest) {
         mutableStateOf<DestinationFolderChoice>(DestinationFolderChoice.Auto)
     }
@@ -668,7 +677,7 @@ fun AddDownloadDialog(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (headersError != null) {
+                        color = if (headersError != null || isChecksumInvalid) {
                             MaterialTheme.colorScheme.error
                         } else {
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
@@ -737,6 +746,63 @@ fun AddDownloadDialog(
                                     onThreadCountChange = { threadCount = it },
                                     title = stringResource(R.string.dialog_add_threads_label),
                                     helperText = stringResource(R.string.dialog_add_threads_helper)
+                                )
+
+                                HorizontalDivider()
+
+                                OutlinedTextField(
+                                    value = expectedChecksumInput,
+                                    onValueChange = { expectedChecksumInput = it },
+                                    label = { Text(stringResource(R.string.dialog_add_checksum_label)) },
+                                    placeholder = { Text(stringResource(R.string.dialog_add_checksum_placeholder)) },
+                                    singleLine = true,
+                                    isError = isChecksumInvalid,
+                                    supportingText = {
+                                        when (val parsed = parsedExpectedChecksum) {
+                                            ChecksumParseResult.Invalid -> Text(
+                                                text = stringResource(R.string.dialog_add_checksum_invalid),
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                            is ChecksumParseResult.Valid -> Text(
+                                                text = stringResource(
+                                                    R.string.dialog_add_checksum_detected,
+                                                    parsed.checksum.algorithm.displayName
+                                                ),
+                                                color = SdmTheme.colors.success
+                                            )
+                                            ChecksumParseResult.Empty -> Text(
+                                                text = stringResource(R.string.dialog_add_checksum_helper)
+                                            )
+                                        }
+                                    },
+                                    trailingIcon = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (expectedChecksumInput.isNotEmpty()) {
+                                                IconButton(onClick = { expectedChecksumInput = "" }) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = stringResource(R.string.action_clear),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    readTextFromClipboard(context)?.let { pasted ->
+                                                        expectedChecksumInput = pasted
+                                                    }
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentPaste,
+                                                    contentDescription = stringResource(R.string.cd_paste_clipboard),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = SdmTheme.outlinedTextFieldColors(),
+                                    modifier = Modifier.fillMaxWidth()
                                 )
 
                                 HorizontalDivider()
@@ -1000,6 +1066,12 @@ fun AddDownloadDialog(
                         DestinationFolderChoice.RootDownloads -> FileCategoryMapper.EXPLICIT_ROOT_MARKER
                         is DestinationFolderChoice.Category -> FileCategoryMapper.buildTargetSubdir(choice.category)
                     }
+                    if (isChecksumInvalid) {
+                        showAdvancedHeaders = true
+                        return@Button
+                    }
+                    val normalizedExpectedChecksum =
+                        (parsedExpectedChecksum as? ChecksumParseResult.Valid)?.checksum?.normalizedHex
                     val activeSchedule = selectedScheduleConfig
                     if (activeSchedule != null && onScheduleConfirm != null) {
                         onScheduleConfirm(
@@ -1013,7 +1085,8 @@ fun AddDownloadDialog(
                             resolvedCategory,
                             resolvedTargetSubdir,
                             serializedCustomHeaders,
-                            activeSchedule
+                            activeSchedule,
+                            normalizedExpectedChecksum
                         )
                     } else {
                         onConfirm(
@@ -1026,7 +1099,8 @@ fun AddDownloadDialog(
                             effectiveSourcePageUrl,
                             resolvedCategory,
                             resolvedTargetSubdir,
-                            serializedCustomHeaders
+                            serializedCustomHeaders,
+                            normalizedExpectedChecksum
                         )
                     }
                 }

@@ -55,6 +55,8 @@ data class DownloadTaskEntity(
     val scheduledAt: Long? = null,
     val scheduleEndAt: Long? = null,
     val scheduleConstraints: Int = 0,
+    val expectedChecksum: String? = null,
+    val checksumStatus: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

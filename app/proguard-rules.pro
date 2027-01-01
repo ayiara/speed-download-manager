@@ -27,8 +27,9 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
-# 2. Room v12 Database, Entities, DAOs & TypeConverters
+# 2. Room v13 Database, Entities, DAOs & TypeConverters
 # Includes v12 schema additions: domain_rules, download_tasks.(priority, speedLimitKbps), bookmarks.folder
+# Includes v13 schema additions: download_tasks.(expectedChecksum, checksumStatus)
 -keep class * extends androidx.room.RoomDatabase {
     <init>();
 }
@@ -72,6 +73,9 @@
 -keep enum com.sdm.speeddownloadmanager.data.settings.DohMode { *; }
 -keep enum com.sdm.speeddownloadmanager.ui.MediaPreviewKind { *; }
 -keep enum com.sdm.speeddownloadmanager.service.QuickSettingsTileAction { *; }
+-keep enum com.sdm.speeddownloadmanager.util.ChecksumAlgorithm { *; }
+-keep class com.sdm.speeddownloadmanager.util.ChecksumStatus { *; }
+-keep enum com.sdm.speeddownloadmanager.engine.zip.LocalZipErrorReason { *; }
 
 # 5. Preserve classes and members annotated with @androidx.annotation.Keep
 # Note: YouTube flat-playlist parser (YtDlpJsonParser), extractors, ExpiredLinkRefreshValidator,

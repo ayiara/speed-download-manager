@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BrowserHistoryEntity::class,
         DomainRuleEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -191,6 +191,13 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN expectedChecksum TEXT")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN checksumStatus TEXT")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -225,7 +232,8 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_8_9,
                             MIGRATION_9_10,
                             MIGRATION_10_11,
-                            MIGRATION_11_12
+                            MIGRATION_11_12,
+                            MIGRATION_12_13
                         )
                         .build()
                         .also {

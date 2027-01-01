@@ -84,6 +84,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
@@ -183,6 +184,7 @@ import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import com.sdm.speeddownloadmanager.util.ChecksumStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -280,8 +282,37 @@ fun DownloadListRoute(
         onClearCompletedClick = viewModel::clearCompletedDownloads,
         onOpenAddDialog = { viewModel.openAddDialog() },
         onDismissAddDialog = viewModel::closeAddDialog,
-        onConfirmAddDownload = viewModel::addDownload,
-        onConfirmAddScheduledDownload = viewModel::addScheduledDownload,
+        onConfirmAddDownload = { url, customFileName, threadCount, cookie, referer, userAgent, sourcePageUrl, category, targetSubdir, customHeadersJson, expectedChecksum ->
+            viewModel.addDownload(
+                url = url,
+                customFileName = customFileName,
+                threadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                sourcePageUrl = sourcePageUrl,
+                category = category,
+                targetSubdir = targetSubdir,
+                customHeadersJson = customHeadersJson,
+                expectedChecksum = expectedChecksum
+            )
+        },
+        onConfirmAddScheduledDownload = { url, customFileName, threadCount, cookie, referer, userAgent, sourcePageUrl, category, targetSubdir, customHeadersJson, scheduleConfig, expectedChecksum ->
+            viewModel.addScheduledDownload(
+                url = url,
+                customFileName = customFileName,
+                threadCount = threadCount,
+                cookie = cookie,
+                referer = referer,
+                userAgent = userAgent,
+                sourcePageUrl = sourcePageUrl,
+                category = category,
+                targetSubdir = targetSubdir,
+                customHeadersJson = customHeadersJson,
+                scheduleConfig = scheduleConfig,
+                expectedChecksum = expectedChecksum
+            )
+        },
         onPeekZip = viewModel::peekZipArchive,
         onOpenBrowser = onOpenBrowser,
         onClipboardDownloadClick = { viewModel.downloadFromClipboardBanner(onOpenVideoExtractor) },
@@ -333,7 +364,8 @@ fun DownloadListScreen(
         sourcePageUrl: String?,
         category: String?,
         targetSubdir: String?,
-        customHeadersJson: String
+        customHeadersJson: String,
+        expectedChecksum: String?
     ) -> Unit,
     onClipboardDownloadClick: () -> Unit,
     onClipboardDismissClick: () -> Unit,
@@ -414,8 +446,9 @@ fun DownloadListScreen(
         category: String?,
         targetSubdir: String?,
         customHeadersJson: String,
-        scheduleConfig: DownloadScheduleConfig
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+        scheduleConfig: DownloadScheduleConfig,
+        expectedChecksum: String?
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
     onOpenScheduleDialog: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onConfirmSchedule: (hourOfDay: Int, minute: Int) -> Unit = { _, _ -> },
@@ -2546,6 +2579,13 @@ private fun DownloadTaskCard(
                 DownloadStatus.COMPLETED -> Unit
             }
 
+            if (!item.expectedChecksum.isNullOrBlank()) {
+                ChecksumStatusChip(
+                    checksumStatus = item.checksumStatus,
+                    downloadStatus = item.status
+                )
+            }
+
             if (item.hasActiveSchedule && !isMultiSelectMode && item.status != DownloadStatus.COMPLETED) {
                 val scheduledStart = item.scheduledAt
                 if (scheduledStart != null) {
@@ -2562,6 +2602,85 @@ private fun DownloadTaskCard(
         }
     }
 }
+
+@Composable
+internal fun ChecksumStatusChip(
+    checksumStatus: String?,
+    downloadStatus: DownloadStatus,
+    modifier: Modifier = Modifier
+) {
+    val style = when (checksumStatus) {
+        ChecksumStatus.VERIFIED -> ChecksumBadgeStyle(
+            bgColor = SdmTheme.colors.success.copy(alpha = 0.14f),
+            fgColor = SdmTheme.colors.success,
+            icon = Icons.Rounded.VerifiedUser,
+            labelRes = R.string.checksum_badge_verified
+        )
+        ChecksumStatus.MISMATCH -> ChecksumBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.errorContainer,
+            fgColor = MaterialTheme.colorScheme.error,
+            icon = Icons.Rounded.ErrorOutline,
+            labelRes = R.string.checksum_badge_mismatch
+        )
+        ChecksumStatus.ERROR -> ChecksumBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+            fgColor = MaterialTheme.colorScheme.error,
+            icon = Icons.Rounded.ErrorOutline,
+            labelRes = R.string.checksum_badge_error
+        )
+        else -> {
+            if (downloadStatus == DownloadStatus.COMPLETED) {
+                ChecksumBadgeStyle(
+                    bgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    fgColor = MaterialTheme.colorScheme.primary,
+                    icon = Icons.Rounded.VerifiedUser,
+                    labelRes = R.string.checksum_badge_verifying
+                )
+            } else {
+                ChecksumBadgeStyle(
+                    bgColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    fgColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    icon = Icons.Rounded.VerifiedUser,
+                    labelRes = R.string.checksum_badge_pending
+                )
+            }
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = style.bgColor
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = style.icon,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = style.fgColor
+            )
+            Text(
+                text = stringResource(style.labelRes),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = style.fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private data class ChecksumBadgeStyle(
+    val bgColor: Color,
+    val fgColor: Color,
+    val icon: ImageVector,
+    val labelRes: Int
+)
 
 @Composable
 private fun FileCategoryIconBadge(
@@ -4249,7 +4368,7 @@ private fun DownloadListScreenPreview() {
             onSelectTab = {},
             onOpenAddDialog = {},
             onDismissAddDialog = {},
-            onConfirmAddDownload = { _, _, _, _, _, _, _, _, _, _ -> },
+            onConfirmAddDownload = { _, _, _, _, _, _, _, _, _, _, _ -> },
             onClipboardDownloadClick = {},
             onClipboardDismissClick = {},
             onPauseClick = {},
