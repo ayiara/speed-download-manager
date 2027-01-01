@@ -15,6 +15,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -330,9 +331,13 @@ private fun DownloadDetailSheetContent(
                         Text(
                             text = stringResource(R.string.priority_label),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(end = 8.dp)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             val priorityOptions = listOf(
                                 com.sdm.speeddownloadmanager.engine.DownloadPriority.HIGH to R.string.priority_high,
                                 com.sdm.speeddownloadmanager.engine.DownloadPriority.NORMAL to R.string.priority_normal,
@@ -341,7 +346,9 @@ private fun DownloadDetailSheetContent(
                             priorityOptions.forEach { (value, labelRes) ->
                                 val selected = com.sdm.speeddownloadmanager.engine.DownloadPriority.normalize(item.priority) == value
                                 Surface(
-                                    modifier = Modifier.clickable { onPriorityChange(item.id, value) },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onPriorityChange(item.id, value) },
                                     shape = RoundedCornerShape(999.dp),
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.primaryContainer
@@ -353,30 +360,40 @@ private fun DownloadDetailSheetContent(
                                         text = stringResource(labelRes),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onPrimaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                     )
                                 }
                             }
                         }
                     }
                 }
+                if (onPriorityChange != null && onTaskSpeedLimitChange != null) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                }
                 if (onTaskSpeedLimitChange != null) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.task_speed_limit_label),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             val speedOptions = listOf(0, 512, 1024, 2048)
                             speedOptions.forEach { cap ->
                                 val selected = item.speedLimitKbps == cap
@@ -386,7 +403,9 @@ private fun DownloadDetailSheetContent(
                                     stringResource(R.string.task_speed_limit_value, cap)
                                 }
                                 Surface(
-                                    modifier = Modifier.clickable { onTaskSpeedLimitChange(item.id, cap) },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onTaskSpeedLimitChange(item.id, cap) },
                                     shape = RoundedCornerShape(999.dp),
                                     color = if (selected) {
                                         MaterialTheme.colorScheme.secondaryContainer
@@ -398,12 +417,14 @@ private fun DownloadDetailSheetContent(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         color = if (selected) {
                                             MaterialTheme.colorScheme.onSecondaryContainer
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         },
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                 }
                             }
