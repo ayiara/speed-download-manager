@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.util
 
+import com.sdm.speeddownloadmanager.browser.PerSiteBrowserPolicy
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
@@ -10,6 +11,7 @@ import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.data.settings.DohConfig
 import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
@@ -70,10 +72,14 @@ data class BackupSettings(
     val scheduledSpeedLimitEnabled: Boolean = false,
     val scheduledSpeedLimitKBps: Int = 0,
     val scheduledSpeedStartMinute: Int = AppSettings.DEFAULT_SCHEDULED_SPEED_START_MINUTE,
-    val scheduledSpeedEndMinute: Int = AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE
+    val scheduledSpeedEndMinute: Int = AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE,
+    val searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+    val customSearchEngineUrl: String = "",
+    val desktopModeDomains: Set<String> = emptySet(),
+    val jsDisabledDomains: Set<String> = emptySet()
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 35
+        const val EXPORTED_SETTINGS_COUNT = 39
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -124,7 +130,15 @@ data class BackupSettings(
             scheduledSpeedLimitEnabled = settings.scheduledSpeedLimitEnabled,
             scheduledSpeedLimitKBps = settings.scheduledSpeedLimitKBps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
             scheduledSpeedStartMinute = settings.scheduledSpeedStartMinute.coerceIn(0, 1439),
-            scheduledSpeedEndMinute = settings.scheduledSpeedEndMinute.coerceIn(0, 1439)
+            scheduledSpeedEndMinute = settings.scheduledSpeedEndMinute.coerceIn(0, 1439),
+            searchEngine = settings.browserSearchEngine,
+            customSearchEngineUrl = settings.customSearchEngineUrl.trim(),
+            desktopModeDomains = settings.desktopModeDomains
+                .mapNotNull { PerSiteBrowserPolicy.normalizeDomain(it) }
+                .toSortedSet(),
+            jsDisabledDomains = settings.jsDisabledDomains
+                .mapNotNull { PerSiteBrowserPolicy.normalizeDomain(it) }
+                .toSortedSet()
         )
     }
 }
@@ -223,6 +237,10 @@ object BackupManager {
     private const val KEY_SCHEDULED_SPEED_LIMIT_KBPS = "scheduledSpeedLimitKBps"
     private const val KEY_SCHEDULED_SPEED_START_MINUTE = "scheduledSpeedStartMinute"
     private const val KEY_SCHEDULED_SPEED_END_MINUTE = "scheduledSpeedEndMinute"
+    private const val KEY_SEARCH_ENGINE = "searchEngine"
+    private const val KEY_CUSTOM_SEARCH_ENGINE_URL = "customSearchEngineUrl"
+    private const val KEY_DESKTOP_MODE_DOMAINS = "desktopModeDomains"
+    private const val KEY_JS_DISABLED_DOMAINS = "jsDisabledDomains"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
@@ -355,6 +373,21 @@ object BackupManager {
             put(KEY_SCHEDULED_SPEED_LIMIT_KBPS, backupSettings.scheduledSpeedLimitKBps)
             put(KEY_SCHEDULED_SPEED_START_MINUTE, backupSettings.scheduledSpeedStartMinute)
             put(KEY_SCHEDULED_SPEED_END_MINUTE, backupSettings.scheduledSpeedEndMinute)
+            // Speed Browser Pro settings (schema v2)
+            put(KEY_SEARCH_ENGINE, backupSettings.searchEngine.name)
+            put(KEY_CUSTOM_SEARCH_ENGINE_URL, backupSettings.customSearchEngineUrl)
+            put(
+                KEY_DESKTOP_MODE_DOMAINS,
+                JSONArray().apply {
+                    backupSettings.desktopModeDomains.sorted().forEach { put(it) }
+                }
+            )
+            put(
+                KEY_JS_DISABLED_DOMAINS,
+                JSONArray().apply {
+                    backupSettings.jsDisabledDomains.sorted().forEach { put(it) }
+                }
+            )
         }
 
         val bookmarksJson = JSONArray().apply {
@@ -799,6 +832,66 @@ object BackupManager {
             defaults.scheduledSpeedEndMinute
         ).coerceIn(0, 1439)
 
+        val searchEngineRaw = obj.opt(KEY_SEARCH_ENGINE) as? String
+        val parsedSearchEngine = if (searchEngineRaw != null) {
+            presentCount++
+            BrowserSearchEngine.entries.firstOrNull {
+                it.name.equals(searchEngineRaw.trim(), ignoreCase = true)
+            } ?: defaults.searchEngine
+        } else {
+            defaults.searchEngine
+        }
+
+        val customSearchEngineUrlRaw = obj.opt(KEY_CUSTOM_SEARCH_ENGINE_URL) as? String
+        val customSearchEngineUrl = if (customSearchEngineUrlRaw != null) {
+            presentCount++
+            val trimmed = customSearchEngineUrlRaw.trim()
+            if (trimmed.isEmpty() || BrowserSearchEngine.isValidCustomUrl(trimmed)) trimmed else ""
+        } else {
+            defaults.customSearchEngineUrl
+        }
+
+        val searchEngine = if (
+            parsedSearchEngine == BrowserSearchEngine.CUSTOM &&
+            !BrowserSearchEngine.isValidCustomUrl(customSearchEngineUrl)
+        ) {
+            BrowserSearchEngine.GOOGLE
+        } else {
+            parsedSearchEngine
+        }
+
+        val desktopModeDomainsRaw = obj.opt(KEY_DESKTOP_MODE_DOMAINS)
+        val desktopModeDomains = if (desktopModeDomainsRaw is JSONArray) {
+            presentCount++
+            buildSet {
+                for (i in 0 until desktopModeDomainsRaw.length()) {
+                    val domain = (desktopModeDomainsRaw.opt(i) as? String)
+                        ?.let { PerSiteBrowserPolicy.normalizeDomain(it) }
+                    if (!domain.isNullOrEmpty()) {
+                        add(domain)
+                    }
+                }
+            }
+        } else {
+            defaults.desktopModeDomains
+        }
+
+        val jsDisabledDomainsRaw = obj.opt(KEY_JS_DISABLED_DOMAINS)
+        val jsDisabledDomains = if (jsDisabledDomainsRaw is JSONArray) {
+            presentCount++
+            buildSet {
+                for (i in 0 until jsDisabledDomainsRaw.length()) {
+                    val domain = (jsDisabledDomainsRaw.opt(i) as? String)
+                        ?.let { PerSiteBrowserPolicy.normalizeDomain(it) }
+                    if (!domain.isNullOrEmpty()) {
+                        add(domain)
+                    }
+                }
+            }
+        } else {
+            defaults.jsDisabledDomains
+        }
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -834,7 +927,11 @@ object BackupManager {
             scheduledSpeedLimitEnabled = scheduledSpeedLimitEnabled,
             scheduledSpeedLimitKBps = scheduledSpeedLimitKBps,
             scheduledSpeedStartMinute = scheduledSpeedStartMinute,
-            scheduledSpeedEndMinute = scheduledSpeedEndMinute
+            scheduledSpeedEndMinute = scheduledSpeedEndMinute,
+            searchEngine = searchEngine,
+            customSearchEngineUrl = customSearchEngineUrl,
+            desktopModeDomains = desktopModeDomains,
+            jsDisabledDomains = jsDisabledDomains
         ) to presentCount
     }
 

@@ -482,6 +482,7 @@ fun SettingsRoute(
                                     onOpenAdBlockManagement = {
                                         handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
                                     },
+                                    onSaveSearchEngine = viewModel::setBrowserSearchEngine,
                                     onClipboardMonitorChange = viewModel::setClipboardMonitorEnabled,
                                     onSoundOnCompleteChange = viewModel::setSoundOnComplete
                                 )

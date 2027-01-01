@@ -45,6 +45,7 @@ object SettingsHighlightKeys {
     const val ADBLOCK_DEFAULT = "adblock_default"
     const val ADBLOCK_FILTERS = "adblock_filters"
     const val ADBLOCK_WHITELIST = "adblock_whitelist"
+    const val SEARCH_ENGINE = "search_engine"
     const val CLIPBOARD = "clipboard"
     const val NOTIFICATION_SOUND = "notification_sound"
     const val INTERNAL_STORAGE = "internal_storage"
@@ -219,6 +220,16 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         categoryTitleRes = R.string.settings_hub_browser_title,
         destination = SettingsDestination.ADBLOCK_FILTERS,
         keywords = listOf("whitelist", "adblock", "domain", "site", "situs", "exception", "pengecualian", "allow", "pause", "jeda")
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.SEARCH_ENGINE,
+        titleRes = R.string.settings_search_engine_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf(
+            "search", "engine", "mesin pencari", "pencarian", "browser",
+            "google", "duckduckgo", "bing", "brave", "startpage", "ecosia", "custom", "kustom"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLIPBOARD,

@@ -11,6 +11,7 @@ import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.data.settings.DohConfig
 import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
@@ -846,5 +847,71 @@ class BackupManagerTest {
         assertFalse(rule.targetSubdir.contains(".."))
         assertEquals("", rule.customHeadersJson)
         assertTrue(rule.useBrowserCookies)
+    }
+
+    @Test
+    fun serializeAndParse_roundTripsBrowserProSettingsAndSanitizesInvalidCustomSearch() {
+        val settings = AppSettings(
+            browserSearchEngine = BrowserSearchEngine.CUSTOM,
+            customSearchEngineUrl = "https://kagi.com/search?q=%s",
+            desktopModeDomains = setOf("WWW.GitHub.com", "docs.kotlinlang.org"),
+            jsDisabledDomains = setOf("https://www.noisy.example/path", "ads.test")
+        )
+
+        val json = BackupManager.serialize(
+            settings = settings,
+            bookmarks = emptyList(),
+            appVersion = "1.6.0",
+            exportedAtEpochMs = 1_767_225_600_000L
+        )
+        val parsed = BackupManager.parse(json)
+        assertTrue(parsed is BackupParseResult.Success)
+        val payload = (parsed as BackupParseResult.Success).payload
+        assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, payload.schemaVersion)
+        assertEquals(BackupSettings.EXPORTED_SETTINGS_COUNT, payload.presentSettingsCount)
+
+        assertEquals(BrowserSearchEngine.CUSTOM, payload.settings.searchEngine)
+        assertEquals("https://kagi.com/search?q=%s", payload.settings.customSearchEngineUrl)
+        assertEquals(setOf("github.com", "docs.kotlinlang.org"), payload.settings.desktopModeDomains)
+        assertEquals(setOf("noisy.example", "ads.test"), payload.settings.jsDisabledDomains)
+
+        // Invalid custom search URL in backup safely falls back to GOOGLE
+        val invalidCustomJson = """
+            {
+              "schemaVersion": 2,
+              "appVersion": "1.6.0",
+              "exportedAtUtc": "2027-01-01T00:00:00Z",
+              "settings": {
+                "searchEngine": "CUSTOM",
+                "customSearchEngineUrl": "http://insecure.example.com/search?q=noplaceholder"
+              },
+              "bookmarks": []
+            }
+        """.trimIndent()
+        val fallbackResult = BackupManager.parse(invalidCustomJson) as BackupParseResult.Success
+        assertEquals(BrowserSearchEngine.GOOGLE, fallbackResult.payload.settings.searchEngine)
+        assertEquals("", fallbackResult.payload.settings.customSearchEngineUrl)
+    }
+
+    @Test
+    fun parse_v1AndLegacyV2WithoutBrowserProFields_usesSafeDefaults() {
+        val legacyV1Json = """
+            {
+              "schemaVersion": 1,
+              "appVersion": "1.5.0",
+              "exportedAtUtc": "2026-01-01T00:00:00Z",
+              "settings": {
+                "defaultThreadCount": 6
+              },
+              "bookmarks": []
+            }
+        """.trimIndent()
+
+        val result = BackupManager.parse(legacyV1Json) as BackupParseResult.Success
+        assertEquals(1, result.payload.presentSettingsCount)
+        assertEquals(BrowserSearchEngine.GOOGLE, result.payload.settings.searchEngine)
+        assertEquals("", result.payload.settings.customSearchEngineUrl)
+        assertTrue(result.payload.settings.desktopModeDomains.isEmpty())
+        assertTrue(result.payload.settings.jsDisabledDomains.isEmpty())
     }
 }

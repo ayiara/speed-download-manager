@@ -1517,4 +1517,37 @@
     <string name="checksum_badge_pending">Verifikasi otomatis</string>
     <string name="checksum_badge_error">Gagal Verifikasi</string>
     <string name="checksum_expected_label">Checksum yang diharapkan</string>
+
+    <!-- v1.6.0 Phase 3: Speed Browser Pro -->
+    <string name="browser_tab_closed_undo_msg">Tab ditutup</string>
+    <string name="browser_action_undo">Urungkan</string>
+    <string name="browser_tabs_reopen_closed">Buka kembali tab yang ditutup</string>
+    <string name="browser_site_desktop_enabled_msg">Mode Desktop disimpan untuk %1$s</string>
+    <string name="browser_site_desktop_disabled_msg">Mode Desktop dihapus untuk %1$s</string>
+    <string name="browser_site_js_enabled_msg">JavaScript diaktifkan untuk %1$s</string>
+    <string name="browser_site_js_disabled_msg">JavaScript dinonaktifkan untuk %1$s</string>
+    <string name="browser_shield_site_desktop_title">Mode Desktop untuk situs ini</string>
+    <string name="browser_shield_site_desktop_on_desc">Selalu gunakan tampilan desktop di %1$s</string>
+    <string name="browser_shield_site_desktop_off_desc">Gunakan tampilan seluler bawaan untuk situs ini</string>
+    <string name="browser_shield_site_js_title">JavaScript untuk situs ini</string>
+    <string name="browser_shield_site_js_on_desc">JavaScript diizinkan di situs ini</string>
+    <string name="browser_shield_site_js_off_desc">JavaScript diblokir di %1$s</string>
+    <string name="browser_grid_save_pdf">Simpan sebagai PDF</string>
+    <string name="browser_grid_save_pdf_desc">Cetak atau simpan halaman sebagai PDF</string>
+    <string name="browser_print_pdf_unavailable">Tidak dapat mencetak atau menyimpan halaman ini sebagai PDF saat ini</string>
+
+    <string name="settings_search_engine_section">Mesin Pencari</string>
+    <string name="settings_search_engine_title">Mesin Pencari Bawaan</string>
+    <string name="settings_search_engine_desc">Digunakan saat mencari dari bilah alamat Speed Browser</string>
+    <string name="settings_search_engine_google">Google</string>
+    <string name="settings_search_engine_duckduckgo">DuckDuckGo</string>
+    <string name="settings_search_engine_bing">Bing</string>
+    <string name="settings_search_engine_brave">Brave Search</string>
+    <string name="settings_search_engine_startpage">Startpage</string>
+    <string name="settings_search_engine_ecosia">Ecosia</string>
+    <string name="settings_search_engine_custom">URL Kustom</string>
+    <string name="settings_search_engine_custom_url_label">URL Pencarian Kustom</string>
+    <string name="settings_search_engine_custom_url_placeholder" formatted="false">https://kagi.com/search?q=%s</string>
+    <string name="settings_search_engine_custom_invalid" formatted="false">Masukkan URL https:// publik yang valid dan memuat %s</string>
+    <string name="settings_search_engine_save_button">Simpan Mesin Pencari</string>
 </resources>

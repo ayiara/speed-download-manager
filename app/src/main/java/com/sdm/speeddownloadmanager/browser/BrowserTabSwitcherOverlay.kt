@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Shield
@@ -158,6 +159,8 @@ fun BrowserTabSwitcherOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onReorderTab: (fromTabId: String, toTabId: String) -> Unit = { _, _ -> },
+    canUndoCloseTab: Boolean = false,
+    onReopenLastClosedTab: () -> Unit = {},
     initialShowPrivate: Boolean = tabs.firstOrNull { it.tabId == activeTabId }?.isPrivate == true
 ) {
     var showingPrivateTabs by remember { mutableStateOf(initialShowPrivate) }
@@ -726,6 +729,7 @@ fun BrowserTabSwitcherOverlay(
                 isSearchOpen = isSearchOpen,
                 canCreateNewTab = tabs.size < BrowserViewModel.MAX_TABS,
                 hasTabsInCurrentSegment = segmentTabs.isNotEmpty(),
+                canReopenClosedTab = !showingPrivateTabs && canUndoCloseTab,
                 isOverflowMenuExpanded = isOverflowMenuExpanded,
                 onToggleSearch = {
                     if (isSearchOpen) {
@@ -740,6 +744,10 @@ fun BrowserTabSwitcherOverlay(
                 onCreateTabInOppositeSegment = {
                     isOverflowMenuExpanded = false
                     onCreateNewTab(!showingPrivateTabs)
+                },
+                onReopenLastClosedTab = {
+                    isOverflowMenuExpanded = false
+                    onReopenLastClosedTab()
                 },
                 onCloseAllInCurrentSegment = {
                     isOverflowMenuExpanded = false
@@ -1315,11 +1323,13 @@ private fun TabSwitcherBottomDock(
     isSearchOpen: Boolean,
     canCreateNewTab: Boolean,
     hasTabsInCurrentSegment: Boolean,
+    canReopenClosedTab: Boolean,
     isOverflowMenuExpanded: Boolean,
     onToggleSearch: () -> Unit,
     onOverflowMenuChange: (Boolean) -> Unit,
     onCreateTabInCurrentSegment: () -> Unit,
     onCreateTabInOppositeSegment: () -> Unit,
+    onReopenLastClosedTab: () -> Unit,
     onCloseAllInCurrentSegment: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1423,6 +1433,22 @@ private fun TabSwitcherBottomDock(
                                 enabled = canCreateNewTab,
                                 onClick = onCreateTabInOppositeSegment
                             )
+
+                            if (canReopenClosedTab) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(text = stringResource(R.string.browser_tabs_reopen_closed))
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Restore,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    },
+                                    onClick = onReopenLastClosedTab
+                                )
+                            }
 
                             DropdownMenuItem(
                                 text = {

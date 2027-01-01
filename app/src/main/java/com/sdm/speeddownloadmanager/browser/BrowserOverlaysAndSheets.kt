@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPasteGo
 import androidx.compose.material.icons.rounded.DarkMode
@@ -71,6 +72,7 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -1228,9 +1230,13 @@ fun SiteShieldBottomSheet(
     hostDomain: String?,
     isAdBlockerEnabled: Boolean,
     isCurrentSiteWhitelisted: Boolean,
+    isCurrentSiteDesktopModePinned: Boolean,
+    isCurrentSiteJsEnabled: Boolean,
     blockedAdsCount: Int,
     onToggleAdBlocker: () -> Unit,
     onToggleWhitelist: () -> Unit,
+    onToggleSiteDesktopMode: (Boolean) -> Unit,
+    onToggleSiteJavaScript: (Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1392,6 +1398,106 @@ fun SiteShieldBottomSheet(
                         Switch(
                             checked = isCurrentSiteWhitelisted,
                             onCheckedChange = { onToggleWhitelist() },
+                            colors = SdmTheme.switchColors()
+                        )
+                    }
+                }
+
+                // Per-Site Desktop Mode Toggle
+                OutlinedCard(
+                    shape = RoundedCornerShape(14.dp),
+                    border = if (isCurrentSiteDesktopModePinned) {
+                        BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                    } else {
+                        SdmTheme.cardBorder
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleSiteDesktopMode(!isCurrentSiteDesktopModePinned) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DesktopWindows,
+                            contentDescription = null,
+                            tint = if (isCurrentSiteDesktopModePinned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.browser_shield_site_desktop_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isCurrentSiteDesktopModePinned) {
+                                    stringResource(R.string.browser_shield_site_desktop_on_desc, hostDomain)
+                                } else {
+                                    stringResource(R.string.browser_shield_site_desktop_off_desc)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isCurrentSiteDesktopModePinned,
+                            onCheckedChange = onToggleSiteDesktopMode,
+                            colors = SdmTheme.switchColors()
+                        )
+                    }
+                }
+
+                // Per-Site JavaScript Toggle
+                OutlinedCard(
+                    shape = RoundedCornerShape(14.dp),
+                    border = if (!isCurrentSiteJsEnabled) {
+                        BorderStroke(1.2.dp, SdmTheme.colors.warning)
+                    } else {
+                        SdmTheme.cardBorder
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleSiteJavaScript(!isCurrentSiteJsEnabled) }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = null,
+                            tint = if (isCurrentSiteJsEnabled) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                SdmTheme.colors.warning
+                            }
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.browser_shield_site_js_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (isCurrentSiteJsEnabled) {
+                                    stringResource(R.string.browser_shield_site_js_on_desc)
+                                } else {
+                                    stringResource(R.string.browser_shield_site_js_off_desc, hostDomain)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isCurrentSiteJsEnabled,
+                            onCheckedChange = onToggleSiteJavaScript,
                             colors = SdmTheme.switchColors()
                         )
                     }
@@ -1609,6 +1715,7 @@ fun BrowserGridMenuBottomSheet(
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSavePageAsPdf: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1817,6 +1924,20 @@ fun BrowserGridMenuBottomSheet(
                             onOpenSettings()
                         },
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Row 5 (hidden on New Tab Page): Save / Print Page as PDF
+                if (!isNewTabPage) {
+                    GridFeatureTile(
+                        icon = Icons.Rounded.PictureAsPdf,
+                        title = stringResource(R.string.browser_grid_save_pdf),
+                        subtitle = stringResource(R.string.browser_grid_save_pdf_desc),
+                        onClick = {
+                            onDismiss()
+                            onSavePageAsPdf()
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

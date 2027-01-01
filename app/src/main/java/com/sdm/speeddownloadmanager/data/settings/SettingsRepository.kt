@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.PerSiteBrowserPolicy
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockRuleParser
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
@@ -91,6 +92,10 @@ data class AppSettings(
     val scheduledSpeedLimitKBps: Int = 0,
     val scheduledSpeedStartMinute: Int = DEFAULT_SCHEDULED_SPEED_START_MINUTE,
     val scheduledSpeedEndMinute: Int = DEFAULT_SCHEDULED_SPEED_END_MINUTE,
+    val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+    val customSearchEngineUrl: String = "",
+    val desktopModeDomains: Set<String> = emptySet(),
+    val jsDisabledDomains: Set<String> = emptySet(),
     val statsTotalBytesDownloaded: Long = 0L,
     val statsWifiBytesDownloaded: Long = 0L,
     val statsCellularBytesDownloaded: Long = 0L,
@@ -560,6 +565,105 @@ class SettingsRepository(context: Context) {
                 .coerceIn(0, 1439)
             prefs[KEY_SCHEDULED_SPEED_END_MINUTE] = backup.scheduledSpeedEndMinute
                 .coerceIn(0, 1439)
+            val cleanCustomSearchUrl = backup.customSearchEngineUrl.trim()
+            val safeSearchEngine = if (
+                backup.searchEngine == BrowserSearchEngine.CUSTOM &&
+                !BrowserSearchEngine.isValidCustomUrl(cleanCustomSearchUrl)
+            ) {
+                BrowserSearchEngine.GOOGLE
+            } else {
+                backup.searchEngine
+            }
+            prefs[KEY_BROWSER_SEARCH_ENGINE] = safeSearchEngine.name
+            if (cleanCustomSearchUrl.isEmpty() || !BrowserSearchEngine.isValidCustomUrl(cleanCustomSearchUrl)) {
+                prefs.remove(KEY_CUSTOM_SEARCH_ENGINE_URL)
+            } else {
+                prefs[KEY_CUSTOM_SEARCH_ENGINE_URL] = cleanCustomSearchUrl
+            }
+            val cleanDesktopDomains = backup.desktopModeDomains
+                .mapNotNull { PerSiteBrowserPolicy.normalizeDomain(it) }
+                .toSet()
+            if (cleanDesktopDomains.isEmpty()) {
+                prefs.remove(KEY_DESKTOP_MODE_DOMAINS)
+            } else {
+                prefs[KEY_DESKTOP_MODE_DOMAINS] = cleanDesktopDomains
+            }
+            val cleanJsDisabledDomains = backup.jsDisabledDomains
+                .mapNotNull { PerSiteBrowserPolicy.normalizeDomain(it) }
+                .toSet()
+            if (cleanJsDisabledDomains.isEmpty()) {
+                prefs.remove(KEY_JS_DISABLED_DOMAINS)
+            } else {
+                prefs[KEY_JS_DISABLED_DOMAINS] = cleanJsDisabledDomains
+            }
+        }
+    }
+
+    suspend fun setBrowserSearchEngine(engine: BrowserSearchEngine, customUrl: String) {
+        val cleanCustom = customUrl.trim()
+        val safeEngine = if (
+            engine == BrowserSearchEngine.CUSTOM &&
+            !BrowserSearchEngine.isValidCustomUrl(cleanCustom)
+        ) {
+            BrowserSearchEngine.GOOGLE
+        } else {
+            engine
+        }
+        dataStore.edit { prefs ->
+            prefs[KEY_BROWSER_SEARCH_ENGINE] = safeEngine.name
+            if (cleanCustom.isEmpty()) {
+                prefs.remove(KEY_CUSTOM_SEARCH_ENGINE_URL)
+            } else {
+                prefs[KEY_CUSTOM_SEARCH_ENGINE_URL] = cleanCustom
+            }
+        }
+    }
+
+    suspend fun setDesktopModeDomain(rawDomainOrUrl: String, enabled: Boolean): Boolean {
+        val clean = PerSiteBrowserPolicy.normalizeDomain(rawDomainOrUrl) ?: return false
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_DESKTOP_MODE_DOMAINS].orEmpty()
+            val updated = if (enabled) current + clean else current - clean
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_DESKTOP_MODE_DOMAINS)
+            } else {
+                prefs[KEY_DESKTOP_MODE_DOMAINS] = updated
+            }
+        }
+        return enabled
+    }
+
+    suspend fun setJsDisabledDomain(rawDomainOrUrl: String, disabled: Boolean): Boolean {
+        val clean = PerSiteBrowserPolicy.normalizeDomain(rawDomainOrUrl) ?: return false
+        dataStore.edit { prefs ->
+            val current = prefs[KEY_JS_DISABLED_DOMAINS].orEmpty()
+            val updated = if (disabled) current + clean else current - clean
+            if (updated.isEmpty()) {
+                prefs.remove(KEY_JS_DISABLED_DOMAINS)
+            } else {
+                prefs[KEY_JS_DISABLED_DOMAINS] = updated
+            }
+        }
+        return disabled
+    }
+
+    suspend fun readSavedBrowserSessionJson(): String? {
+        return try {
+            dataStore.data.first()[KEY_BROWSER_SESSION_JSON]?.takeIf { it.isNotBlank() }
+        } catch (e: IOException) {
+            AppLog.w(TAG, "Failed to read saved browser session: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun saveBrowserSessionJson(json: String) {
+        val clean = json.trim()
+        dataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(KEY_BROWSER_SESSION_JSON)
+            } else {
+                prefs[KEY_BROWSER_SESSION_JSON] = clean
+            }
         }
     }
 
@@ -639,6 +743,11 @@ class SettingsRepository(context: Context) {
             DohMode.entries.firstOrNull { it.name == name }
         } ?: DohMode.OFF
 
+        val searchEngineName = this[KEY_BROWSER_SEARCH_ENGINE]
+        val parsedSearchEngine = searchEngineName?.let { name ->
+            BrowserSearchEngine.entries.firstOrNull { it.name == name }
+        } ?: BrowserSearchEngine.GOOGLE
+
         return AppSettings(
             defaultThreadCount = (this[KEY_DEFAULT_THREAD_COUNT] ?: AppSettings.DEFAULT_THREAD_COUNT)
                 .coerceIn(AppSettings.MIN_THREADS, AppSettings.MAX_THREADS),
@@ -702,6 +811,10 @@ class SettingsRepository(context: Context) {
                 ?: AppSettings.DEFAULT_SCHEDULED_SPEED_START_MINUTE).coerceIn(0, 1439),
             scheduledSpeedEndMinute = (this[KEY_SCHEDULED_SPEED_END_MINUTE]
                 ?: AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE).coerceIn(0, 1439),
+            browserSearchEngine = parsedSearchEngine,
+            customSearchEngineUrl = this[KEY_CUSTOM_SEARCH_ENGINE_URL].orEmpty().trim(),
+            desktopModeDomains = this[KEY_DESKTOP_MODE_DOMAINS].orEmpty(),
+            jsDisabledDomains = this[KEY_JS_DISABLED_DOMAINS].orEmpty(),
             statsTotalBytesDownloaded = (this[KEY_STATS_TOTAL_BYTES] ?: 0L).coerceAtLeast(0L),
             statsWifiBytesDownloaded = (this[KEY_STATS_WIFI_BYTES] ?: 0L).coerceAtLeast(0L),
             statsCellularBytesDownloaded = (this[KEY_STATS_CELLULAR_BYTES] ?: 0L).coerceAtLeast(0L),
@@ -756,6 +869,11 @@ class SettingsRepository(context: Context) {
         private val KEY_SCHEDULED_SPEED_LIMIT_KBPS = intPreferencesKey("scheduled_speed_limit_kbps")
         private val KEY_SCHEDULED_SPEED_START_MINUTE = intPreferencesKey("scheduled_speed_start_minute")
         private val KEY_SCHEDULED_SPEED_END_MINUTE = intPreferencesKey("scheduled_speed_end_minute")
+        private val KEY_BROWSER_SEARCH_ENGINE = stringPreferencesKey("browser_search_engine")
+        private val KEY_CUSTOM_SEARCH_ENGINE_URL = stringPreferencesKey("custom_search_engine_url")
+        private val KEY_DESKTOP_MODE_DOMAINS = stringSetPreferencesKey("browser_desktop_mode_domains")
+        private val KEY_JS_DISABLED_DOMAINS = stringSetPreferencesKey("browser_js_disabled_domains")
+        private val KEY_BROWSER_SESSION_JSON = stringPreferencesKey("browser_saved_session_json")
         private val KEY_STATS_TOTAL_BYTES = longPreferencesKey("stats_total_bytes_downloaded")
         private val KEY_STATS_WIFI_BYTES = longPreferencesKey("stats_wifi_bytes_downloaded")
         private val KEY_STATS_CELLULAR_BYTES = longPreferencesKey("stats_cellular_bytes_downloaded")

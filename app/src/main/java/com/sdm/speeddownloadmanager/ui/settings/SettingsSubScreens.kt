@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -92,6 +93,7 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.data.settings.DohConfig
 import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
@@ -1480,7 +1482,8 @@ fun BrowserPrivacySettingsScreen(
     onOpenAdBlockManagement: () -> Unit,
     onClipboardMonitorChange: (Boolean) -> Unit,
     onSoundOnCompleteChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveSearchEngine: (BrowserSearchEngine, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -1494,6 +1497,7 @@ fun BrowserPrivacySettingsScreen(
                 SettingsHighlightKeys.ADBLOCK_DEFAULT,
                 SettingsHighlightKeys.CLIPBOARD,
                 SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
+                SettingsHighlightKeys.SEARCH_ENGINE -> 1
                 else -> -1
             }
             if (targetIndex >= 0) {
@@ -1605,7 +1609,201 @@ fun BrowserPrivacySettingsScreen(
                 }
             }
 
+            item(key = "browser_search_engine") {
+                BrowserSearchEngineSettingsCard(
+                    currentEngine = settings.browserSearchEngine,
+                    currentCustomUrl = settings.customSearchEngineUrl,
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.SEARCH_ENGINE,
+                    onSaveSearchEngine = onSaveSearchEngine
+                )
+            }
+
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowserSearchEngineSettingsCard(
+    currentEngine: BrowserSearchEngine,
+    currentCustomUrl: String,
+    isHighlighted: Boolean,
+    onSaveSearchEngine: (BrowserSearchEngine, String) -> Unit
+) {
+    var selectedEngine by remember(currentEngine) { mutableStateOf(currentEngine) }
+    var customUrlInput by remember(currentCustomUrl) { mutableStateOf(currentCustomUrl) }
+    var customUrlError by remember { mutableStateOf<String?>(null) }
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val invalidUrlMsg = stringResource(R.string.settings_search_engine_custom_invalid)
+
+    @Composable
+    fun engineLabel(engine: BrowserSearchEngine): String = when (engine) {
+        BrowserSearchEngine.GOOGLE -> stringResource(R.string.settings_search_engine_google)
+        BrowserSearchEngine.DUCKDUCKGO -> stringResource(R.string.settings_search_engine_duckduckgo)
+        BrowserSearchEngine.BING -> stringResource(R.string.settings_search_engine_bing)
+        BrowserSearchEngine.BRAVE -> stringResource(R.string.settings_search_engine_brave)
+        BrowserSearchEngine.STARTPAGE -> stringResource(R.string.settings_search_engine_startpage)
+        BrowserSearchEngine.ECOSIA -> stringResource(R.string.settings_search_engine_ecosia)
+        BrowserSearchEngine.CUSTOM -> stringResource(R.string.settings_search_engine_custom)
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel(text = stringResource(R.string.settings_search_engine_section))
+        SettingsGroupCard(
+            isHighlighted = isHighlighted,
+            contentPadding = PaddingValues(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_search_engine_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_search_engine_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = menuExpanded,
+                    onExpandedChange = { menuExpanded = it },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = engineLabel(selectedEngine),
+                        onValueChange = {},
+                        readOnly = true,
+                        singleLine = true,
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded)
+                        },
+                        colors = SdmTheme.outlinedTextFieldColors(),
+                        modifier = Modifier
+                            .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                            .fillMaxWidth()
+                    )
+
+                    ExposedDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        shape = RoundedCornerShape(12.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = SdmTheme.cardBorder
+                    ) {
+                        BrowserSearchEngine.entries.forEach { engine ->
+                            val isSelected = selectedEngine == engine
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = engineLabel(engine),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
+                                modifier = if (isSelected) {
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                                onClick = {
+                                    selectedEngine = engine
+                                    customUrlError = null
+                                    menuExpanded = false
+                                    if (engine != BrowserSearchEngine.CUSTOM) {
+                                        onSaveSearchEngine(engine, customUrlInput.trim())
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = selectedEngine == BrowserSearchEngine.CUSTOM) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = customUrlInput,
+                            onValueChange = {
+                                customUrlInput = it
+                                customUrlError = null
+                            },
+                            label = { Text(stringResource(R.string.settings_search_engine_custom_url_label)) },
+                            placeholder = { Text(stringResource(R.string.settings_search_engine_custom_url_placeholder)) },
+                            singleLine = true,
+                            isError = customUrlError != null,
+                            supportingText = customUrlError?.let { err -> { Text(err) } },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            colors = SdmTheme.outlinedTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Button(
+                            onClick = {
+                                val trimmed = customUrlInput.trim()
+                                if (!BrowserSearchEngine.isValidCustomUrl(trimmed)) {
+                                    customUrlError = invalidUrlMsg
+                                } else {
+                                    customUrlError = null
+                                    onSaveSearchEngine(BrowserSearchEngine.CUSTOM, trimmed)
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(stringResource(R.string.settings_search_engine_save_button))
+                        }
+                    }
+                }
+            }
         }
     }
 }

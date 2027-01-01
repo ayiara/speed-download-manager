@@ -19,6 +19,7 @@ import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.data.settings.DohConfig
 import com.sdm.speeddownloadmanager.data.settings.DohMode
 import com.sdm.speeddownloadmanager.data.settings.ProxyConfig
@@ -491,6 +492,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setAdBlockerDefaultEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setAdBlockerDefaultEnabled(enabled) }
+    }
+
+    fun setBrowserSearchEngine(engine: BrowserSearchEngine, customUrl: String) {
+        viewModelScope.launch {
+            settingsRepository.setBrowserSearchEngine(engine, customUrl)
+        }
     }
 
     fun removeAdBlockerWhitelistDomain(domain: String, onMessage: (String) -> Unit) {

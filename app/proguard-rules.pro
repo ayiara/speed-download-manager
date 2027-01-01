@@ -71,6 +71,10 @@
 -keep enum com.sdm.speeddownloadmanager.data.settings.AppLanguage { *; }
 -keep enum com.sdm.speeddownloadmanager.data.settings.ProxyType { *; }
 -keep enum com.sdm.speeddownloadmanager.data.settings.DohMode { *; }
+-keep enum com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine { *; }
+-keep class com.sdm.speeddownloadmanager.browser.ClosedTabSnapshot { *; }
+-keep class com.sdm.speeddownloadmanager.browser.SavedBrowserTab { *; }
+-keep class com.sdm.speeddownloadmanager.browser.SavedBrowserSession { *; }
 -keep enum com.sdm.speeddownloadmanager.ui.MediaPreviewKind { *; }
 -keep enum com.sdm.speeddownloadmanager.service.QuickSettingsTileAction { *; }
 -keep enum com.sdm.speeddownloadmanager.util.ChecksumAlgorithm { *; }

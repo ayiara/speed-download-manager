@@ -12,6 +12,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -144,6 +146,7 @@ import com.sdm.speeddownloadmanager.ui.SmartReAuthTarget
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.AppLog
+import com.sdm.speeddownloadmanager.util.AutoOrganizeFolderHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -215,6 +218,7 @@ fun InAppBrowserScreen(
     }
     val webViewIsPrivateByTab = remember { HashMap<String, Boolean>() }
     val appliedDesktopModeByTab = remember { HashMap<String, Boolean>() }
+    val appliedJsEnabledByTab = remember { HashMap<String, Boolean>() }
     val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
     val tabUserAgentByTab = remember { ConcurrentHashMap<String, String>() }
     val temporarilyAllowedUrlByTab = remember { ConcurrentHashMap<String, String>() }
@@ -464,6 +468,7 @@ fun InAppBrowserScreen(
             cancelPendingThumbnailCapture(pid)
             webViewIsPrivateByTab.remove(pid)
             appliedDesktopModeByTab.remove(pid)
+            appliedJsEnabledByTab.remove(pid)
             appliedWebDarkModeByTab.remove(pid)
             tabUserAgentByTab.remove(pid)
             temporarilyAllowedUrlByTab.remove(pid)
@@ -575,8 +580,12 @@ fun InAppBrowserScreen(
             dismissJob.cancel()
         }
         viewModel.consumeSnackbar(event.id)
-        if (result == SnackbarResult.ActionPerformed && !event.actionUrl.isNullOrBlank()) {
-            viewModel.navigateActiveTab(event.actionUrl, bypassAdBlockOnce = true)
+        if (result == SnackbarResult.ActionPerformed) {
+            if (event.isUndoCloseTabAction) {
+                viewModel.reopenLastClosedTab()
+            } else if (!event.actionUrl.isNullOrBlank()) {
+                viewModel.navigateActiveTab(event.actionUrl, bypassAdBlockOnce = true)
+            }
         }
     }
 
@@ -905,6 +914,7 @@ fun InAppBrowserScreen(
                                 webViewLastUsedByTab.remove(removedId)
                                 webViewIsPrivateByTab.remove(removedId)
                                 appliedDesktopModeByTab.remove(removedId)
+                                appliedJsEnabledByTab.remove(removedId)
                                 appliedWebDarkModeByTab.remove(removedId)
                                 tabUserAgentByTab.remove(removedId)
                                 temporarilyAllowedUrlByTab.remove(removedId)
@@ -934,6 +944,7 @@ fun InAppBrowserScreen(
                                         }
                                     }
                                     appliedDesktopModeByTab.remove(victimId)
+                                    appliedJsEnabledByTab.remove(victimId)
                                     appliedWebDarkModeByTab.remove(victimId)
                                     tabUserAgentByTab.remove(victimId)
                                     temporarilyAllowedUrlByTab.remove(victimId)
@@ -1005,6 +1016,7 @@ fun InAppBrowserScreen(
                                         webViewLastUsedByTab.remove(crashedTabId)
                                         webViewIsPrivateByTab.remove(crashedTabId)
                                         appliedDesktopModeByTab.remove(crashedTabId)
+                                        appliedJsEnabledByTab.remove(crashedTabId)
                                         appliedWebDarkModeByTab.remove(crashedTabId)
                                         tabUserAgentByTab.remove(crashedTabId)
                                         temporarilyAllowedUrlByTab.remove(crashedTabId)
@@ -1016,6 +1028,9 @@ fun InAppBrowserScreen(
                                 webViewsByTabId[tab.tabId] = created
                                 webViewIsPrivateByTab[tab.tabId] = tab.isPrivate
                                 appliedDesktopModeByTab[tab.tabId] = tab.isDesktopMode
+                                val initialJsEnabled = viewModel.isJavaScriptEnabledForUrl(tab.url)
+                                created.settings.javaScriptEnabled = initialJsEnabled
+                                appliedJsEnabledByTab[tab.tabId] = initialJsEnabled
                                 appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
                                 syncDocumentStartAntiPopunder(tab.tabId, created, tab.url)
                                 applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
@@ -1046,6 +1061,9 @@ fun InAppBrowserScreen(
                                     activeTab.url.isNotBlank() &&
                                     !hasMatchingPendingCommand
                                 ) {
+                                    val desiredJs = viewModel.isJavaScriptEnabledForUrl(activeTab.url)
+                                    activeWebView.settings.javaScriptEnabled = desiredJs
+                                    appliedJsEnabledByTab[activeTab.tabId] = desiredJs
                                     syncDocumentStartAntiPopunder(activeTab.tabId, activeWebView, activeTab.url)
                                     activeWebView.loadUrl(activeTab.url)
                                 }
@@ -1062,6 +1080,9 @@ fun InAppBrowserScreen(
                                     if (pendingCommand.bypassAdBlockOnce) {
                                         temporarilyAllowedUrlByTab[pendingCommand.tabId] = pendingCommand.url
                                     }
+                                    val desiredJs = viewModel.isJavaScriptEnabledForUrl(pendingCommand.url)
+                                    targetWebView.settings.javaScriptEnabled = desiredJs
+                                    appliedJsEnabledByTab[pendingCommand.tabId] = desiredJs
                                     syncDocumentStartAntiPopunder(
                                         pendingCommand.tabId,
                                         targetWebView,
@@ -1086,6 +1107,13 @@ fun InAppBrowserScreen(
                                         viewModel.onReloadStarted(tab.tabId)
                                         wv.reload()
                                     }
+                                }
+
+                                val desiredJs = viewModel.isJavaScriptEnabledForUrl(tab.url)
+                                val prevJs = appliedJsEnabledByTab[tab.tabId]
+                                if (prevJs != desiredJs) {
+                                    appliedJsEnabledByTab[tab.tabId] = desiredJs
+                                    wv.settings.javaScriptEnabled = desiredJs
                                 }
 
                                 val prevDarkWeb = appliedWebDarkModeByTab[tab.tabId]
@@ -1356,6 +1384,8 @@ fun InAppBrowserScreen(
                         viewModel.closeAllTabs(onlyPrivate = onlyPrivate)
                     },
                     onReorderTab = viewModel::reorderTab,
+                    canUndoCloseTab = uiState.canUndoCloseTab,
+                    onReopenLastClosedTab = viewModel::reopenLastClosedTab,
                     onDismiss = viewModel::closeTabSwitcher
                 )
             }
@@ -1511,6 +1541,8 @@ fun InAppBrowserScreen(
             hostDomain = uiState.currentHostDomain,
             isAdBlockerEnabled = uiState.isAdBlockerEnabled,
             isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
+            isCurrentSiteDesktopModePinned = uiState.isCurrentSiteDesktopModePinned,
+            isCurrentSiteJsEnabled = uiState.isCurrentSiteJsEnabled,
             blockedAdsCount = activeTab.blockedAdsCount,
             onToggleAdBlocker = {
                 viewModel.toggleAdBlocker()
@@ -1535,6 +1567,32 @@ fun InAppBrowserScreen(
                     } else {
                         viewModel.onReloadStarted(activeTab.tabId)
                         webViewsByTabId[activeTab.tabId]?.reload()
+                    }
+                }
+            },
+            onToggleSiteDesktopMode = { enabled ->
+                val wasAlreadyMatching = appliedDesktopModeByTab[activeTab.tabId] == enabled
+                viewModel.closeSiteShield()
+                viewModel.setCurrentSiteDesktopMode(enabled) {
+                    if (wasAlreadyMatching && !activeTab.isNewTabPage && activeTab.url.isNotBlank()) {
+                        viewModel.onReloadStarted(activeTab.tabId)
+                        webViewsByTabId[activeTab.tabId]?.reload()
+                    }
+                }
+            },
+            onToggleSiteJavaScript = { enabled ->
+                viewModel.closeSiteShield()
+                viewModel.setCurrentSiteJavaScriptEnabled(enabled) {
+                    val wv = webViewsByTabId[activeTab.tabId]
+                    if (wv != null) {
+                        wv.settings.javaScriptEnabled = enabled
+                        appliedJsEnabledByTab[activeTab.tabId] = enabled
+                        if (activeTab.pageError != null) {
+                            viewModel.retryTabError(activeTab.tabId)
+                        } else if (!activeTab.isNewTabPage && activeTab.url.isNotBlank()) {
+                            viewModel.onReloadStarted(activeTab.tabId)
+                            wv.reload()
+                        }
                     }
                 }
             },
@@ -1661,6 +1719,18 @@ fun InAppBrowserScreen(
             onOpenBookmarks = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.BOOKMARKS) },
             onOpenHistory = { viewModel.openBookmarkHistorySheet(BookmarkHistoryTab.HISTORY) },
             onOpenSettings = onOpenSettingsTab,
+            onSavePageAsPdf = {
+                val activeWebView = webViewsByTabId[activeTab.tabId]
+                val started = printWebPageAsPdf(
+                    context = context,
+                    webView = activeWebView,
+                    pageTitle = activeTab.title,
+                    pageUrl = activeTab.url
+                )
+                if (!started) {
+                    viewModel.showSnackbar(resources.getString(R.string.browser_print_pdf_unavailable))
+                }
+            },
             onDismiss = viewModel::closeGridMenu
         )
     }
@@ -2375,6 +2445,10 @@ private fun createConfiguredWebView(
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 if (view != null && !url.isNullOrBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    val desiredJs = viewModel.isJavaScriptEnabledForUrl(url)
+                    if (view.settings.javaScriptEnabled != desiredJs) {
+                        view.settings.javaScriptEnabled = desiredJs
+                    }
                     documentStartAntiPopunderController.syncTab(
                         tabId = tabId,
                         target = view,
@@ -3558,6 +3632,31 @@ private fun BrowserCompactSnackbar(
             }
         }
     }
+}
+
+private fun printWebPageAsPdf(
+    context: Context,
+    webView: WebView?,
+    pageTitle: String,
+    pageUrl: String
+): Boolean {
+    if (webView == null || pageUrl.isBlank()) return false
+    val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        ?: return false
+    val rawTitle = pageTitle.trim().ifEmpty {
+        AdBlocker.extractHost(pageUrl) ?: "WebPage"
+    }
+    val safeJobName = AutoOrganizeFolderHelper.sanitizeFolderName(
+        rawName = rawTitle,
+        fallback = "SpeedBrowser_Page"
+    )
+    return runCatching {
+        val adapter = webView.createPrintDocumentAdapter(safeJobName)
+        printManager.print(safeJobName, adapter, PrintAttributes.Builder().build())
+        true
+    }.onFailure { e ->
+        AppLog.w(DEBUG_TAG, "Gagal memulai PrintManager untuk $pageUrl: ${e.message}")
+    }.getOrDefault(false)
 }
 
 internal const val BROWSER_ERROR_OVERLAY_TEST_TAG = "browser_page_error_overlay"

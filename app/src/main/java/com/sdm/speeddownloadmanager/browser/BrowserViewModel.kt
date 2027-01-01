@@ -27,6 +27,7 @@ import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserDao
 import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.engine.dash.DashManifest
 import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashSubtitleTrack
@@ -47,6 +48,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -57,6 +59,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
@@ -128,7 +131,8 @@ data class BrowserSnackbarEvent(
     val message: String,
     val actionLabel: String? = null,
     val actionUrl: String? = null,
-    val isAdBlockNotice: Boolean = false
+    val isAdBlockNotice: Boolean = false,
+    val isUndoCloseTabAction: Boolean = false
 )
 
 data class BrowserUiState(
@@ -136,6 +140,9 @@ data class BrowserUiState(
     val activeTabId: String = "tab_1",
     val isAdBlockerEnabled: Boolean = true,
     val whitelistedDomains: Set<String> = emptySet(),
+    val desktopModeDomains: Set<String> = emptySet(),
+    val jsDisabledDomains: Set<String> = emptySet(),
+    val canUndoCloseTab: Boolean = false,
     val isWebDarkModeEnabled: Boolean = false,
     val isFullscreenVideo: Boolean = false,
     val isDetectedSheetVisible: Boolean = false,
@@ -199,6 +206,16 @@ data class BrowserUiState(
     val isAdBlockerEffectiveForCurrentSite: Boolean
         get() = isAdBlockerEnabled && !isCurrentSiteWhitelisted
 
+    val isCurrentSiteDesktopModePinned: Boolean
+        get() = currentHostDomain?.let {
+            PerSiteBrowserPolicy.isDesktopModeEnabledForSite(it, desktopModeDomains)
+        } == true
+
+    val isCurrentSiteJsEnabled: Boolean
+        get() = currentHostDomain?.let {
+            PerSiteBrowserPolicy.isJavaScriptEnabledForSite(it, jsDisabledDomains)
+        } ?: true
+
     val normalTabsCount: Int
         get() = tabs.count { !it.isPrivate }
 
@@ -218,7 +235,7 @@ data class BrowserUiState(
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app: SpeedDownloadApp = application as SpeedDownloadApp
@@ -272,6 +289,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             activeTabId = initialTabId,
             isAdBlockerEnabled = initialAdBlockerEnabled,
             whitelistedDomains = initialSettings.adBlockerWhitelistedDomains,
+            desktopModeDomains = initialSettings.desktopModeDomains,
+            jsDisabledDomains = initialSettings.jsDisabledDomains,
             isWebDarkModeEnabled = initialSettings.webDarkModeEnabled
         )
     )
@@ -281,6 +300,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     // Lock-free snapshots for WebViewClient.shouldInterceptRequest (background IO threads)
     private val adBlockerEnabledRef = AtomicBoolean(initialAdBlockerEnabled)
+    private val searchEngineRef = AtomicReference(
+        initialSettings.browserSearchEngine to initialSettings.customSearchEngineUrl
+    )
+    private val desktopModeDomainsRef = AtomicReference(initialSettings.desktopModeDomains)
+    private val jsDisabledDomainsRef = AtomicReference(initialSettings.jsDisabledDomains)
+    private val undoCloseTabStack = UndoCloseTabStack()
+    private val sessionRestoreCompleted = AtomicBoolean(false)
     private val tabUrlById = ConcurrentHashMap<String, String>()
     private val tabTitleById = ConcurrentHashMap<String, String>()
     private val tabPrivateById = ConcurrentHashMap<String, Boolean>()
@@ -343,10 +369,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 val loaded = app.settingsRepository.readCurrentSettings()
                 AdBlocker.updateWhitelistedDomains(loaded.adBlockerWhitelistedDomains)
                 adBlockerEnabledRef.set(loaded.adBlockerDefaultEnabled)
+                searchEngineRef.set(loaded.browserSearchEngine to loaded.customSearchEngineUrl)
+                desktopModeDomainsRef.set(loaded.desktopModeDomains)
+                jsDisabledDomainsRef.set(loaded.jsDisabledDomains)
                 _uiState.update { current ->
                     current.copy(
                         isAdBlockerEnabled = loaded.adBlockerDefaultEnabled,
                         whitelistedDomains = loaded.adBlockerWhitelistedDomains,
+                        desktopModeDomains = loaded.desktopModeDomains,
+                        jsDisabledDomains = loaded.jsDisabledDomains,
                         isWebDarkModeEnabled = loaded.webDarkModeEnabled
                     )
                 }
@@ -358,6 +389,91 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         syncServiceWorkerTabRegistry(_uiState.value)
         SpeedBrowserServiceWorkerManager.attachHandler(serviceWorkerInterceptHandler)
+
+        // Restore persisted normal-tab session safely (Private tabs are never stored on disk)
+        viewModelScope.launch {
+            try {
+                val rawSession = app.settingsRepository.readSavedBrowserSessionJson()
+                val restored = BrowserSessionCodec.parse(rawSession)
+                if (restored != null) {
+                    val desktopDomains = desktopModeDomainsRef.get()
+                    _uiState.update { current ->
+                        val isStillPristineNtp = current.tabs.size == 1 &&
+                            current.tabs[0].isNewTabPage &&
+                            !current.tabs[0].isPrivate
+                        if (!isStillPristineNtp) {
+                            current
+                        } else {
+                            val restoredTabs = restored.tabs.map { saved ->
+                                val id = "tab_${tabIdCounter.incrementAndGet()}"
+                                tabPrivateById[id] = false
+                                tabUrlById[id] = saved.url
+                                tabTitleById[id] = saved.title
+                                BrowserTabState(
+                                    tabId = id,
+                                    url = saved.url,
+                                    title = saved.title,
+                                    isDesktopMode = saved.isDesktopMode ||
+                                        PerSiteBrowserPolicy.isDesktopModeEnabledForSite(saved.url, desktopDomains),
+                                    isNewTabPage = false,
+                                    isPrivate = false
+                                )
+                            }
+                            val targetActive = restoredTabs[restored.activeIndex.coerceIn(0, restoredTabs.lastIndex)]
+                            activeTabIdRef.set(targetActive.tabId)
+                            current.copy(
+                                tabs = restoredTabs,
+                                activeTabId = targetActive.tabId
+                            )
+                        }
+                    }
+                }
+            } finally {
+                sessionRestoreCompleted.set(true)
+            }
+        }
+
+        // Persist normal open tabs (max 20) to DataStore with light debounce; Private tabs excluded
+        viewModelScope.launch {
+            _uiState
+                .map { state -> BrowserSessionCodec.serialize(state.tabs, state.activeTabId) }
+                .distinctUntilChanged()
+                .debounce(SESSION_SAVE_DEBOUNCE_MS)
+                .collect { serialized ->
+                    if (sessionRestoreCompleted.get()) {
+                        app.settingsRepository.saveBrowserSessionJson(serialized)
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            app.settingsRepository.settingsFlow
+                .map { it.browserSearchEngine to it.customSearchEngineUrl }
+                .distinctUntilChanged()
+                .collect { pair ->
+                    searchEngineRef.set(pair)
+                }
+        }
+
+        viewModelScope.launch {
+            app.settingsRepository.settingsFlow
+                .map { it.desktopModeDomains }
+                .distinctUntilChanged()
+                .collect { domains ->
+                    desktopModeDomainsRef.set(domains)
+                    _uiState.update { current -> current.copy(desktopModeDomains = domains) }
+                }
+        }
+
+        viewModelScope.launch {
+            app.settingsRepository.settingsFlow
+                .map { it.jsDisabledDomains }
+                .distinctUntilChanged()
+                .collect { domains ->
+                    jsDisabledDomainsRef.set(domains)
+                    _uiState.update { current -> current.copy(jsDisabledDomains = domains) }
+                }
+        }
 
         viewModelScope.launch {
             _uiState
@@ -473,6 +589,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 title = AdBlocker.extractHost(cleanUrl) ?: cleanUrl,
                 progress = 0.1f,
                 isLoading = true,
+                isDesktopMode = PerSiteBrowserPolicy.isDesktopModeEnabledForSite(
+                    cleanUrl,
+                    desktopModeDomainsRef.get()
+                ),
                 isNewTabPage = false,
                 isPrivate = isPrivate
             )
@@ -567,10 +687,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         clearTabNavigationTracking(tabId)
 
         var shouldNotifyPrivateCleanup = false
+        var pushedUndoSnapshot = false
 
         _uiState.update { current ->
             val index = current.tabs.indexOfFirst { it.tabId == tabId }
             if (index == -1) return@update current
+
+            val closingTab = current.tabs[index]
+            pushedUndoSnapshot = undoCloseTabStack.pushIfEligible(
+                url = closingTab.url,
+                title = closingTab.title,
+                isDesktopMode = closingTab.isDesktopMode,
+                isPrivate = closingTab.isPrivate,
+                isNewTabPage = closingTab.isNewTabPage,
+                previousIndex = index
+            )
 
             val hadPrivateTabs = current.tabs.any { it.isPrivate }
             val remaining = current.tabs.filterNot { it.tabId == tabId }
@@ -587,6 +718,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tabs = listOf(BrowserTabState(tabId = freshTabId, isNewTabPage = true, isPrivate = false)),
                     activeTabId = freshTabId,
                     isTabSwitcherVisible = false,
+                    canUndoCloseTab = !undoCloseTabStack.isEmpty(),
                     privateSessionCleanupVersion = if (shouldNotifyPrivateCleanup) {
                         current.privateSessionCleanupVersion + 1
                     } else {
@@ -603,6 +735,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 current.copy(
                     tabs = remaining,
                     activeTabId = nextActiveId,
+                    canUndoCloseTab = !undoCloseTabStack.isEmpty(),
                     privateSessionCleanupVersion = if (shouldNotifyPrivateCleanup) {
                         current.privateSessionCleanupVersion + 1
                     } else {
@@ -615,20 +748,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (shouldNotifyPrivateCleanup) {
             tabPreviewCache.clearPrivateTabs()
             showSnackbar(app.getString(R.string.browser_private_session_cleared))
+        } else if (pushedUndoSnapshot) {
+            showSnackbar(
+                message = app.getString(R.string.browser_tab_closed_undo_msg),
+                actionLabel = app.getString(R.string.browser_action_undo),
+                isUndoCloseTabAction = true
+            )
         }
     }
 
     fun closeAllTabs(onlyPrivate: Boolean? = null) {
         var shouldNotifyPrivateCleanup = false
+        var pushedUndoCount = 0
 
         _uiState.update { current ->
             val hadPrivateTabs = current.tabs.any { it.isPrivate }
-            val toClose = when (onlyPrivate) {
-                null -> current.tabs
-                true -> current.tabs.filter { it.isPrivate }
-                false -> current.tabs.filter { !it.isPrivate }
+            val toCloseIndexed = current.tabs.withIndex().filter { (_, tab) ->
+                when (onlyPrivate) {
+                    null -> true
+                    true -> tab.isPrivate
+                    false -> !tab.isPrivate
+                }
             }
-            if (toClose.isEmpty()) return@update current
+            if (toCloseIndexed.isEmpty()) return@update current
+            val toClose = toCloseIndexed.map { it.value }
+
+            if (onlyPrivate != true) {
+                for ((origIdx, tab) in toCloseIndexed) {
+                    if (undoCloseTabStack.pushIfEligible(
+                            url = tab.url,
+                            title = tab.title,
+                            isDesktopMode = tab.isDesktopMode,
+                            isPrivate = tab.isPrivate,
+                            isNewTabPage = tab.isNewTabPage,
+                            previousIndex = origIdx
+                        )
+                    ) {
+                        pushedUndoCount++
+                    }
+                }
+            }
 
             toClose.forEach { tab ->
                 cancelActiveProbesForTab(tab.tabId)
@@ -663,6 +822,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     activeTabId = freshTabId,
                     isTabSwitcherVisible = false,
                     isDetectedSheetVisible = false,
+                    canUndoCloseTab = !undoCloseTabStack.isEmpty(),
                     privateSessionCleanupVersion = if (shouldNotifyPrivateCleanup) {
                         current.privateSessionCleanupVersion + 1
                     } else {
@@ -680,6 +840,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     tabs = remaining,
                     activeTabId = nextActiveId,
                     isTabSwitcherVisible = false,
+                    canUndoCloseTab = !undoCloseTabStack.isEmpty(),
                     privateSessionCleanupVersion = if (shouldNotifyPrivateCleanup) {
                         current.privateSessionCleanupVersion + 1
                     } else {
@@ -692,7 +853,76 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (shouldNotifyPrivateCleanup) {
             tabPreviewCache.clearPrivateTabs()
             showSnackbar(app.getString(R.string.browser_private_session_cleared))
+        } else if (pushedUndoCount > 0) {
+            showSnackbar(
+                message = app.getString(R.string.browser_tab_closed_undo_msg),
+                actionLabel = app.getString(R.string.browser_action_undo),
+                isUndoCloseTabAction = true
+            )
         }
+    }
+
+    fun reopenLastClosedTab(): Boolean {
+        val snapshot = undoCloseTabStack.popLast() ?: return false
+        val currentState = _uiState.value
+
+        if (currentState.tabs.size >= MAX_TABS) {
+            navigateTab(currentState.activeTabId, snapshot.url)
+            _uiState.update { it.copy(canUndoCloseTab = !undoCloseTabStack.isEmpty()) }
+            showSnackbar(app.getString(R.string.browser_max_tabs_opened_active, MAX_TABS))
+            return true
+        }
+
+        val newTabId = "tab_${tabIdCounter.incrementAndGet()}"
+        tabPrivateById[newTabId] = false
+        tabUrlById[newTabId] = snapshot.url
+        tabTitleById[newTabId] = snapshot.title
+        activeTabIdRef.set(newTabId)
+
+        val effectiveDesktop = snapshot.isDesktopMode ||
+            PerSiteBrowserPolicy.isDesktopModeEnabledForSite(snapshot.url, desktopModeDomainsRef.get())
+
+        val restoredTab = BrowserTabState(
+            tabId = newTabId,
+            url = snapshot.url,
+            title = snapshot.title,
+            progress = 0.1f,
+            isLoading = true,
+            isDesktopMode = effectiveDesktop,
+            isNewTabPage = false,
+            isPrivate = false
+        )
+
+        _uiState.update { current ->
+            val isSingleEmptyNormalNtp = current.tabs.size == 1 &&
+                current.tabs[0].isNewTabPage &&
+                !current.tabs[0].isPrivate
+            val updatedTabs = if (isSingleEmptyNormalNtp) {
+                listOf(restoredTab)
+            } else {
+                current.tabs.toMutableList().apply {
+                    val insertIdx = snapshot.previousIndex.coerceIn(0, size)
+                    add(insertIdx, restoredTab)
+                }
+            }
+            current.copy(
+                tabs = updatedTabs,
+                activeTabId = newTabId,
+                isTabSwitcherVisible = false,
+                isGridMenuVisible = false,
+                canUndoCloseTab = !undoCloseTabStack.isEmpty(),
+                pendingLoadCommand = PendingTabLoadCommand(
+                    tabId = newTabId,
+                    url = snapshot.url
+                )
+            )
+        }
+
+        userInitiatedNavigationByTab[newTabId] = true
+        failedNavigationUrlByTab.remove(newTabId)
+        tabStoppedByUserOrError.remove(newTabId)
+        startLoadWatchdog(newTabId, snapshot.url)
+        return true
     }
 
     fun goHomeActiveTab() {
@@ -735,7 +965,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun navigateActiveTab(rawInput: String, bypassAdBlockOnce: Boolean = false) {
-        val targetUrl = resolveAddressInput(rawInput)
+        val (engine, customUrl) = searchEngineRef.get()
+        val targetUrl = resolveAddressInput(rawInput, engine, customUrl)
         navigateTab(_uiState.value.activeTabId, targetUrl, bypassAdBlockOnce = bypassAdBlockOnce)
     }
 
@@ -760,9 +991,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             current.copy(
                 tabs = current.tabs.map { tab ->
                     if (tab.tabId == tabId) {
+                        val syncedDesktop = resolveDesktopModeForNavigation(
+                            previousUrl = previousUrl,
+                            nextUrl = cleanUrl,
+                            currentDesktopMode = tab.isDesktopMode
+                        )
                         tab.copy(
                             url = cleanUrl,
                             title = AdBlocker.extractHost(cleanUrl) ?: cleanUrl,
+                            isDesktopMode = syncedDesktop,
                             isNewTabPage = false,
                             isLoading = true,
                             progress = 0.1f,
@@ -867,6 +1104,86 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             )
             onToggled()
+        }
+    }
+
+    fun isJavaScriptEnabledForUrl(url: String?): Boolean {
+        return PerSiteBrowserPolicy.isJavaScriptEnabledForSite(url, jsDisabledDomainsRef.get())
+    }
+
+    private fun resolveDesktopModeForNavigation(
+        previousUrl: String?,
+        nextUrl: String,
+        currentDesktopMode: Boolean
+    ): Boolean {
+        val domains = desktopModeDomainsRef.get()
+        val nextHost = PerSiteBrowserPolicy.normalizeDomain(nextUrl) ?: return currentDesktopMode
+        val prevHost = PerSiteBrowserPolicy.normalizeDomain(previousUrl)
+        if (nextHost == prevHost) return currentDesktopMode
+        if (PerSiteBrowserPolicy.isDesktopModeEnabledForSite(nextHost, domains)) return true
+        if (prevHost != null && PerSiteBrowserPolicy.isDesktopModeEnabledForSite(prevHost, domains)) {
+            return false
+        }
+        return currentDesktopMode
+    }
+
+    fun setCurrentSiteDesktopMode(enabled: Boolean, onUpdated: () -> Unit = {}) {
+        val host = _uiState.value.currentHostDomain
+        if (host.isNullOrBlank()) {
+            showSnackbar(app.getString(R.string.browser_whitelist_need_page))
+            return
+        }
+        val activeId = _uiState.value.activeTabId
+        viewModelScope.launch {
+            app.settingsRepository.setDesktopModeDomain(host, enabled)
+            val updatedSet = if (enabled) {
+                desktopModeDomainsRef.get() + host
+            } else {
+                desktopModeDomainsRef.get() - host
+            }
+            desktopModeDomainsRef.set(updatedSet)
+            _uiState.update { current ->
+                current.copy(
+                    desktopModeDomains = updatedSet,
+                    tabs = current.tabs.map { tab ->
+                        if (tab.tabId == activeId) tab.copy(isDesktopMode = enabled) else tab
+                    }
+                )
+            }
+            showSnackbar(
+                if (enabled) {
+                    app.getString(R.string.browser_site_desktop_enabled_msg, host)
+                } else {
+                    app.getString(R.string.browser_site_desktop_disabled_msg, host)
+                }
+            )
+            onUpdated()
+        }
+    }
+
+    fun setCurrentSiteJavaScriptEnabled(enabled: Boolean, onUpdated: () -> Unit = {}) {
+        val host = _uiState.value.currentHostDomain
+        if (host.isNullOrBlank()) {
+            showSnackbar(app.getString(R.string.browser_whitelist_need_page))
+            return
+        }
+        viewModelScope.launch {
+            app.settingsRepository.setJsDisabledDomain(host, disabled = !enabled)
+            val updatedSet = if (!enabled) {
+                jsDisabledDomainsRef.get() + host
+            } else {
+                jsDisabledDomainsRef.get() - host
+            }
+            jsDisabledDomainsRef.set(updatedSet)
+            _uiState.update { it.copy(jsDisabledDomains = updatedSet) }
+            showSnackbar(
+                if (enabled) {
+                    app.getString(R.string.browser_site_js_enabled_msg, host)
+                } else {
+                    app.getString(R.string.browser_site_js_disabled_msg, host)
+                }
+            )
+            onUpdated()
         }
     }
 
@@ -1138,8 +1455,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             current.copy(
                 tabs = current.tabs.map { tab ->
                     if (tab.tabId == tabId) {
+                        val syncedDesktop = resolveDesktopModeForNavigation(
+                            previousUrl = previousUrl,
+                            nextUrl = nextUrl,
+                            currentDesktopMode = tab.isDesktopMode
+                        )
                         tab.copy(
                             url = nextUrl,
+                            isDesktopMode = syncedDesktop,
                             isNewTabPage = false,
                             isLoading = true,
                             progress = if (tab.progress <= 0f || tab.progress >= 1f) 0.1f else tab.progress,
@@ -1927,6 +2250,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         actionUrl: String? = null,
         throttleDuplicates: Boolean = false,
         isAdBlockNotice: Boolean = false,
+        isUndoCloseTabAction: Boolean = false,
         tabId: String? = null,
         hostOrUrl: String? = null
     ) {
@@ -1947,7 +2271,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val now = SystemClock.elapsedRealtime()
             val prevMsg = lastSnackbarMessage.get()
             val prevAt = lastSnackbarAtMs.get()
-            if (prevMsg == message && actionUrl == null && (now - prevAt) < SNACKBAR_THROTTLE_MS) {
+            if (prevMsg == message && actionUrl == null && !isUndoCloseTabAction && (now - prevAt) < SNACKBAR_THROTTLE_MS) {
                 return
             }
             lastSnackbarMessage.set(message)
@@ -1960,7 +2284,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     message = message,
                     actionLabel = actionLabel,
                     actionUrl = actionUrl,
-                    isAdBlockNotice = isAdBlockNotice
+                    isAdBlockNotice = isAdBlockNotice,
+                    isUndoCloseTabAction = isUndoCloseTabAction
                 )
             )
         }
@@ -3683,7 +4008,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             pattern = "^\\d{1,3}(\\.\\d{1,3}){3}(:\\d+)?(/.*)?$"
         )
 
-        fun resolveAddressInput(rawInput: String): String {
+        private const val SESSION_SAVE_DEBOUNCE_MS = 800L
+
+        fun resolveAddressInput(
+            rawInput: String,
+            searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+            customSearchEngineUrl: String = ""
+        ): String {
             val trimmed = rawInput.trim()
             if (trimmed.isEmpty()) return DEFAULT_HOME_URL
 
@@ -3701,7 +4032,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 return "https://$trimmed"
             }
 
-            return "https://www.google.com/search?q=${Uri.encode(trimmed)}"
+            return BrowserSearchEngine.buildSearchUrl(
+                query = trimmed,
+                engine = searchEngine,
+                customUrl = customSearchEngineUrl
+            )
         }
     }
 }
