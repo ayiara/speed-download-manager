@@ -19,6 +19,7 @@ import com.sdm.speeddownloadmanager.engine.dash.DashManifestParser
 import com.sdm.speeddownloadmanager.engine.dash.DashSegmentMuxer
 import com.sdm.speeddownloadmanager.engine.dns.DohDnsResolver
 import com.sdm.speeddownloadmanager.engine.extractor.ExpiredExtractorLinkRefresher
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractorCookieManager
 import com.sdm.speeddownloadmanager.engine.extractor.PairedStreamTaskEngine
 import com.sdm.speeddownloadmanager.engine.extractor.PythonRuntimeManager
 import com.sdm.speeddownloadmanager.engine.extractor.SdmExtractorDownloadEnqueuer
@@ -39,12 +40,14 @@ import com.sdm.speeddownloadmanager.engine.muxer.PairedStreamDownloadCoordinator
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipDownloadEngine
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipInspector
 import com.sdm.speeddownloadmanager.ui.extractor.ExtractorThumbnailCache
+import com.sdm.speeddownloadmanager.util.DomainRuleMatcher
 import com.sdm.speeddownloadmanager.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
@@ -179,11 +182,23 @@ class SpeedDownloadApp : Application() {
         )
     }
 
+    val extractorCookieManager: ExtractorCookieManager by lazy {
+        ExtractorCookieManager(applicationContext)
+    }
+
     val ytDlpExtractor: YtDlpExtractor by lazy {
         YtDlpExtractor(
             processRunner = ytDlpProcessRunner,
             cookieCacheDir = cacheDir,
-            silentPhotoGalleryResolverProvider = { silentPhotoGalleryResolver }
+            silentPhotoGalleryResolverProvider = { silentPhotoGalleryResolver },
+            enableUniversalBrowserCookies = { settingsRepository.currentSettings.universalBrowserCookieSync },
+            customCookieSyncHostPredicate = { url ->
+                runCatching {
+                    val rules = runBlocking(Dispatchers.IO) { database.domainRuleDao().getEnabledRules() }
+                    DomainRuleMatcher.findBestMatch(url, rules)?.useBrowserCookies == true
+                }.getOrDefault(false)
+            },
+            importedCookieFileProvider = { extractorCookieManager.getImportedCookieFileIfPresent() }
         )
     }
 
@@ -307,7 +322,13 @@ class SpeedDownloadApp : Application() {
         repository = DownloadRepository(
             downloadDao = database.downloadDao(),
             appContext = applicationContext,
-            fileExporter = fileExporter
+            fileExporter = fileExporter,
+            domainRuleDao = database.domainRuleDao(),
+            onTaskCompletedObserver = { bytes ->
+                val isWifi = isCurrentlyOnWifi()
+                settingsRepository.recordDownloadCompletedStats(bytes, isWifi = isWifi)
+                com.sdm.speeddownloadmanager.widget.SpeedDownloadWidgetProvider.requestUpdate(applicationContext)
+            }
         )
         downloadEngine = MultiThreadDownloadEngine(
             context = applicationContext,
@@ -370,5 +391,14 @@ class SpeedDownloadApp : Application() {
                 runCatching { ytDlpProcessRunner.shutdownWorker("onTrimMemory($level)") }
             }
         }
+    }
+
+    internal fun isCurrentlyOnWifi(): Boolean {
+        return runCatching {
+            val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+        }.getOrDefault(false)
     }
 }

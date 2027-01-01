@@ -17,10 +17,17 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sdm.speeddownloadmanager.browser.BrowserViewModel
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -101,28 +108,59 @@ class MainActivity : ComponentActivity() {
                 amoledBlack = appSettings.amoledBlack
             ) {
                 val context = LocalContext.current
+                val lifecycleOwner = LocalLifecycleOwner.current
+                val latestNotifyUpdates by rememberUpdatedState(appSettings.notifyUpdates)
+                var hasCompletedInitialPermissionCheck by remember {
+                    mutableStateOf(
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                    )
+                }
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
                 ) { _ ->
-                    // Service gracefully skips notification updates if permission is denied
+                    hasCompletedInitialPermissionCheck = true
                 }
 
                 LaunchedEffect(Unit) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val granted = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.POST_NOTIFICATIONS
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!granted) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
+                    if (!hasCompletedInitialPermissionCheck &&
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    ) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 }
 
-                // Dual-trigger update check (primary foreground passive check + periodic WorkManager sync)
-                // Runs lazily after UI mount — zero work in SpeedDownloadApp.onCreate().
-                LaunchedEffect(appSettings.notifyUpdates) {
-                    settingsViewModel.onMainScreenVisibleSyncAutoUpdates(appSettings.notifyUpdates)
+                // Dual-trigger update check (primary foreground passive check + periodic WorkManager sync).
+                // Waits for the Android 13+ notification permission prompt to finish before running
+                // the initial check so first-launch update alerts never race against GrantPermissionsActivity.
+                LaunchedEffect(appSettings.notifyUpdates, hasCompletedInitialPermissionCheck) {
+                    if (!appSettings.notifyUpdates || hasCompletedInitialPermissionCheck) {
+                        settingsViewModel.onMainScreenVisibleSyncAutoUpdates(appSettings.notifyUpdates)
+                    }
+                }
+
+                // Re-sync on foreground resume so enabling notifications in OS Settings or returning
+                // after the 12h cooldown expires triggers an automatic check without process restart.
+                DisposableEffect(lifecycleOwner) {
+                    var hasSeenInitialResume = false
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_RESUME) {
+                            if (!hasSeenInitialResume) {
+                                hasSeenInitialResume = true
+                                return@LifecycleEventObserver
+                            }
+                            if (hasCompletedInitialPermissionCheck) {
+                                settingsViewModel.onMainScreenVisibleSyncAutoUpdates(latestNotifyUpdates)
+                            }
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
                 }
 
                 MainScreen(

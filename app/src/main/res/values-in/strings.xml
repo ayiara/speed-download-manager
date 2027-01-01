@@ -1361,4 +1361,124 @@
     <string name="dialog_refresh_size_mismatch_body">Ukuran file pada tautan baru berbeda (%2$s dibanding sebelumnya %1$s). Melanjutkan berisiko merusak file. Mulai ulang dari 0%%?</string>
     <string name="dialog_refresh_range_unsupported_body">Server baru tidak mendukung fitur lanjutkan (Range). Mulai ulang unduhan dari 0%%?</string>
     <string name="action_restart_from_zero">Mulai ulang dari 0%</string>
+
+    <!-- v1.5.0 Phase 1: Universal Cookie Sync & Per-Domain Download Rules -->
+    <string name="settings_extractor_cookie_sync_card_title">Sinkronisasi Cookie Browser &amp; cookies.txt</string>
+    <string name="settings_extractor_cookie_sync_title">Sinkronkan cookie Speed Browser ke yt-dlp</string>
+    <string name="settings_extractor_cookie_sync_desc">Kirim sesi login Speed Browser secara otomatis untuk YouTube, X, Facebook, Reddit, Twitch, Vimeo, dan aturan domain kustom.</string>
+    <string name="settings_extractor_cookies_txt_title">File cookies.txt kustom (format Netscape)</string>
+    <string name="settings_extractor_cookies_txt_none">Belum ada cookies.txt yang diimpor</string>
+    <string name="settings_extractor_cookies_txt_active">%1$d cookie dari %2$d domain</string>
+    <string name="settings_extractor_cookies_txt_import">Impor cookies.txt</string>
+    <string name="settings_extractor_cookies_txt_clear">Hapus</string>
+    <string name="msg_cookies_txt_imported">Berhasil mengimpor %1$d cookie (%2$d domain)</string>
+    <string name="msg_cookies_txt_invalid">cookies.txt tidak valid: %1$s</string>
+    <string name="msg_cookies_txt_cleared">cookies.txt terimpor dihapus</string>
+
+    <string name="settings_hub_domain_rules_title">Aturan Per-Domain</string>
+    <string name="settings_hub_domain_rules_empty">Belum ada aturan host</string>
+    <string name="settings_hub_domain_rules_count">%1$d aturan aktif</string>
+    <string name="settings_domain_rules_empty_title">Belum ada aturan per-domain</string>
+    <string name="settings_domain_rules_empty_desc">Atur otomatis jumlah thread, batas kecepatan, header kustom, subfolder, atau cookie Speed Browser untuk host tertentu (mis. youtube.com atau *.pixeldrain.com).</string>
+    <string name="settings_domain_rules_add">Tambah aturan</string>
+    <string name="settings_domain_rules_edit">Edit aturan</string>
+    <string name="settings_domain_rules_host_label">Domain atau wildcard</string>
+    <string name="settings_domain_rules_host_hint">mis. youtube.com atau *.mega.nz</string>
+    <string name="settings_domain_rules_threads_label">Thread (0 = default)</string>
+    <string name="settings_domain_rules_speed_label">Batas kecepatan KB/s (0 = default)</string>
+    <string name="settings_domain_rules_subdir_label">Subfolder kustom (opsional)</string>
+    <string name="settings_domain_rules_headers_label">Header kustom (Key: Value per baris)</string>
+    <string name="settings_domain_rules_use_cookies">Gunakan cookie Speed Browser</string>
+    <string name="settings_domain_rules_summary_default">Pengaturan bawaan</string>
+    <string name="msg_domain_rule_saved">Aturan disimpan untuk %1$s</string>
+    <string name="msg_domain_rule_invalid_host">Masukkan domain yang valid (mis. example.com atau *.example.com)</string>
+    <string name="msg_domain_rule_deleted">Aturan dihapus</string>
+
+    <!-- v1.5.0 Phase 2: Priority Queue & Scheduled Bandwidth Profile -->
+    <string name="priority_label">Prioritas</string>
+    <string name="priority_high">Tinggi</string>
+    <string name="priority_normal">Normal</string>
+    <string name="priority_low">Rendah</string>
+    <string name="task_speed_limit_label">Batas kecepatan tugas</string>
+    <string name="task_speed_limit_inherit">Ikuti global</string>
+    <string name="task_speed_limit_value">%1$d KB/s</string>
+    <string name="settings_scheduled_speed_title">Profil Bandwidth Terjadwal</string>
+    <string name="settings_scheduled_speed_desc">Terapkan batas kecepatan alternatif pada jam tertentu (mis. batasi siang hari, kecepatan penuh malam hari).</string>
+    <string name="settings_scheduled_speed_window">Jadwal aktif: %1$s – %2$s</string>
+    <string name="settings_scheduled_speed_status_active">Batas terjadwal sedang aktif sekarang (%1$s)</string>
+    <string name="settings_scheduled_speed_status_inactive">Di luar jam jadwal — menggunakan batas utama</string>
+    <string name="settings_scheduled_speed_preset_daytime">Siang (08:00–23:00)</string>
+    <string name="settings_scheduled_speed_preset_work">Jam Kerja (09:00–18:00)</string>
+    <string name="settings_scheduled_speed_preset_night">Malam (22:00–06:00)</string>
+    <string name="settings_scheduled_speed_cap_label">Batas kecepatan saat jadwal aktif</string>
+
+    <!-- v1.5.0 Phase 3: In-App Media3 Player, Home Screen Widget & Quick Settings Tile -->
+    <string name="action_preview_in_app">Pratinjau di aplikasi</string>
+    <string name="media_preview_open_external">Buka di aplikasi lain</string>
+    <string name="media_preview_load_error">Tidak dapat memuat pratinjau file media ini.</string>
+    <string name="media_preview_speed_label">%1$sx</string>
+    <string name="media_preview_audio_badge">Pemutar audio</string>
+    <string name="widget_description">Pantau unduhan aktif serta jeda atau lanjutkan langsung dari layar beranda</string>
+    <string name="widget_idle_title">Tidak ada unduhan aktif</string>
+    <string name="widget_idle_subtitle">Ketuk untuk membuka Speed Download Manager</string>
+    <string name="widget_active_header">%1$d aktif • %2$s</string>
+    <string name="widget_paused_summary">%1$d dijeda • %2$d selesai</string>
+    <string name="widget_action_pause_all">Jeda semua</string>
+    <string name="widget_action_resume_all">Lanjutkan</string>
+    <string name="widget_action_open_app">Buka</string>
+    <string name="qs_tile_label">Speed Downloads</string>
+    <string name="qs_tile_subtitle_active">%1$d aktif • %2$s</string>
+    <string name="qs_tile_subtitle_paused">%1$d dijeda</string>
+    <string name="qs_tile_subtitle_idle">Siaga</string>
+
+    <!-- v1.5.0 Phase 4: Bookmark Folders & Smart Clipboard -->
+    <string name="browser_bh_bookmarks_search_hint">Cari markah atau folder…</string>
+    <string name="browser_bookmark_folder_all">Semua</string>
+    <string name="browser_bookmark_folder_unfiled">Tanpa folder</string>
+    <string name="browser_bookmark_move_folder_title">Pindahkan markah ke folder</string>
+    <string name="browser_bookmark_folder_input_label">Nama folder (kosongkan untuk Tanpa folder)</string>
+    <string name="browser_bookmark_folder_updated">Folder markah diperbarui</string>
+    <string name="cd_move_bookmark_folder">Pindahkan markah ke folder</string>
+
+    <!-- v1.5.0 Phase 5: Duplicate Guard, Storage Breakdown, Analytics & Queue Export/Import -->
+    <string name="dialog_duplicate_title">Unduhan duplikat terdeteksi</string>
+    <string name="dialog_duplicate_body_url">URL ini sudah ada sebagai \"%1$s\" (%2$s). Apa yang ingin Anda lakukan?</string>
+    <string name="dialog_duplicate_body_filename">Unduhan bernama \"%1$s\" sudah ada (%2$s). Apa yang ingin Anda lakukan?</string>
+    <string name="action_duplicate_open_existing">Buka file lama</string>
+    <string name="action_duplicate_resume_existing">Lanjutkan lama</string>
+    <string name="action_duplicate_download_copy">Unduh sebagai salinan</string>
+    <string name="action_duplicate_replace">Timpa</string>
+
+    <string name="settings_storage_breakdown_title">Rincian Penyimpanan</string>
+    <string name="settings_storage_completed_files">Unduhan selesai</string>
+    <string name="settings_storage_active_temp">File sementara aktif (dilindungi)</string>
+    <string name="settings_storage_orphan_temp">File sementara yatim (orphan)</string>
+    <string name="settings_storage_browser_cache">Cache browser</string>
+    <string name="settings_storage_extractor_cache">Cache ekstraktor</string>
+
+    <string name="settings_stats_title">Statistik Unduhan</string>
+    <string name="settings_stats_total_data">Total diunduh</string>
+    <string name="settings_stats_completed_count">File selesai</string>
+    <string name="settings_stats_wifi_vs_mobile">Wi-Fi: %1$s • Seluler: %2$s</string>
+    <string name="settings_stats_reset">Reset statistik</string>
+    <string name="msg_stats_reset">Statistik unduhan direset</string>
+
+    <string name="settings_queue_io_title">Ekspor / Impor Antrean Unduhan</string>
+    <string name="settings_queue_io_desc">Ekspor daftar unduhan ke JSON atau impor tautan dari file antrean tersimpan (.json atau .txt).</string>
+    <string name="settings_queue_export_button">Ekspor antrean</string>
+    <string name="settings_queue_import_button">Impor antrean</string>
+    <string name="msg_queue_exported">%1$d unduhan berhasil diekspor</string>
+    <string name="msg_queue_export_empty">Tidak ada unduhan untuk diekspor</string>
+    <string name="msg_queue_imported">%1$d unduhan ditambahkan ke antrean</string>
+    <string name="msg_queue_import_empty">Tidak ada URL valid ditemukan di dalam file</string>
+
+    <!-- v1.5.0 Extended In-App Preview: PDF, Text & Local ZIP -->
+    <string name="media_preview_pdf_page">Halaman %1$d dari %2$d</string>
+    <string name="media_preview_pdf_prev">Halaman sebelumnya</string>
+    <string name="media_preview_pdf_next">Halaman berikutnya</string>
+    <string name="media_preview_text_truncated">Menampilkan %1$s pertama — buka di aplikasi lain untuk file penuh</string>
+    <string name="media_preview_text_copied">Teks disalin ke papan klip</string>
+    <string name="media_preview_zip_summary">%1$d item • %2$s tanpa kompresi</string>
+    <string name="media_preview_zip_empty">Arsip ZIP ini kosong.</string>
+    <string name="media_preview_zip_truncated">Menampilkan %1$d entri pertama</string>
 </resources>

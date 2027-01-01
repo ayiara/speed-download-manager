@@ -79,7 +79,10 @@ class YtDlpExtractor(
     private val tikTokPhotoHtmlFetcher: TikTokPhotoHtmlFetcher = defaultTikTokPhotoHtmlFetcher(),
     private val socialShortLinkResolver: SocialShortLinkResolver = defaultSocialShortLinkResolver(),
     private val socialPhotoPageFetcher: SocialPhotoPageFetcher = defaultSocialPhotoPageFetcher(),
-    private val extractInfoJsonOverride: (suspend (YtDlpExtractOptions) -> Result<YtDlpWorkerExtractResult>)? = null
+    private val extractInfoJsonOverride: (suspend (YtDlpExtractOptions) -> Result<YtDlpWorkerExtractResult>)? = null,
+    private val enableUniversalBrowserCookies: () -> Boolean = { false },
+    private val customCookieSyncHostPredicate: (String) -> Boolean = { false },
+    private val importedCookieFileProvider: () -> File? = { null }
 ) : MediaPageExtractor {
 
     /**
@@ -798,9 +801,62 @@ class YtDlpExtractor(
      * never auto-opens a WebView behind the user's back — the lookup simply degrades gracefully.
      */
     internal fun YtDlpExtractOptions.withPlatformCookies(url: String): YtDlpExtractOptions {
+        if (cookieFile != null) return this
+        // 1. User-imported Netscape cookies.txt takes precedence when present (copied ephemerally
+        //    so the caller's finally block never deletes the persisted user_cookies.txt).
+        val imported = runCatching { importedCookieFileProvider() }.getOrNull()
+        if (imported != null && imported.exists() && imported.length() > 0L) {
+            val ephemeralCopy = copyImportedCookieToEphemeral(imported)
+            if (ephemeralCopy != null) {
+                AppLog.d(TAG, "Seeding lookup with imported cookies.txt copy (file=${ephemeralCopy.name})")
+                return copy(cookieFile = ephemeralCopy)
+            }
+        }
+        // 2. Built-in TikTok & Instagram session handoff (always enabled for anti-bot stability).
         if (isTikTokHost(url)) return withTikTokCookies(url)
         if (isInstagramHost(url)) return withInstagramCookies(url)
+        // 3. Universal Speed Browser cookie sync (opt-in global toggle or per-domain rule).
+        val shouldSyncUniversal =
+            (enableUniversalBrowserCookies() && ExtractorCookieManager.isUniversalSyncPlatform(url)) ||
+                runCatching { customCookieSyncHostPredicate(url) }.getOrDefault(false)
+        if (shouldSyncUniversal) {
+            return withUniversalBrowserCookies(url)
+        }
         return this
+    }
+
+    internal fun YtDlpExtractOptions.withUniversalBrowserCookies(url: String): YtDlpExtractOptions {
+        val rawCookie = ExtractorCookieManager.collectBrowserCookiesForUrl(url, cookieReader)
+        if (rawCookie.isEmpty()) return this
+        val uniqueFileName = "browser_cookies_${UUID.randomUUID()}.txt"
+        val cookieOriginUrl = ExtractorCookieManager.canonicalCookieOrigin(url)
+        val cookieFile = writeNetscapeCookieFile(
+            baseDir = cookieCacheDir,
+            url = cookieOriginUrl,
+            rawCookie = rawCookie,
+            fileName = uniqueFileName
+        ) ?: return this
+        AppLog.d(TAG, "Seeding lookup with Speed Browser cookies (origin=$cookieOriginUrl, file=${cookieFile.name})")
+        return copy(cookieFile = cookieFile)
+    }
+
+    private fun copyImportedCookieToEphemeral(source: File): File? {
+        val baseDir = cookieCacheDir ?: return null
+        var temp: File? = null
+        return runCatching {
+            val dir = File(baseDir, COOKIE_CACHE_SUBDIR).apply { if (!exists()) mkdirs() }
+            val ephemeral = File(dir, "imported_cookies_${UUID.randomUUID()}.txt")
+            temp = ephemeral
+            source.copyTo(ephemeral, overwrite = true)
+            ephemeral.setReadable(false, false)
+            ephemeral.setReadable(true, true)
+            ephemeral.setWritable(false, false)
+            ephemeral.setWritable(true, true)
+            ephemeral
+        }.onFailure { err ->
+            temp?.let { file -> runCatching { file.delete() } }
+            AppLog.w(TAG, "Failed creating ephemeral copy of imported cookies.txt", err)
+        }.getOrNull()
     }
 
     internal fun YtDlpExtractOptions.withInstagramCookies(url: String): YtDlpExtractOptions {

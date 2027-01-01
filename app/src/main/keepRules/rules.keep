@@ -41,6 +41,12 @@
 -keep class com.sdm.speeddownloadmanager.service.DownloadActionReceiver {
     <init>();
 }
+-keep class com.sdm.speeddownloadmanager.widget.SpeedDownloadWidgetProvider {
+    <init>();
+}
+-keep class com.sdm.speeddownloadmanager.service.DownloadQuickSettingsTileService {
+    <init>();
+}
 -keep class * implements androidx.startup.Initializer {
     <init>();
 }

@@ -21,7 +21,7 @@ interface DownloadDao {
     @Query("SELECT * FROM download_tasks WHERE id = :taskId LIMIT 1")
     suspend fun getTaskById(taskId: Long): DownloadTaskEntity?
 
-    @Query("SELECT * FROM download_tasks WHERE status IN (:statuses) ORDER BY createdAt ASC, id ASC")
+    @Query("SELECT * FROM download_tasks WHERE status IN (:statuses) ORDER BY priority DESC, queueOrder ASC, createdAt ASC, id ASC")
     suspend fun getTasksByStatuses(statuses: List<DownloadStatus>): List<DownloadTaskEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -498,4 +498,47 @@ interface DownloadDao {
         mimeType: String,
         updatedAt: Long = System.currentTimeMillis()
     )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET priority = :priority,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskPriority(
+        taskId: Long,
+        priority: Int,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE download_tasks
+        SET speedLimitKbps = :speedLimitKbps,
+            updatedAt = :updatedAt
+        WHERE id = :taskId
+        """
+    )
+    suspend fun updateTaskSpeedLimit(
+        taskId: Long,
+        speedLimitKbps: Int,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        SELECT * FROM download_tasks
+        WHERE (url = :url OR (:fileName != '' AND LOWER(fileName) = LOWER(:fileName)))
+          AND status != :canceledStatus
+        ORDER BY updatedAt DESC
+        LIMIT 5
+        """
+    )
+    suspend fun findPotentialDuplicates(
+        url: String,
+        fileName: String,
+        canceledStatus: DownloadStatus = DownloadStatus.CANCELLED
+    ): List<DownloadTaskEntity>
 }

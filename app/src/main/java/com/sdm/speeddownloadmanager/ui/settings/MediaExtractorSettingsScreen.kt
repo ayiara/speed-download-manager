@@ -23,6 +23,11 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.VerifiedUser
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -30,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,9 +75,19 @@ fun MediaExtractorSettingsScreen(
     onNavigateBack: () -> Unit,
     onInstallOrUpdateClick: () -> Unit,
     onUninstallClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUniversalCookieSyncChange: (Boolean) -> Unit = {},
+    onImportCookiesTxt: (Uri) -> Unit = {},
+    onClearCookiesTxt: () -> Unit = {}
 ) {
     var activeHighlight by remember { mutableStateOf(highlightKey) }
+    val cookieFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportCookiesTxt(uri)
+        }
+    }
 
     LaunchedEffect(highlightKey) {
         if (highlightKey != null) {
@@ -102,6 +118,110 @@ fun MediaExtractorSettingsScreen(
                     onInstallOrUpdateClick = onInstallOrUpdateClick,
                     onUninstallClick = onUninstallClick
                 )
+            }
+
+            item(key = SettingsHighlightKeys.BROWSER_COOKIE_SYNC) {
+                SettingsGroupCard(
+                    isHighlighted = activeHighlight == SettingsHighlightKeys.BROWSER_COOKIE_SYNC,
+                    contentPadding = PaddingValues(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Cookie,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_extractor_cookie_sync_card_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_extractor_cookie_sync_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_extractor_cookie_sync_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uiState.settings.universalBrowserCookieSync,
+                                onCheckedChange = onUniversalCookieSyncChange
+                            )
+                        }
+
+                        SettingsGroupDivider()
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_extractor_cookies_txt_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (uiState.importedCookieStatus.hasImportedFile) {
+                                    stringResource(
+                                        R.string.settings_extractor_cookies_txt_active,
+                                        uiState.importedCookieStatus.cookieCount,
+                                        uiState.importedCookieStatus.domainCount
+                                    )
+                                } else {
+                                    stringResource(R.string.settings_extractor_cookies_txt_none)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { cookieFilePicker.launch(arrayOf("text/plain", "*/*")) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.UploadFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(text = stringResource(R.string.settings_extractor_cookies_txt_import))
+                                }
+                                if (uiState.importedCookieStatus.hasImportedFile) {
+                                    OutlinedButton(onClick = onClearCookiesTxt) {
+                                        Text(text = stringResource(R.string.settings_extractor_cookies_txt_clear))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

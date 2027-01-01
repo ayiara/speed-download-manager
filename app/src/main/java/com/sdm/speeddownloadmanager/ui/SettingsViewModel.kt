@@ -15,6 +15,7 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.SpeedDownloadApp
 import com.sdm.speeddownloadmanager.browser.AdBlocker
 import com.sdm.speeddownloadmanager.browser.adblock.SubscriptionOperationResult
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -25,17 +26,23 @@ import com.sdm.speeddownloadmanager.data.settings.ProxyType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ProxyOkHttpFactory
 import com.sdm.speeddownloadmanager.engine.ProxyTestResult
+import com.sdm.speeddownloadmanager.engine.extractor.ImportedCookieStatus
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.util.ApkInstallResult
 import com.sdm.speeddownloadmanager.util.ApkInstaller
 import com.sdm.speeddownloadmanager.util.AppLog
 import com.sdm.speeddownloadmanager.util.AutoUpdateCheckCoordinator
+import com.sdm.speeddownloadmanager.util.AutoUpdatePolicy
 import com.sdm.speeddownloadmanager.util.AutoUpdateRunOutcome
 import com.sdm.speeddownloadmanager.util.BackupManager
 import com.sdm.speeddownloadmanager.util.BackupParseResult
 import com.sdm.speeddownloadmanager.util.BackupPayload
 import com.sdm.speeddownloadmanager.util.BackupSettings
+import com.sdm.speeddownloadmanager.util.DownloadAnalyticsSnapshot
+import com.sdm.speeddownloadmanager.util.DownloadStatsCalculator
 import com.sdm.speeddownloadmanager.util.LocaleHelper
+import com.sdm.speeddownloadmanager.util.QueueExportImportManager
+import com.sdm.speeddownloadmanager.util.StorageBreakdown
 import com.sdm.speeddownloadmanager.util.UpdateCheckResult
 import com.sdm.speeddownloadmanager.util.UpdateChecker
 import com.sdm.speeddownloadmanager.util.UpdateNotificationHelper
@@ -58,6 +65,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -133,7 +141,11 @@ data class SettingsUiState(
     val subscribedBlockedDomainCount: Int = 0,
     val subscribedAllowedDomainCount: Int = 0,
     val ytDlpInstallState: YtDlpInstallState = YtDlpInstallState.NotInstalled,
-    val isExtractorAbiSupported: Boolean = true
+    val isExtractorAbiSupported: Boolean = true,
+    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus(),
+    val domainRules: List<DomainRuleEntity> = emptyList(),
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val downloadAnalytics: DownloadAnalyticsSnapshot = DownloadAnalyticsSnapshot()
 )
 
 private data class SettingsDeviceState(
@@ -154,7 +166,10 @@ private data class SettingsDeviceState(
     val adBlockCustomAllowedCount: Int = 0,
     val isFilterListsSyncing: Boolean = false,
     val subscribedBlockedDomainCount: Int = 0,
-    val subscribedAllowedDomainCount: Int = 0
+    val subscribedAllowedDomainCount: Int = 0,
+    val importedCookieStatus: ImportedCookieStatus = ImportedCookieStatus(),
+    val storageBreakdown: StorageBreakdown = StorageBreakdown(),
+    val downloadAnalytics: DownloadAnalyticsSnapshot = DownloadAnalyticsSnapshot()
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -167,6 +182,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     internal var updateScheduleController: UpdateScheduleController =
         WorkManagerUpdateScheduleController(app.applicationContext)
     @androidx.annotation.VisibleForTesting
+    internal var canPostUpdateNotification: () -> Boolean = {
+        UpdateNotificationHelper.hasNotificationPermission(app.applicationContext)
+    }
+    @androidx.annotation.VisibleForTesting
+    internal var ensureUpdateNotificationChannel: () -> Unit = {
+        UpdateNotificationHelper.ensureAppUpdatesChannel(app.applicationContext)
+    }
+    @androidx.annotation.VisibleForTesting
     internal var postUpdateNotification: (UpdateCheckResult.UpdateAvailable) -> Boolean = { update ->
         UpdateNotificationHelper.showUpdateAvailableNotification(app.applicationContext, update)
     }
@@ -177,6 +200,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val pendingOpenAboutEvent: StateFlow<Long?> = _pendingOpenAboutEvent.asStateFlow()
     @Volatile
     private var lastAutoDiscoveredUpdate: UpdateCheckResult.UpdateAvailable? = null
+    private val autoUpdateSyncMutex = Mutex()
     private var updateDownloadJob: Job? = null
     private var proxyTestJob: Job? = null
 
@@ -187,6 +211,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             readNotifyUpdates = { settingsRepository.readCurrentSettings().notifyUpdates },
             readLastAutoUpdateCheckMs = { settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs },
             readLastNotifiedVersion = { settingsRepository.readCurrentSettings().lastNotifiedVersion },
+            canPostNotifications = { canPostUpdateNotification() },
             persistCheckTimestamps = { ts ->
                 settingsRepository.setLastAutoUpdateCheckMs(ts)
                 settingsRepository.setLastUpdateCheckMs(ts)
@@ -206,8 +231,9 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val uiState: StateFlow<SettingsUiState> = combine(
         settingsRepository.settingsFlow,
         deviceState,
-        app.ytDlpInstaller.state
-    ) { settings, device, ytDlpState ->
+        app.ytDlpInstaller.state,
+        app.repository.observeDomainRules()
+    ) { settings, device, ytDlpState, rules ->
         SettingsUiState(
             settings = settings,
             storageInfo = device.storageInfo,
@@ -229,7 +255,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             subscribedBlockedDomainCount = device.subscribedBlockedDomainCount,
             subscribedAllowedDomainCount = device.subscribedAllowedDomainCount,
             ytDlpInstallState = ytDlpState,
-            isExtractorAbiSupported = isExtractorAbiSupported
+            isExtractorAbiSupported = isExtractorAbiSupported,
+            importedCookieStatus = device.importedCookieStatus,
+            domainRules = rules,
+            storageBreakdown = device.storageBreakdown,
+            downloadAnalytics = device.downloadAnalytics
         )
     }.stateIn(
         scope = viewModelScope,
@@ -265,6 +295,12 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val storage = readInternalStorageInfo()
             val ignoringBattery = checkIgnoringBatteryOptimizations()
             val cacheBytes = estimateCleanableCacheBytes()
+            val breakdown = computeStorageBreakdown()
+            val allTasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+            val analytics = DownloadStatsCalculator.computeAnalytics(
+                settings = settingsRepository.readCurrentSettings(),
+                tasks = allTasks
+            )
             val customBlocked = AdBlocker.customBlockedDomainCount()
             val customAllowed = AdBlocker.customExceptionDomainCount()
             val subscribedBlocked = AdBlocker.subscribedBlockedDomainCount()
@@ -273,6 +309,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 it.copy(
                     storageInfo = storage,
                     estimatedCacheBytes = cacheBytes,
+                    storageBreakdown = breakdown,
+                    downloadAnalytics = analytics,
                     isIgnoringBatteryOptimizations = ignoringBattery,
                     adBlockCustomBlockedCount = customBlocked,
                     adBlockCustomAllowedCount = customAllowed,
@@ -693,37 +731,76 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setNotifyUpdates(enabled: Boolean) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             settingsRepository.setNotifyUpdates(enabled)
+            if (enabled) {
+                runCatching { ensureUpdateNotificationChannel() }
+            }
             updateScheduleController.syncSchedule(enabled)
         }
     }
 
     /**
-     * Dual-trigger entry point invoked from MainActivity when the main UI is mounted:
-     * 1. Syncs periodic 24h WorkManager backup schedule according to [notifyUpdates].
-     * 2. If enabled and the 12h cooldown has elapsed, performs one lightweight passive GitHub
-     *    Releases check on Dispatchers.IO so devices with strict OEM battery savers (e.g. XOS)
-     *    still reliably notify users of new releases.
+     * Dual-trigger entry point invoked from MainActivity when the main UI is mounted/resumed:
+     * 1. Reads persisted [AppSettings.notifyUpdates] from DataStore so cold start never briefly
+     *    schedules work against an unloaded default.
+     * 2. Ensures the App Updates notification channel exists and syncs the 24h WorkManager backup.
+     * 3. If notification permission is granted and the 12h cooldown has elapsed, performs one
+     *    lightweight passive GitHub Releases check on Dispatchers.IO (or flushes an already
+     *    discovered update whose notification was previously suppressed).
      */
     fun onMainScreenVisibleSyncAutoUpdates(notifyUpdates: Boolean) {
-        updateScheduleController.syncSchedule(notifyUpdates)
-        if (!notifyUpdates) return
         viewModelScope.launch(Dispatchers.IO) {
-            runSuspendCatching {
-                when (val outcome = autoUpdateCoordinator.runCheck(enforceCooldown = true)) {
-                    is AutoUpdateRunOutcome.Notified -> {
-                        lastAutoDiscoveredUpdate = outcome.update
+            if (!autoUpdateSyncMutex.tryLock()) return@launch
+            try {
+                runSuspendCatching {
+                    val settings = settingsRepository.readCurrentSettings()
+                    val effectiveNotify = notifyUpdates && settings.notifyUpdates
+                    updateScheduleController.syncSchedule(effectiveNotify)
+                    if (!effectiveNotify) return@runSuspendCatching
+
+                    runCatching { ensureUpdateNotificationChannel() }
+
+                    val pending = lastAutoDiscoveredUpdate
+                    if (pending != null && canPostUpdateNotification()) {
+                        if (AutoUpdatePolicy.shouldNotifyVersion(
+                                remoteVersion = pending.latestVersion,
+                                currentVersion = BuildConfig.VERSION_NAME,
+                                lastNotifiedVersion = settings.lastNotifiedVersion
+                            ) && postUpdateNotification(pending)
+                        ) {
+                            val nowMs = System.currentTimeMillis()
+                            settingsRepository.setLastAutoUpdateCheckMs(nowMs)
+                            settingsRepository.setLastUpdateCheckMs(nowMs)
+                            settingsRepository.setLastNotifiedVersion(pending.latestVersion)
+                            return@runSuspendCatching
+                        }
                     }
-                    is AutoUpdateRunOutcome.NotificationSuppressed -> {
-                        lastAutoDiscoveredUpdate = outcome.update
+
+                    when (val outcome = autoUpdateCoordinator.runCheck(enforceCooldown = true)) {
+                        is AutoUpdateRunOutcome.Notified -> {
+                            lastAutoDiscoveredUpdate = outcome.update
+                        }
+                        is AutoUpdateRunOutcome.NotificationSuppressed -> {
+                            lastAutoDiscoveredUpdate = outcome.update
+                        }
+                        else -> Unit
                     }
-                    else -> Unit
+                }.onFailure { err ->
+                    AppLog.w(TAG, "Passive foreground update check failed", err)
                 }
-            }.onFailure { err ->
-                AppLog.w(TAG, "Passive foreground update check failed", err)
+            } finally {
+                autoUpdateSyncMutex.unlock()
             }
         }
+    }
+
+    /**
+     * Invoked immediately when POST_NOTIFICATIONS is newly granted by the user so any pending
+     * auto-update check or previously suppressed notification is delivered without waiting 12h.
+     */
+    fun onNotificationPermissionGranted() {
+        onMainScreenVisibleSyncAutoUpdates(notifyUpdates = true)
     }
 
     fun openAboutFromUpdateNotification() {
@@ -1393,6 +1470,276 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             val pm = app.getSystemService(PowerManager::class.java)
             pm?.isIgnoringBatteryOptimizations(app.packageName) ?: false
         }.getOrDefault(false)
+    }
+
+    fun setUniversalBrowserCookieSync(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.setUniversalBrowserCookieSync(enabled)
+        }
+    }
+
+    fun setScheduledSpeedProfile(
+        enabled: Boolean,
+        limitKBps: Int,
+        startMinute: Int,
+        endMinute: Int
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.setScheduledSpeedProfile(
+                enabled = enabled,
+                limitKBps = limitKBps,
+                startMinute = startMinute,
+                endMinute = endMinute
+            )
+        }
+    }
+
+    fun refreshImportedCookieStatus() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val status = app.extractorCookieManager.getImportedStatus()
+            deviceState.update { it.copy(importedCookieStatus = status) }
+        }
+    }
+
+    fun importCookiesTxt(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > com.sdm.speeddownloadmanager.engine.extractor.ExtractorCookieManager.MAX_IMPORT_BYTES) {
+                            throw IllegalArgumentException("File exceeds 2 MB limit")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toString(StandardCharsets.UTF_8.name())
+                }.orEmpty()
+            }.getOrElse { err ->
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_cookies_txt_invalid, err.message ?: "Read failed"))
+                }
+                return@launch
+            }
+            val result = app.extractorCookieManager.importNetscapeCookies(raw)
+            val updatedStatus = app.extractorCookieManager.getImportedStatus()
+            deviceState.update { it.copy(importedCookieStatus = updatedStatus) }
+            withContext(Dispatchers.Main) {
+                if (result.isValid) {
+                    onMessage(
+                        app.getString(
+                            R.string.msg_cookies_txt_imported,
+                            result.cookieCount,
+                            result.domainCount
+                        )
+                    )
+                } else {
+                    onMessage(
+                        app.getString(
+                            R.string.msg_cookies_txt_invalid,
+                            result.errorReason ?: "Invalid format"
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun clearImportedCookies(onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.extractorCookieManager.clearImportedCookies()
+            deviceState.update { it.copy(importedCookieStatus = ImportedCookieStatus()) }
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_cookies_txt_cleared))
+            }
+        }
+    }
+
+    fun saveDomainRule(rule: DomainRuleEntity, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val normalized = com.sdm.speeddownloadmanager.util.DomainRuleMatcher.normalizePattern(rule.hostPattern)
+            if (normalized == null) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_domain_rule_invalid_host))
+                }
+                return@launch
+            }
+            runSuspendCatching {
+                app.repository.upsertDomainRule(rule.copy(hostPattern = normalized))
+            }.onSuccess {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_domain_rule_saved, normalized))
+                }
+            }.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    onMessage(err.message ?: app.getString(R.string.msg_domain_rule_invalid_host))
+                }
+            }
+        }
+    }
+
+    fun setDomainRuleEnabled(ruleId: Long, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.repository.setDomainRuleEnabled(ruleId, enabled)
+        }
+    }
+
+    fun deleteDomainRule(ruleId: Long, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.repository.deleteDomainRule(ruleId)
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_domain_rule_deleted))
+            }
+        }
+    }
+
+    fun resetDownloadStats(onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsRepository.resetDownloadStats()
+            refreshSystemInfo()
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_stats_reset))
+            }
+        }
+    }
+
+    fun exportDownloadQueueToUri(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val tasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+            val exportable = tasks.filter { com.sdm.speeddownloadmanager.ui.FormatUtils.isValidHttpUrl(it.url) }
+            if (exportable.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_queue_export_empty))
+                }
+                return@launch
+            }
+            val payload = QueueExportImportManager.exportToJson(
+                tasks = exportable,
+                appVersion = BuildConfig.VERSION_NAME
+            )
+            val result = runSuspendCatching {
+                app.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(StandardCharsets.UTF_8))
+                    out.flush()
+                } ?: throw IllegalStateException("Cannot open output stream")
+            }
+            withContext(Dispatchers.Main) {
+                result.fold(
+                    onSuccess = {
+                        onMessage(app.getString(R.string.msg_queue_exported, exportable.size))
+                    },
+                    onFailure = { err ->
+                        onMessage(err.message ?: app.getString(R.string.settings_backup_picker_error))
+                    }
+                )
+            }
+        }
+    }
+
+    fun importDownloadQueueFromUri(uri: Uri, onMessage: (String) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                app.contentResolver.openInputStream(uri)?.use { input ->
+                    val buffer = ByteArrayOutputStream()
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_BACKUP_FILE_BYTES) {
+                            throw IllegalArgumentException("Queue file too large")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toString(StandardCharsets.UTF_8.name())
+                }.orEmpty()
+            }.getOrDefault("")
+            val parsed = QueueExportImportManager.importFromTextOrJson(raw)
+            if (parsed.entries.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onMessage(app.getString(R.string.msg_queue_import_empty))
+                }
+                return@launch
+            }
+            val defaultThreads = settingsRepository.readCurrentSettings().defaultThreadCount
+            var inserted = 0
+            for (entry in parsed.entries) {
+                runCatching {
+                    app.repository.createTask(
+                        url = entry.url,
+                        customFileName = entry.fileName.takeIf { it.isNotBlank() },
+                        threadCount = defaultThreads,
+                        targetSubdir = entry.targetSubdir.takeIf { it.isNotBlank() },
+                        groupTitle = entry.groupTitle.takeIf { it.isNotBlank() },
+                        priority = entry.priority,
+                        speedLimitKbps = entry.speedLimitKbps
+                    )
+                    inserted++
+                }
+            }
+            if (inserted > 0) {
+                com.sdm.speeddownloadmanager.service.DownloadForegroundService.dispatchQueue(app)
+            }
+            refreshSystemInfo()
+            withContext(Dispatchers.Main) {
+                onMessage(app.getString(R.string.msg_queue_imported, inserted))
+            }
+        }
+    }
+
+    private suspend fun computeStorageBreakdown(): StorageBreakdown {
+        val allTasks = runCatching { app.repository.getAllTasks() }.getOrDefault(emptyList())
+        val completedBytes = allTasks
+            .filter { it.status == com.sdm.speeddownloadmanager.engine.DownloadStatus.COMPLETED }
+            .sumOf { maxOf(it.totalBytes.coerceAtLeast(0L), it.downloadedBytes.coerceAtLeast(0L)) }
+
+        val activeTaskIds = allTasks
+            .filter { it.status != com.sdm.speeddownloadmanager.engine.DownloadStatus.COMPLETED }
+            .mapTo(HashSet()) { it.id }
+
+        var activeTempBytes = 0L
+        var orphanTempBytes = 0L
+        val tempDir = app.fileExporter.getTempDownloadsDir(app)
+        if (tempDir.exists() && tempDir.isDirectory) {
+            tempDir.listFiles()?.forEach { entry ->
+                val size = calculateRecursiveSize(entry)
+                val ownerId = extractTaskIdFromStagingEntry(entry.name)
+                    ?: HLS_DIR_REGEX.matchEntire(entry.name)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                if (ownerId != null && ownerId in activeTaskIds) {
+                    activeTempBytes += size
+                } else {
+                    orphanTempBytes += size
+                }
+            }
+        }
+
+        val browserCacheBytes = run {
+            val cacheRoot = app.cacheDir
+            if (cacheRoot == null) {
+                0L
+            } else {
+                listOf(
+                    File(cacheRoot, "WebView"),
+                    File(cacheRoot, "org.chromium.android_webview"),
+                    File(cacheRoot, "http_cache")
+                ).sumOf { dir -> if (dir.exists()) calculateRecursiveSize(dir) else 0L }
+            }
+        }
+        val extractorCacheDir = File(app.cacheDir, com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor.COOKIE_CACHE_SUBDIR)
+        val extractorCacheBytes = if (extractorCacheDir.exists()) calculateRecursiveSize(extractorCacheDir) else 0L
+
+        return StorageBreakdown(
+            completedDownloadsBytes = completedBytes,
+            activePartialTempBytes = activeTempBytes,
+            orphanTempBytes = orphanTempBytes,
+            browserCacheBytes = browserCacheBytes,
+            extractorCacheBytes = extractorCacheBytes
+        )
     }
 
     companion object {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,16 +40,20 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Speed
@@ -134,6 +139,9 @@ fun DownloadDetailSheet(
     onScheduleClick: ((Long) -> Unit)? = null,
     onCancelScheduleClick: ((Long) -> Unit)? = null,
     onStartScheduledNowClick: ((Long) -> Unit)? = null,
+    onPriorityChange: ((Long, Int) -> Unit)? = null,
+    onTaskSpeedLimitChange: ((Long, Int) -> Unit)? = null,
+    onPreviewMediaClick: ((DownloadItemUiModel) -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState()
 ) {
     // Keep sheetState and ModalBottomSheet isolated from high-frequency telemetry ticks:
@@ -166,7 +174,10 @@ fun DownloadDetailSheet(
                 onSmartReAuthClick = onSmartReAuthClick,
                 onScheduleClick = onScheduleClick,
                 onCancelScheduleClick = onCancelScheduleClick,
-                onStartScheduledNowClick = onStartScheduledNowClick
+                onStartScheduledNowClick = onStartScheduledNowClick,
+                onPriorityChange = onPriorityChange,
+                onTaskSpeedLimitChange = onTaskSpeedLimitChange,
+                onPreviewMediaClick = onPreviewMediaClick
             )
         }
     }
@@ -183,7 +194,10 @@ private fun DownloadDetailSheetContent(
     onSmartReAuthClick: ((Long) -> Unit)?,
     onScheduleClick: ((Long) -> Unit)? = null,
     onCancelScheduleClick: ((Long) -> Unit)? = null,
-    onStartScheduledNowClick: ((Long) -> Unit)? = null
+    onStartScheduledNowClick: ((Long) -> Unit)? = null,
+    onPriorityChange: ((Long, Int) -> Unit)? = null,
+    onTaskSpeedLimitChange: ((Long, Int) -> Unit)? = null,
+    onPreviewMediaClick: ((DownloadItemUiModel) -> Unit)? = null
 ) {
     val item = itemProvider()
     if (item == null) {
@@ -291,6 +305,131 @@ private fun DownloadDetailSheetContent(
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+
+    if (item.status != DownloadStatus.COMPLETED && (onPriorityChange != null || onTaskSpeedLimitChange != null)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (onPriorityChange != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = stringResource(R.string.priority_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val priorityOptions = listOf(
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.HIGH to R.string.priority_high,
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.NORMAL to R.string.priority_normal,
+                                com.sdm.speeddownloadmanager.engine.DownloadPriority.LOW to R.string.priority_low
+                            )
+                            priorityOptions.forEach { (value, labelRes) ->
+                                val selected = com.sdm.speeddownloadmanager.engine.DownloadPriority.normalize(item.priority) == value
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onPriorityChange(item.id, value) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ) {
+                                    Text(
+                                        text = stringResource(labelRes),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (onPriorityChange != null && onTaskSpeedLimitChange != null) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                }
+                if (onTaskSpeedLimitChange != null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.task_speed_limit_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val speedOptions = listOf(0, 512, 1024, 2048)
+                            speedOptions.forEach { cap ->
+                                val selected = item.speedLimitKbps == cap
+                                val label = if (cap == 0) {
+                                    stringResource(R.string.task_speed_limit_inherit)
+                                } else {
+                                    stringResource(R.string.task_speed_limit_value, cap)
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onTaskSpeedLimitChange(item.id, cap) },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1047,6 +1186,38 @@ private fun DownloadDetailSheetContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
+                val previewKind = remember(item.fileName, item.mimeType) {
+                    InAppMediaPreviewSupport.classifyPreviewKind(item.fileName, item.mimeType)
+                }
+                if (previewKind != MediaPreviewKind.NONE && onPreviewMediaClick != null) {
+                    val previewIcon = when (previewKind) {
+                        MediaPreviewKind.VIDEO -> Icons.Rounded.Movie
+                        MediaPreviewKind.AUDIO -> Icons.Rounded.MusicNote
+                        MediaPreviewKind.IMAGE -> Icons.Rounded.Image
+                        MediaPreviewKind.PDF -> Icons.Rounded.PictureAsPdf
+                        MediaPreviewKind.TEXT -> Icons.Rounded.Description
+                        MediaPreviewKind.ZIP -> Icons.Rounded.FolderZip
+                        MediaPreviewKind.NONE -> Icons.Rounded.Movie
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onPreviewMediaClick(item)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = previewIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.action_preview_in_app))
+                    }
+                }
                 Button(
                     onClick = {
                         onDismiss()

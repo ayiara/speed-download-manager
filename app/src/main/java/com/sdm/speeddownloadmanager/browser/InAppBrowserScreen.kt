@@ -1679,7 +1679,8 @@ fun InAppBrowserScreen(
             onDeleteBookmark = viewModel::deleteBookmark,
             onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
             onClearHistory = viewModel::clearAllHistory,
-            onDismiss = viewModel::closeBookmarkHistorySheet
+            onDismiss = viewModel::closeBookmarkHistorySheet,
+            onUpdateBookmarkFolder = viewModel::updateBookmarkFolder
         )
     }
 }

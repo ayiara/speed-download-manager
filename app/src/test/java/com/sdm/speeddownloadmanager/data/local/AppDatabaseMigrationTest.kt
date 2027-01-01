@@ -148,7 +148,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_7_8,
                 AppDatabase.MIGRATION_8_9,
                 AppDatabase.MIGRATION_9_10,
-                AppDatabase.MIGRATION_10_11
+                AppDatabase.MIGRATION_10_11,
+                AppDatabase.MIGRATION_11_12
             )
             .allowMainThreadQueries()
             .build()
@@ -306,7 +307,8 @@ class AppDatabaseMigrationTest {
                 .addMigrations(
                     AppDatabase.MIGRATION_8_9,
                     AppDatabase.MIGRATION_9_10,
-                    AppDatabase.MIGRATION_10_11
+                    AppDatabase.MIGRATION_10_11,
+                    AppDatabase.MIGRATION_11_12
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -395,7 +397,7 @@ class AppDatabaseMigrationTest {
             v10Helper.close()
 
             val db = Room.databaseBuilder(context, AppDatabase::class.java, v10DbName)
-                .addMigrations(AppDatabase.MIGRATION_10_11)
+                .addMigrations(AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12)
                 .allowMainThreadQueries()
                 .build()
             try {
@@ -504,6 +506,122 @@ class AppDatabaseMigrationTest {
             }
         } finally {
             context.deleteDatabase(v10DbName)
+        }
+    }
+
+    @Test
+    fun migration11To12_preservesV11RowsAddsPrioritySpeedLimitBookmarkFolderAndDomainRules() = runBlocking {
+        val v11DbName = "migration_test_v11_to_v12.db"
+        context.deleteDatabase(v11DbName)
+        try {
+            val v11Helper = LegacyV11DatabaseHelper(context, v11DbName)
+            v11Helper.writableDatabase.use { sqliteDb ->
+                sqliteDb.execSQL(
+                    """
+                    INSERT INTO download_tasks (
+                        id, url, fileName, mimeType, tempFilePath, exportedUri, exportedRelativePath,
+                        category, targetSubdir,
+                        totalBytes, downloadedBytes, threadCount, supportsRange, status, errorMessage,
+                        cookie, referer, userAgent, customHeadersJson, downloadType, totalSegments, completedSegments,
+                        audioPlaylistUrl, sourcePageUrl, trimStartSec, trimEndSec,
+                        remoteZipEntryName, remoteZipLocalHeaderOffset, remoteZipCompressedSize,
+                        remoteZipUncompressedSize, remoteZipMethod, remoteZipCrc32,
+                        etag, lastModified, groupId, groupTitle, queueOrder, scheduledAt, scheduleEndAt,
+                        scheduleConstraints, createdAt, updatedAt
+                    ) VALUES (
+                        21,
+                        'https://cdn.example.com/v11/archive.tar.gz',
+                        'archive.tar.gz',
+                        'application/gzip',
+                        '',
+                        'content://media/external/downloads/2100',
+                        'Download/SpeedDownloadManager/Archives',
+                        'Archives',
+                        'SpeedDownloadManager/Archives',
+                        20971520,
+                        20971520,
+                        4,
+                        1,
+                        'COMPLETED',
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        '',
+                        'DIRECT',
+                        0,
+                        0,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        NULL,
+                        'grp-11',
+                        'Release Bundle',
+                        2,
+                        NULL,
+                        NULL,
+                        0,
+                        1735500000000,
+                        1735500005000
+                    )
+                    """.trimIndent()
+                )
+                sqliteDb.execSQL(
+                    """
+                    INSERT INTO bookmarks (id, title, url, createdAt)
+                    VALUES (5, 'SDM Repo', 'https://github.com/ayiara/speed-download-manager', 1735500001000)
+                    """.trimIndent()
+                )
+            }
+            v11Helper.close()
+
+            val db = Room.databaseBuilder(context, AppDatabase::class.java, v11DbName)
+                .addMigrations(AppDatabase.MIGRATION_11_12)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val task = db.downloadDao().getTaskById(21L)
+                assertNotNull(task)
+                assertEquals("archive.tar.gz", task!!.fileName)
+                assertEquals(0, task.priority)
+                assertEquals(0, task.speedLimitKbps)
+
+                val bookmark = db.browserDao().getBookmarkByUrl("https://github.com/ayiara/speed-download-manager")
+                assertNotNull(bookmark)
+                assertEquals("", bookmark!!.folder)
+
+                db.browserDao().updateBookmarkFolder(bookmark.id, "Dev")
+                assertEquals("Dev", db.browserDao().getBookmarkByUrl(bookmark.url)?.folder)
+
+                val ruleId = db.domainRuleDao().upsertRule(
+                    DomainRuleEntity(
+                        hostPattern = "*.youtube.com",
+                        threadCount = 6,
+                        speedLimitKbps = 2048,
+                        targetSubdir = "YouTube",
+                        useBrowserCookies = true
+                    )
+                )
+                assertTrue(ruleId > 0L)
+                val loadedRule = db.domainRuleDao().getRuleByPattern("*.youtube.com")
+                assertNotNull(loadedRule)
+                assertEquals(6, loadedRule!!.threadCount)
+                assertEquals(2048, loadedRule.speedLimitKbps)
+                assertEquals("YouTube", loadedRule.targetSubdir)
+                assertTrue(loadedRule.useBrowserCookies)
+            } finally {
+                db.close()
+            }
+        } finally {
+            context.deleteDatabase(v11DbName)
         }
     }
 
@@ -783,6 +901,127 @@ class AppDatabaseMigrationTest {
                 )
                 """.trimIndent()
             )
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_chunks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `chunkIndex` INTEGER NOT NULL,
+                    `startByte` INTEGER NOT NULL,
+                    `endByte` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_chunks_taskId` ON `download_chunks` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `hls_segments` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `taskId` INTEGER NOT NULL,
+                    `segmentIndex` INTEGER NOT NULL,
+                    `segmentUrl` TEXT NOT NULL,
+                    `durationSeconds` REAL NOT NULL,
+                    `keyUri` TEXT,
+                    `ivHex` TEXT,
+                    `initSegmentUrl` TEXT,
+                    `localFilePath` TEXT NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `isCompleted` INTEGER NOT NULL,
+                    `trackType` TEXT NOT NULL,
+                    `byteRangeOffset` INTEGER,
+                    `byteRangeLength` INTEGER,
+                    `initByteRangeOffset` INTEGER,
+                    `initByteRangeLength` INTEGER,
+                    FOREIGN KEY(`taskId`) REFERENCES `download_tasks`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_hls_segments_taskId` ON `hls_segments` (`taskId`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `bookmarks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_bookmarks_url` ON `bookmarks` (`url`)")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `browser_history` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `visitedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_browser_history_visitedAt` ON `browser_history` (`visitedAt`)")
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    }
+
+    private class LegacyV11DatabaseHelper(
+        context: Context,
+        dbName: String
+    ) : SQLiteOpenHelper(context, dbName, null, 11) {
+
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `download_tasks` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `url` TEXT NOT NULL,
+                    `fileName` TEXT NOT NULL,
+                    `mimeType` TEXT NOT NULL,
+                    `tempFilePath` TEXT NOT NULL,
+                    `exportedUri` TEXT,
+                    `exportedRelativePath` TEXT,
+                    `category` TEXT NOT NULL,
+                    `targetSubdir` TEXT NOT NULL,
+                    `totalBytes` INTEGER NOT NULL,
+                    `downloadedBytes` INTEGER NOT NULL,
+                    `threadCount` INTEGER NOT NULL,
+                    `supportsRange` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `errorMessage` TEXT,
+                    `cookie` TEXT,
+                    `referer` TEXT,
+                    `userAgent` TEXT,
+                    `customHeadersJson` TEXT NOT NULL,
+                    `downloadType` TEXT NOT NULL,
+                    `totalSegments` INTEGER NOT NULL,
+                    `completedSegments` INTEGER NOT NULL,
+                    `audioPlaylistUrl` TEXT,
+                    `sourcePageUrl` TEXT,
+                    `trimStartSec` REAL,
+                    `trimEndSec` REAL,
+                    `remoteZipEntryName` TEXT,
+                    `remoteZipLocalHeaderOffset` INTEGER,
+                    `remoteZipCompressedSize` INTEGER,
+                    `remoteZipUncompressedSize` INTEGER,
+                    `remoteZipMethod` INTEGER,
+                    `remoteZipCrc32` INTEGER,
+                    `etag` TEXT,
+                    `lastModified` TEXT,
+                    `groupId` TEXT,
+                    `groupTitle` TEXT,
+                    `queueOrder` INTEGER NOT NULL DEFAULT 0,
+                    `scheduledAt` INTEGER,
+                    `scheduleEndAt` INTEGER,
+                    `scheduleConstraints` INTEGER NOT NULL DEFAULT 0,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_download_tasks_groupId` ON `download_tasks` (`groupId`)")
             db.execSQL(
                 """
                 CREATE TABLE IF NOT EXISTS `download_chunks` (

@@ -412,6 +412,191 @@ class UpdateDownloadFlowTest {
         assertTrue("Destination APK must not exist on cancel", !destFile.exists())
     }
 
+    @Test
+    fun autoUpdateForegroundSync_retriesImmediatelyAfterNotificationPermissionGranted() = runBlocking {
+        app.settingsRepository.setNotifyUpdates(true)
+        app.settingsRepository.setLastAutoUpdateCheckMs(0L)
+        app.settingsRepository.setLastNotifiedVersion(null)
+
+        val releaseJson = """
+            {
+              "tag_name": "v99.0.0",
+              "html_url": "https://github.com/ayiara/speed-download-manager/releases/tag/v99.0.0",
+              "body": "Hotfix release notes",
+              "assets": [
+                {
+                  "name": "SpeedDownloadManager-v99.0.0.apk",
+                  "browser_download_url": "https://github.com/ayiara/speed-download-manager/releases/download/v99.0.0/SpeedDownloadManager-v99.0.0.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        var networkHits = 0
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                networkHits++
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(releaseJson.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        var permissionGranted = false
+        var channelEnsuredCount = 0
+        var scheduledCount = 0
+        val postedVersions = CopyOnWriteArrayList<String>()
+
+        val viewModel = SettingsViewModel(app).apply {
+            updateChecker = UpdateChecker(fakeClient)
+            updateScheduleController = object : UpdateScheduleController {
+                override fun schedulePeriodicCheck() {
+                    scheduledCount++
+                }
+
+                override fun cancelPeriodicCheck() = Unit
+            }
+            canPostUpdateNotification = { permissionGranted }
+            ensureUpdateNotificationChannel = { channelEnsuredCount++ }
+            postUpdateNotification = { update ->
+                if (permissionGranted) {
+                    postedVersions.add(update.latestVersion)
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        // 1. Initial sync while POST_NOTIFICATIONS is not yet granted:
+        //    channel is prepared, WorkManager is synced, ZERO network calls, cooldown NOT locked.
+        viewModel.onMainScreenVisibleSyncAutoUpdates(notifyUpdates = true)
+        withTimeout(3.seconds) {
+            while (channelEnsuredCount == 0 || scheduledCount == 0) {
+                delay(15)
+            }
+        }
+        delay(100)
+        assertEquals(0, networkHits)
+        assertTrue(postedVersions.isEmpty())
+        assertEquals(0L, app.settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs)
+        assertNull(app.settingsRepository.readCurrentSettings().lastNotifiedVersion)
+
+        // 2. Manual check does not lock auto-update cooldown or lastNotifiedVersion.
+        viewModel.checkForUpdates {}
+        val manualState = withTimeout(3.seconds) {
+            viewModel.uiState.first { it.availableUpdate != null }
+        }
+        assertEquals("v99.0.0", manualState.availableUpdate?.latestVersion)
+        assertEquals(1, networkHits)
+        assertEquals(0L, app.settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs)
+        assertNull(app.settingsRepository.readCurrentSettings().lastNotifiedVersion)
+
+        // 3. User grants POST_NOTIFICATIONS -> immediate retry succeeds without 12h lockout.
+        permissionGranted = true
+        viewModel.onNotificationPermissionGranted()
+        val finalSettings = withTimeout(3.seconds) {
+            while (true) {
+                val current = app.settingsRepository.readCurrentSettings()
+                if (postedVersions.isNotEmpty() && current.lastNotifiedVersion != null) {
+                    return@withTimeout current
+                }
+                delay(15)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            app.settingsRepository.readCurrentSettings()
+        }
+        assertEquals(listOf("v99.0.0"), postedVersions)
+        assertEquals(2, networkHits)
+        assertTrue(finalSettings.lastAutoUpdateCheckMs > 0L)
+        assertEquals("v99.0.0", finalSettings.lastNotifiedVersion)
+    }
+
+    @Test
+    fun autoUpdateForegroundSync_flushesSuppressedCachedUpdateWithoutExtraNetworkHit() = runBlocking {
+        app.settingsRepository.setNotifyUpdates(true)
+        app.settingsRepository.setLastAutoUpdateCheckMs(0L)
+        app.settingsRepository.setLastNotifiedVersion(null)
+
+        val releaseJson = """
+            {
+              "tag_name": "v99.1.0",
+              "html_url": "https://github.com/ayiara/speed-download-manager/releases/tag/v99.1.0",
+              "body": "Suppressed retry test",
+              "assets": []
+            }
+        """.trimIndent()
+
+        var networkHits = 0
+        val fakeClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                networkHits++
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(releaseJson.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        var allowPost = false
+        val postedVersions = CopyOnWriteArrayList<String>()
+        val firstAttemptDone = CountDownLatch(1)
+
+        val viewModel = SettingsViewModel(app).apply {
+            updateChecker = UpdateChecker(fakeClient)
+            updateScheduleController = object : UpdateScheduleController {
+                override fun schedulePeriodicCheck() = Unit
+                override fun cancelPeriodicCheck() = Unit
+            }
+            canPostUpdateNotification = { true }
+            ensureUpdateNotificationChannel = {}
+            postUpdateNotification = { update ->
+                if (allowPost) {
+                    postedVersions.add(update.latestVersion)
+                    true
+                } else {
+                    firstAttemptDone.countDown()
+                    false
+                }
+            }
+        }
+
+        // 1. Mid-flight post failure -> suppresses notification, caches update, leaves cooldown unlocked
+        viewModel.onMainScreenVisibleSyncAutoUpdates(notifyUpdates = true)
+        assertTrue(firstAttemptDone.await(3, TimeUnit.SECONDS))
+        delay(100)
+        assertEquals(1, networkHits)
+        assertTrue(postedVersions.isEmpty())
+        assertEquals(0L, app.settingsRepository.readCurrentSettings().lastAutoUpdateCheckMs)
+        assertNull(app.settingsRepository.readCurrentSettings().lastNotifiedVersion)
+
+        // 2. Subsequent resume/permission grant -> flushes cached update immediately with 0 extra network hits
+        allowPost = true
+        viewModel.onNotificationPermissionGranted()
+        val persisted = withTimeout(3.seconds) {
+            while (true) {
+                val current = app.settingsRepository.readCurrentSettings()
+                if (postedVersions.isNotEmpty() && current.lastNotifiedVersion != null) {
+                    return@withTimeout current
+                }
+                delay(15)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            app.settingsRepository.readCurrentSettings()
+        }
+        assertEquals(listOf("v99.1.0"), postedVersions)
+        assertEquals(1, networkHits)
+        assertTrue(persisted.lastAutoUpdateCheckMs > 0L)
+        assertEquals("v99.1.0", persisted.lastNotifiedVersion)
+    }
+
     private fun throttledResponseBody(bytes: ByteArray): ResponseBody {
         val chunkSize = 32_768
         val delayMsPerChunk = 110L

@@ -15,11 +15,37 @@ interface BrowserDao {
     @Query("SELECT * FROM bookmarks ORDER BY createdAt DESC")
     suspend fun getAllBookmarks(): List<BookmarkEntity>
 
+    @Query(
+        """
+        SELECT DISTINCT folder FROM bookmarks
+        WHERE folder != ''
+        ORDER BY folder COLLATE NOCASE ASC
+        """
+    )
+    fun observeBookmarkFolders(): Flow<List<String>>
+
+    @Query(
+        """
+        SELECT * FROM bookmarks
+        WHERE title LIKE '%' || :query || '%'
+           OR url LIKE '%' || :query || '%'
+           OR folder LIKE '%' || :query || '%'
+        ORDER BY createdAt DESC
+        """
+    )
+    fun searchBookmarks(query: String): Flow<List<BookmarkEntity>>
+
     @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
     suspend fun getBookmarkByUrl(url: String): BookmarkEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertBookmark(bookmark: BookmarkEntity): Long
+
+    @Query("UPDATE bookmarks SET folder = :folder WHERE id = :id")
+    suspend fun updateBookmarkFolder(id: Long, folder: String)
+
+    @Query("UPDATE bookmarks SET folder = :newFolder WHERE folder = :oldFolder")
+    suspend fun renameBookmarkFolder(oldFolder: String, newFolder: String)
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     suspend fun deleteBookmarkById(id: Long)

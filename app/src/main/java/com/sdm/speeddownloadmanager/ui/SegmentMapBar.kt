@@ -341,7 +341,11 @@ fun SegmentMapBar(
                         drawRect(color = trackColor)
 
                         if (clampedProgress > 0f) {
-                            val filledWidth = (size.width * clampedProgress).coerceIn(0f, size.width)
+                            val filledWidth = computeVisibleBlockFillWidthPx(
+                                totalWidthPx = size.width,
+                                progress = clampedProgress,
+                                minVisibleFillPx = MIN_VISIBLE_BLOCK_FILL_DP.toPx()
+                            )
                             drawRect(
                                 color = primaryColor,
                                 topLeft = Offset.Zero,
@@ -517,6 +521,26 @@ private fun SegmentLegendItem(
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+internal val MIN_VISIBLE_BLOCK_FILL_DP: Dp = 3.5.dp
+
+/**
+ * Computes the horizontal fill width for a single Progress Map capsule block.
+ * Ensures tiny non-zero progress (e.g. 1–3% on 1,000+ segment HLS/DASH streams)
+ * renders with a subtle minimum fill ([minVisibleFillPx]) so activity is immediately visible.
+ */
+internal fun computeVisibleBlockFillWidthPx(
+    totalWidthPx: Float,
+    progress: Float,
+    minVisibleFillPx: Float
+): Float {
+    if (totalWidthPx <= 0f) return 0f
+    val clamped = progress.coerceIn(0f, 1f)
+    if (clamped <= 0f) return 0f
+    val rawWidth = totalWidthPx * clamped
+    val floorPx = minVisibleFillPx.coerceIn(0f, totalWidthPx)
+    return rawWidth.coerceAtLeast(floorPx).coerceAtMost(totalWidthPx)
 }
 
 const val SEGMENT_MAP_BAR_TEST_TAG = "segment_map_bar"

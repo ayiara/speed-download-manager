@@ -2037,6 +2037,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun updateBookmarkFolder(id: Long, folder: String) {
+        val cleanFolder = folder.trim().take(48)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                browserDao.updateBookmarkFolder(id, cleanFolder)
+                showSnackbar(app.getString(R.string.browser_bookmark_folder_updated))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLog.w(DEBUG_TAG, "Gagal memperbarui folder bookmark #$id: ${e.message}")
+            }
+        }
+    }
+
     fun deleteHistoryItem(id: Long) {
         viewModelScope.launch(Dispatchers.IO) {
             try {

@@ -141,7 +141,8 @@ fun AboutScreen(
     onResumeCheckInstallPermission: () -> Unit,
     onOpenExternalUrl: (String) -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onNotificationPermissionGranted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val settings = uiState.settings
@@ -152,7 +153,9 @@ fun AboutScreen(
     val notifyPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (!granted) {
+        if (granted) {
+            onNotificationPermissionGranted()
+        } else {
             onShowMessage(notifyPermissionHint)
         }
     }

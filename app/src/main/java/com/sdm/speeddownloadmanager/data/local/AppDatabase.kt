@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DownloadChunkEntity::class,
         HlsSegmentEntity::class,
         BookmarkEntity::class,
-        BrowserHistoryEntity::class
+        BrowserHistoryEntity::class,
+        DomainRuleEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -25,6 +26,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun downloadDao(): DownloadDao
 
     abstract fun browserDao(): BrowserDao
+
+    abstract fun domainRuleDao(): DomainRuleDao
 
     companion object {
         private const val DATABASE_NAME = "speed_download_manager.db"
@@ -162,6 +165,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE download_tasks ADD COLUMN speedLimitKbps INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `domain_rules` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `hostPattern` TEXT NOT NULL,
+                        `threadCount` INTEGER NOT NULL,
+                        `speedLimitKbps` INTEGER NOT NULL,
+                        `targetSubdir` TEXT NOT NULL,
+                        `customHeadersJson` TEXT NOT NULL,
+                        `useBrowserCookies` INTEGER NOT NULL,
+                        `enabled` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_domain_rules_hostPattern` ON `domain_rules` (`hostPattern`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -195,7 +224,8 @@ abstract class AppDatabase : RoomDatabase() {
                             MIGRATION_7_8,
                             MIGRATION_8_9,
                             MIGRATION_9_10,
-                            MIGRATION_10_11
+                            MIGRATION_10_11,
+                            MIGRATION_11_12
                         )
                         .build()
                         .also {

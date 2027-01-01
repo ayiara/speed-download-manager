@@ -85,7 +85,16 @@ data class AppSettings(
     val proxyUsername: String = "",
     val proxyPassword: String = "",
     val dohMode: DohMode = DohMode.OFF,
-    val customDohUrl: String = ""
+    val customDohUrl: String = "",
+    val universalBrowserCookieSync: Boolean = false,
+    val scheduledSpeedLimitEnabled: Boolean = false,
+    val scheduledSpeedLimitKBps: Int = 0,
+    val scheduledSpeedStartMinute: Int = DEFAULT_SCHEDULED_SPEED_START_MINUTE,
+    val scheduledSpeedEndMinute: Int = DEFAULT_SCHEDULED_SPEED_END_MINUTE,
+    val statsTotalBytesDownloaded: Long = 0L,
+    val statsWifiBytesDownloaded: Long = 0L,
+    val statsCellularBytesDownloaded: Long = 0L,
+    val statsCompletedCount: Int = 0
 ) {
     /** Alias for [autoCategorizeFolders] matching v1.1.0 preference naming. */
     val autoCategorizeEnabled: Boolean
@@ -125,6 +134,9 @@ data class AppSettings(
         const val MIN_CONNECT_TIMEOUT_SEC = 10
         const val MAX_CONNECT_TIMEOUT_SEC = 60
         const val DEFAULT_CONNECT_TIMEOUT_SEC = 20
+
+        const val DEFAULT_SCHEDULED_SPEED_START_MINUTE = 8 * 60   // 08:00
+        const val DEFAULT_SCHEDULED_SPEED_END_MINUTE = 23 * 60    // 23:00
     }
 }
 
@@ -541,6 +553,51 @@ class SettingsRepository(context: Context) {
         }
     }
 
+    suspend fun setUniversalBrowserCookieSync(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_UNIVERSAL_BROWSER_COOKIE_SYNC] = enabled
+        }
+    }
+
+    suspend fun setScheduledSpeedProfile(
+        enabled: Boolean,
+        limitKBps: Int,
+        startMinute: Int,
+        endMinute: Int
+    ) {
+        val clampedLimit = limitKBps.coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS)
+        val clampedStart = startMinute.coerceIn(0, 1439)
+        val clampedEnd = endMinute.coerceIn(0, 1439)
+        dataStore.edit { prefs ->
+            prefs[KEY_SCHEDULED_SPEED_LIMIT_ENABLED] = enabled
+            prefs[KEY_SCHEDULED_SPEED_LIMIT_KBPS] = clampedLimit
+            prefs[KEY_SCHEDULED_SPEED_START_MINUTE] = clampedStart
+            prefs[KEY_SCHEDULED_SPEED_END_MINUTE] = clampedEnd
+        }
+    }
+
+    suspend fun recordDownloadCompletedStats(bytesDownloaded: Long, isWifi: Boolean) {
+        val safeBytes = bytesDownloaded.coerceAtLeast(0L)
+        dataStore.edit { prefs ->
+            prefs[KEY_STATS_TOTAL_BYTES] = (prefs[KEY_STATS_TOTAL_BYTES] ?: 0L) + safeBytes
+            if (isWifi) {
+                prefs[KEY_STATS_WIFI_BYTES] = (prefs[KEY_STATS_WIFI_BYTES] ?: 0L) + safeBytes
+            } else {
+                prefs[KEY_STATS_CELLULAR_BYTES] = (prefs[KEY_STATS_CELLULAR_BYTES] ?: 0L) + safeBytes
+            }
+            prefs[KEY_STATS_COMPLETED_COUNT] = (prefs[KEY_STATS_COMPLETED_COUNT] ?: 0) + 1
+        }
+    }
+
+    suspend fun resetDownloadStats() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_STATS_TOTAL_BYTES)
+            prefs.remove(KEY_STATS_WIFI_BYTES)
+            prefs.remove(KEY_STATS_CELLULAR_BYTES)
+            prefs.remove(KEY_STATS_COMPLETED_COUNT)
+        }
+    }
+
     suspend fun resetToDefaults() {
         dataStore.edit { prefs ->
             val preservedSchedule = prefs[KEY_SCHEDULED_START_TIME_MS]
@@ -626,7 +683,19 @@ class SettingsRepository(context: Context) {
             proxyUsername = this[KEY_PROXY_USERNAME].orEmpty().trim(),
             proxyPassword = SecretCipher.decrypt(this[KEY_PROXY_PASSWORD].orEmpty()),
             dohMode = parsedDohMode,
-            customDohUrl = this[KEY_CUSTOM_DOH_URL].orEmpty().trim()
+            customDohUrl = this[KEY_CUSTOM_DOH_URL].orEmpty().trim(),
+            universalBrowserCookieSync = this[KEY_UNIVERSAL_BROWSER_COOKIE_SYNC] ?: false,
+            scheduledSpeedLimitEnabled = this[KEY_SCHEDULED_SPEED_LIMIT_ENABLED] ?: false,
+            scheduledSpeedLimitKBps = (this[KEY_SCHEDULED_SPEED_LIMIT_KBPS] ?: 0)
+                .coerceIn(0, AppSettings.MAX_SPEED_LIMIT_KBPS),
+            scheduledSpeedStartMinute = (this[KEY_SCHEDULED_SPEED_START_MINUTE]
+                ?: AppSettings.DEFAULT_SCHEDULED_SPEED_START_MINUTE).coerceIn(0, 1439),
+            scheduledSpeedEndMinute = (this[KEY_SCHEDULED_SPEED_END_MINUTE]
+                ?: AppSettings.DEFAULT_SCHEDULED_SPEED_END_MINUTE).coerceIn(0, 1439),
+            statsTotalBytesDownloaded = (this[KEY_STATS_TOTAL_BYTES] ?: 0L).coerceAtLeast(0L),
+            statsWifiBytesDownloaded = (this[KEY_STATS_WIFI_BYTES] ?: 0L).coerceAtLeast(0L),
+            statsCellularBytesDownloaded = (this[KEY_STATS_CELLULAR_BYTES] ?: 0L).coerceAtLeast(0L),
+            statsCompletedCount = (this[KEY_STATS_COMPLETED_COUNT] ?: 0).coerceAtLeast(0)
         )
     }
 
@@ -672,5 +741,14 @@ class SettingsRepository(context: Context) {
         private val KEY_PROXY_PASSWORD = stringPreferencesKey("proxy_password")
         private val KEY_DOH_MODE = stringPreferencesKey("doh_mode")
         private val KEY_CUSTOM_DOH_URL = stringPreferencesKey("custom_doh_url")
+        private val KEY_UNIVERSAL_BROWSER_COOKIE_SYNC = booleanPreferencesKey("universal_browser_cookie_sync")
+        private val KEY_SCHEDULED_SPEED_LIMIT_ENABLED = booleanPreferencesKey("scheduled_speed_limit_enabled")
+        private val KEY_SCHEDULED_SPEED_LIMIT_KBPS = intPreferencesKey("scheduled_speed_limit_kbps")
+        private val KEY_SCHEDULED_SPEED_START_MINUTE = intPreferencesKey("scheduled_speed_start_minute")
+        private val KEY_SCHEDULED_SPEED_END_MINUTE = intPreferencesKey("scheduled_speed_end_minute")
+        private val KEY_STATS_TOTAL_BYTES = longPreferencesKey("stats_total_bytes_downloaded")
+        private val KEY_STATS_WIFI_BYTES = longPreferencesKey("stats_wifi_bytes_downloaded")
+        private val KEY_STATS_CELLULAR_BYTES = longPreferencesKey("stats_cellular_bytes_downloaded")
+        private val KEY_STATS_COMPLETED_COUNT = intPreferencesKey("stats_completed_count")
     }
 }

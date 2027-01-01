@@ -158,18 +158,19 @@ class RoomMigrationV9InstrumentedTest {
                 }
                 legacyHelper.close()
 
-                // 2. Execute chained migrations on native Android SQLite with Room validation
+                // 2. Execute chained migrations up to v12 on native Android SQLite with Room validation
                 val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
                     .addMigrations(
                         AppDatabase.MIGRATION_7_8,
                         AppDatabase.MIGRATION_8_9,
                         AppDatabase.MIGRATION_9_10,
-                        AppDatabase.MIGRATION_10_11
+                        AppDatabase.MIGRATION_10_11,
+                        AppDatabase.MIGRATION_11_12
                     )
                     .build()
                 migratedDb = db
 
-                // 3. Validate PRAGMA schema metadata for all newly added v8 & v9 columns
+                // 3. Validate PRAGMA schema metadata for newly added v8..v12 columns
                 val columnInfo = mutableMapOf<String, Pair<Int, String?>>()
                 db.openHelper.readableDatabase.query("PRAGMA table_info(download_tasks)").use { cursor ->
                     val nameIdx = cursor.getColumnIndexOrThrow("name")
@@ -186,6 +187,10 @@ class RoomMigrationV9InstrumentedTest {
                 assertEquals("''", columnInfo["targetSubdir"]?.second)
                 assertEquals(1, columnInfo["customHeadersJson"]?.first)
                 assertEquals("''", columnInfo["customHeadersJson"]?.second)
+                assertEquals(1, columnInfo["priority"]?.first)
+                assertEquals("0", columnInfo["priority"]?.second)
+                assertEquals(1, columnInfo["speedLimitKbps"]?.first)
+                assertEquals("0", columnInfo["speedLimitKbps"]?.second)
 
                 val dao = db.downloadDao()
                 val browserDao = db.browserDao()
@@ -199,6 +204,8 @@ class RoomMigrationV9InstrumentedTest {
                 assertEquals("", completedTask.category)
                 assertEquals("", completedTask.targetSubdir)
                 assertEquals("", completedTask.customHeadersJson)
+                assertEquals(0, completedTask.priority)
+                assertEquals(0, completedTask.speedLimitKbps)
 
                 val pausedTask = dao.getTaskById(20L)
                 assertNotNull(pausedTask)
@@ -208,6 +215,8 @@ class RoomMigrationV9InstrumentedTest {
                 assertEquals("", pausedTask.category)
                 assertEquals("", pausedTask.targetSubdir)
                 assertEquals("", pausedTask.customHeadersJson)
+                assertEquals(0, pausedTask.priority)
+                assertEquals(0, pausedTask.speedLimitKbps)
 
                 val chunks = dao.getChunksForTask(20L).sortedBy { it.chunkIndex }
                 assertEquals(2, chunks.size)
@@ -217,6 +226,7 @@ class RoomMigrationV9InstrumentedTest {
                 val bookmarks = browserDao.getAllBookmarks()
                 assertEquals(1, bookmarks.size)
                 assertEquals("https://legacy.example.org", bookmarks.single().url)
+                assertEquals("", bookmarks.single().folder)
 
                 // 5. Insert and read back a v9 task with serialized custom JSON headers
                 val headersMap = linkedMapOf(

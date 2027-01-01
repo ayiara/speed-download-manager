@@ -131,6 +131,7 @@ fun ConnectionsSettingsScreen(
     onDefaultThreadCountChange: (Int) -> Unit,
     onMaxConcurrentChange: (Int) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
+    onScheduledSpeedProfileChange: (Boolean, Int, Int, Int) -> Unit = { _, _, _, _ -> },
     onSaveProxyConfig: (ProxyConfig) -> Unit,
     onTestProxyConnection: (ProxyConfig) -> Unit,
     onClearProxyTestState: () -> Unit,
@@ -384,6 +385,14 @@ fun ConnectionsSettingsScreen(
                 }
             }
 
+            // Card 3b: Scheduled Bandwidth Profile (Daytime cap / Night full speed)
+            item(key = "scheduled_bandwidth_profile") {
+                ScheduledBandwidthProfileCard(
+                    settings = settings,
+                    onSaveProfile = onScheduledSpeedProfileChange
+                )
+            }
+
             // Card 4: Proxy Server Configuration
             item(key = SettingsHighlightKeys.PROXY) {
                 ProxySettingsCard(
@@ -445,6 +454,149 @@ fun ConnectionsSettingsScreen(
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ScheduledBandwidthProfileCard(
+    settings: AppSettings,
+    onSaveProfile: (Boolean, Int, Int, Int) -> Unit
+) {
+    val activeNow = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .isScheduledWindowActiveNow(settings)
+    val startText = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .formatMinuteOfDay(settings.scheduledSpeedStartMinute)
+    val endText = com.sdm.speeddownloadmanager.engine.ScheduledBandwidthProfile
+        .formatMinuteOfDay(settings.scheduledSpeedEndMinute)
+
+    SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_title),
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                androidx.compose.material3.Switch(
+                    checked = settings.scheduledSpeedLimitEnabled,
+                    onCheckedChange = { enabled ->
+                        val defaultLimit = if (settings.scheduledSpeedLimitKBps > 0) {
+                            settings.scheduledSpeedLimitKBps
+                        } else {
+                            1024
+                        }
+                        onSaveProfile(
+                            enabled,
+                            defaultLimit,
+                            settings.scheduledSpeedStartMinute,
+                            settings.scheduledSpeedEndMinute
+                        )
+                    }
+                )
+            }
+
+            AnimatedVisibility(visible = settings.scheduledSpeedLimitEnabled) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = SdmTheme.dividerColor)
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_window, startText, endText),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (activeNow) {
+                            val capText = if (settings.scheduledSpeedLimitKBps <= 0) {
+                                stringResource(R.string.settings_speed_limit_unlimited)
+                            } else {
+                                "${settings.scheduledSpeedLimitKBps} KB/s"
+                            }
+                            stringResource(R.string.settings_scheduled_speed_status_active, capText)
+                        } else {
+                            stringResource(R.string.settings_scheduled_speed_status_inactive)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val windowPresets = listOf(
+                            Triple(R.string.settings_scheduled_speed_preset_daytime, 8 * 60, 23 * 60),
+                            Triple(R.string.settings_scheduled_speed_preset_work, 9 * 60, 18 * 60),
+                            Triple(R.string.settings_scheduled_speed_preset_night, 22 * 60, 6 * 60)
+                        )
+                        windowPresets.forEach { (labelRes, startMin, endMin) ->
+                            val selected = settings.scheduledSpeedStartMinute == startMin &&
+                                settings.scheduledSpeedEndMinute == endMin
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    onSaveProfile(true, settings.scheduledSpeedLimitKBps, startMin, endMin)
+                                },
+                                label = { Text(stringResource(labelRes)) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.settings_scheduled_speed_cap_label),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val capPresets = listOf(
+                            0 to stringResource(R.string.settings_speed_limit_unlimited),
+                            512 to "512 KB/s",
+                            1024 to "1 MB/s",
+                            2048 to "2 MB/s",
+                            5120 to "5 MB/s"
+                        )
+                        capPresets.forEach { (kbps, label) ->
+                            FilterChip(
+                                selected = settings.scheduledSpeedLimitKBps == kbps,
+                                onClick = {
+                                    onSaveProfile(
+                                        true,
+                                        kbps,
+                                        settings.scheduledSpeedStartMinute,
+                                        settings.scheduledSpeedEndMinute
+                                    )
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1479,7 +1631,10 @@ fun StorageDataSettingsScreen(
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAutoOrganizeByFileTypeChange: (Boolean) -> Unit = {},
-    onAutoOrganizeByGroupChange: (Boolean) -> Unit = {}
+    onAutoOrganizeByGroupChange: (Boolean) -> Unit = {},
+    onResetStatsClick: () -> Unit = {},
+    onExportQueueToUri: (Uri) -> Unit = {},
+    onImportQueueFromUri: (Uri) -> Unit = {}
 ) {
     val settings = uiState.settings
     val storage = uiState.storageInfo
@@ -1510,6 +1665,22 @@ fun StorageDataSettingsScreen(
     ) { uri ->
         if (uri != null) {
             onInspectBackupFromUri(uri)
+        }
+    }
+
+    val exportQueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            onExportQueueToUri(uri)
+        }
+    }
+
+    val importQueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportQueueFromUri(uri)
         }
     }
 
@@ -1981,6 +2152,166 @@ fun StorageDataSettingsScreen(
                 }
             }
 
+            // Card 4b: Storage Breakdown Dashboard
+            item(key = "storage_breakdown_card") {
+                val breakdown = uiState.storageBreakdown
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_storage_breakdown_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_completed_files),
+                            value = FormatUtils.formatBytes(breakdown.completedDownloadsBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_active_temp),
+                            value = FormatUtils.formatBytes(breakdown.activePartialTempBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_orphan_temp),
+                            value = FormatUtils.formatBytes(breakdown.orphanTempBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_browser_cache),
+                            value = FormatUtils.formatBytes(breakdown.browserCacheBytes)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_storage_extractor_cache),
+                            value = FormatUtils.formatBytes(breakdown.extractorCacheBytes)
+                        )
+                    }
+                }
+            }
+
+            // Card 4c: Download Statistics & Wi-Fi vs Mobile Breakdown
+            item(key = "download_analytics_card") {
+                val stats = uiState.downloadAnalytics
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_stats_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = onResetStatsClick) {
+                                Text(stringResource(R.string.settings_stats_reset))
+                            }
+                        }
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_stats_total_data),
+                            value = FormatUtils.formatBytes(stats.totalBytesDownloaded)
+                        )
+                        StorageMetricRow(
+                            label = stringResource(R.string.settings_stats_completed_count),
+                            value = stats.completedCount.toString()
+                        )
+                        if (stats.wifiBytesDownloaded > 0L || stats.cellularBytesDownloaded > 0L) {
+                            LinearProgressIndicator(
+                                progress = { stats.wifiFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                drawStopIndicator = {}
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.settings_stats_wifi_vs_mobile,
+                                    FormatUtils.formatBytes(stats.wifiBytesDownloaded),
+                                    FormatUtils.formatBytes(stats.cellularBytesDownloaded)
+                                ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (stats.categoryDistribution.isNotEmpty()) {
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                stats.categoryDistribution.forEach { (cat, count) ->
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest
+                                    ) {
+                                        Text(
+                                            text = "$cat: $count",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 4d: Queue Export / Import (.json / .txt)
+            item(key = "queue_export_import_card") {
+                SettingsGroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_queue_io_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_queue_io_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        exportQueueLauncher.launch(
+                                            com.sdm.speeddownloadmanager.util.QueueExportImportManager.defaultExportFileName()
+                                        )
+                                    }.onFailure { onShowMessage(backupPickerErrorMsg) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_queue_export_button))
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        importQueueLauncher.launch(
+                                            arrayOf("application/json", "text/plain", "*/*")
+                                        )
+                                    }.onFailure { onShowMessage(backupPickerErrorMsg) }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(stringResource(R.string.settings_queue_import_button))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Card 3: Separated Reset to defaults section at bottom
             item(key = SettingsHighlightKeys.RESET_DEFAULTS) {
                 Column(
@@ -2122,6 +2453,33 @@ fun StorageDataSettingsScreen(
                     Text(stringResource(R.string.action_cancel))
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun StorageMetricRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium.tabular(),
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

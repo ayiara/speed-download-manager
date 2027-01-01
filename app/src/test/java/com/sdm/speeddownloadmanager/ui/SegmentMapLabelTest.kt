@@ -148,4 +148,23 @@ class SegmentMapLabelTest {
         )
         assertEquals("1 part", singleStream)
     }
+
+    @Test
+    fun computeVisibleBlockFillWidthPx_appliesMinimumFillForTinyNonZeroProgress() {
+        val totalWidth = 100f
+        val minFill = 10.5f // e.g. 3.5dp at 3x density
+
+        // Zero progress must stay completely empty
+        assertEquals(0f, computeVisibleBlockFillWidthPx(totalWidth, 0f, minFill), 0.001f)
+        // Tiny 1%..3% progress gets boosted to subtle minimum visible width
+        assertEquals(minFill, computeVisibleBlockFillWidthPx(totalWidth, 0.01f, minFill), 0.001f)
+        assertEquals(minFill, computeVisibleBlockFillWidthPx(totalWidth, 0.03f, minFill), 0.001f)
+        // Normal progress scales proportionally
+        assertEquals(50f, computeVisibleBlockFillWidthPx(totalWidth, 0.50f, minFill), 0.001f)
+        // Completed progress fills capsule without overflowing
+        assertEquals(totalWidth, computeVisibleBlockFillWidthPx(totalWidth, 1.0f, minFill), 0.001f)
+        assertEquals(totalWidth, computeVisibleBlockFillWidthPx(totalWidth, 1.25f, minFill), 0.001f)
+        // Very narrow capsule never overflows totalWidth
+        assertEquals(6f, computeVisibleBlockFillWidthPx(6f, 0.02f, minFill), 0.001f)
+    }
 }

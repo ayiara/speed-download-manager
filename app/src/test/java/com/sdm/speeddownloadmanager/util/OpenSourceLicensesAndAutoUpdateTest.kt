@@ -171,6 +171,7 @@ class OpenSourceLicensesAndAutoUpdateTest {
         var notifyEnabled = true
         var lastCheckMs = 0L
         var lastNotified: String? = null
+        var hasPermission = false
         var networkCalls = 0
         var postedCount = 0
         var allowPost = false
@@ -192,6 +193,7 @@ class OpenSourceLicensesAndAutoUpdateTest {
             readNotifyUpdates = { notifyEnabled },
             readLastAutoUpdateCheckMs = { lastCheckMs },
             readLastNotifiedVersion = { lastNotified },
+            canPostNotifications = { hasPermission },
             persistCheckTimestamps = { ts -> lastCheckMs = ts },
             persistLastNotifiedVersion = { version -> lastNotified = version },
             postNotification = {
@@ -204,36 +206,47 @@ class OpenSourceLicensesAndAutoUpdateTest {
             }
         )
 
-        // 1. Permission denied -> notification suppressed, lastNotifiedVersion NOT locked
+        // 1. Permission not granted yet -> skipped immediately without network call or cooldown lock
+        assertEquals(AutoUpdateRunOutcome.SkippedNoPermission, coordinator.runCheck(enforceCooldown = true))
+        assertEquals(0, networkCalls)
+        assertEquals(0, postedCount)
+        assertEquals(0L, lastCheckMs)
+        assertEquals(null, lastNotified)
+
+        // 2. Permission check passes, but posting still fails mid-flight -> suppressed,
+        //    NEITHER cooldown NOR lastNotifiedVersion is locked so immediate retry can succeed
+        hasPermission = true
         val suppressed = coordinator.runCheck(enforceCooldown = true)
         assertTrue(suppressed is AutoUpdateRunOutcome.NotificationSuppressed)
         assertEquals(1, networkCalls)
         assertEquals(0, postedCount)
+        assertEquals(0L, lastCheckMs)
         assertEquals(null, lastNotified)
-        assertEquals(nowMs, lastCheckMs)
 
-        // 2. Immediate re-check within 12h cooldown -> skipped without hitting network
-        nowMs += 1_000L
-        assertEquals(AutoUpdateRunOutcome.SkippedCooldown, coordinator.runCheck(enforceCooldown = true))
-        assertEquals(1, networkCalls)
-
-        // 3. After cooldown + permission granted -> notifies once and persists lastNotifiedVersion
+        // 3. Immediate retry 1s later (within 12h) once posting succeeds -> notifies immediately
         allowPost = true
-        nowMs += AutoUpdatePolicy.FOREGROUND_COOLDOWN_MS
+        nowMs += 1_000L
         val notified = coordinator.runCheck(enforceCooldown = true)
         assertTrue(notified is AutoUpdateRunOutcome.Notified)
         assertEquals(2, networkCalls)
         assertEquals(1, postedCount)
+        assertEquals(nowMs, lastCheckMs)
         assertEquals("v1.3.3", lastNotified)
 
-        // 4. After another cooldown for the same version -> deduplicated (no second notification)
+        // 4. Immediate re-check within 12h cooldown after successful delivery -> skipped without hitting network
+        nowMs += 1_000L
+        assertEquals(AutoUpdateRunOutcome.SkippedCooldown, coordinator.runCheck(enforceCooldown = true))
+        assertEquals(2, networkCalls)
+
+        // 5. After cooldown expires for the same version -> deduplicated (no second notification)
         nowMs += AutoUpdatePolicy.FOREGROUND_COOLDOWN_MS
         val deduped = coordinator.runCheck(enforceCooldown = true)
         assertEquals(AutoUpdateRunOutcome.AlreadyNotified("v1.3.3"), deduped)
         assertEquals(3, networkCalls)
         assertEquals(1, postedCount)
+        assertEquals(nowMs, lastCheckMs)
 
-        // 5. Toggle disabled -> skipped immediately without network call
+        // 6. Toggle disabled -> skipped immediately without network call
         notifyEnabled = false
         nowMs += AutoUpdatePolicy.FOREGROUND_COOLDOWN_MS
         assertEquals(AutoUpdateRunOutcome.SkippedDisabled, coordinator.runCheck(enforceCooldown = false))

@@ -7,7 +7,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.sdm.speeddownloadmanager.data.local.AppDatabase
+import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.local.DownloadTaskEntity
+import com.sdm.speeddownloadmanager.engine.DownloadPriority
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import kotlinx.coroutines.runBlocking
@@ -131,20 +133,22 @@ class RoomMigrationInstrumentedTest {
             }
             legacyHelper.close()
 
-            // 2. Open with Room using chained migrations (triggers Room's strict schema validation)
+            // 2. Open with Room using chained migrations up to v12 (triggers Room's strict schema validation)
             val db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
                 .addMigrations(
                     AppDatabase.MIGRATION_7_8,
                     AppDatabase.MIGRATION_8_9,
                     AppDatabase.MIGRATION_9_10,
-                    AppDatabase.MIGRATION_10_11
+                    AppDatabase.MIGRATION_10_11,
+                    AppDatabase.MIGRATION_11_12
                 )
                 .build()
             migratedDb = db
 
             val dao = db.downloadDao()
+            val domainRuleDao = db.domainRuleDao()
 
-            // Verify PRAGMA table_info reflects NOT NULL DEFAULT '' for category, targetSubdir & customHeadersJson
+            // Verify PRAGMA table_info reflects NOT NULL defaults for v8..v12 download_tasks columns
             val columns = mutableMapOf<String, Pair<Int, String?>>()
             db.openHelper.readableDatabase.query("PRAGMA table_info(download_tasks)").use { cursor ->
                 val nameIdx = cursor.getColumnIndexOrThrow("name")
@@ -158,9 +162,26 @@ class RoomMigrationInstrumentedTest {
             assertEquals(1, columns["category"]?.first)
             assertEquals(1, columns["targetSubdir"]?.first)
             assertEquals(1, columns["customHeadersJson"]?.first)
+            assertEquals(1, columns["priority"]?.first)
+            assertEquals(1, columns["speedLimitKbps"]?.first)
             assertEquals("''", columns["category"]?.second)
             assertEquals("''", columns["targetSubdir"]?.second)
             assertEquals("''", columns["customHeadersJson"]?.second)
+            assertEquals("0", columns["priority"]?.second)
+            assertEquals("0", columns["speedLimitKbps"]?.second)
+
+            val bookmarkColumns = mutableMapOf<String, Pair<Int, String?>>()
+            db.openHelper.readableDatabase.query("PRAGMA table_info(bookmarks)").use { cursor ->
+                val nameIdx = cursor.getColumnIndexOrThrow("name")
+                val notNullIdx = cursor.getColumnIndexOrThrow("notnull")
+                val dfltIdx = cursor.getColumnIndexOrThrow("dflt_value")
+                while (cursor.moveToNext()) {
+                    bookmarkColumns[cursor.getString(nameIdx)] =
+                        cursor.getInt(notNullIdx) to cursor.getString(dfltIdx)
+                }
+            }
+            assertEquals(1, bookmarkColumns["folder"]?.first)
+            assertEquals("''", bookmarkColumns["folder"]?.second)
 
             // 3. Assert legacy COMPLETED & PAUSED rows and child chunk rows remain intact
             val completed = dao.getTaskById(1L)
@@ -173,6 +194,8 @@ class RoomMigrationInstrumentedTest {
             assertEquals("", completed.category)
             assertEquals("", completed.targetSubdir)
             assertEquals("", completed.customHeadersJson)
+            assertEquals(DownloadPriority.NORMAL, completed.priority)
+            assertEquals(0, completed.speedLimitKbps)
 
             val paused = dao.getTaskById(2L)
             assertNotNull(paused)
@@ -183,32 +206,54 @@ class RoomMigrationInstrumentedTest {
             assertEquals("", paused.category)
             assertEquals("", paused.targetSubdir)
             assertEquals("", paused.customHeadersJson)
+            assertEquals(DownloadPriority.NORMAL, paused.priority)
+            assertEquals(0, paused.speedLimitKbps)
 
             val chunks = dao.getChunksForTask(2L)
             assertEquals(1, chunks.size)
             assertEquals(8388608L, chunks.first().downloadedBytes)
 
-            // 4. Insert and query a new v9 record with populated category, targetSubdir & customHeadersJson
+            // 4. Insert and query a new v12 record with priority, speedLimitKbps & domain rule
             val headersJson = """{"X-Auth":"token"}"""
             val newId = dao.insertTask(
                 DownloadTaskEntity(
-                    url = "https://releases.example.com/app-v1.1.0.apk",
-                    fileName = "app-v1.1.0.apk",
+                    url = "https://releases.example.com/app-v1.5.0.apk",
+                    fileName = "app-v1.5.0.apk",
                     mimeType = "application/vnd.android.package-archive",
                     category = "APKs",
                     targetSubdir = "SpeedDownloadManager/APKs",
                     customHeadersJson = headersJson,
+                    priority = DownloadPriority.HIGH,
+                    speedLimitKbps = 2048,
                     status = DownloadStatus.QUEUED,
                     threadCount = 4
                 )
             )
             val inserted = dao.getTaskById(newId)
             assertNotNull(inserted)
-            assertEquals("app-v1.1.0.apk", inserted!!.fileName)
+            assertEquals("app-v1.5.0.apk", inserted!!.fileName)
             assertEquals("APKs", inserted.category)
             assertEquals("SpeedDownloadManager/APKs", inserted.targetSubdir)
             assertEquals(headersJson, inserted.customHeadersJson)
+            assertEquals(DownloadPriority.HIGH, inserted.priority)
+            assertEquals(2048, inserted.speedLimitKbps)
             assertEquals(DownloadStatus.QUEUED, inserted.status)
+
+            domainRuleDao.upsertRule(
+                DomainRuleEntity(
+                    hostPattern = "*.example.com",
+                    threadCount = 6,
+                    speedLimitKbps = 4096,
+                    targetSubdir = "Mirror",
+                    useBrowserCookies = true
+                )
+            )
+            val savedRule = domainRuleDao.getRuleByPattern("*.example.com")
+            assertNotNull(savedRule)
+            assertEquals(6, savedRule!!.threadCount)
+            assertEquals(4096, savedRule.speedLimitKbps)
+            assertEquals("Mirror", savedRule.targetSubdir)
+            assertEquals(true, savedRule.useBrowserCookies)
         } finally {
             migratedDb?.close()
             context.deleteDatabase(dbName)
