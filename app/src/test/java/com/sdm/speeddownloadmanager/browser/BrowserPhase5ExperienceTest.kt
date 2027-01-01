@@ -1,0 +1,300 @@
+package com.sdm.speeddownloadmanager.browser
+
+import android.app.Application
+import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
+import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class BrowserPhase5ExperienceTest {
+
+    // =========================================================================
+    // 1. Smart Omnibox: Local Ranking & Deduplication
+    // =========================================================================
+
+    @Test
+    fun buildLocalSuggestions_ranksPrefixHostFirst_deduplicatesAndCapsAtFour() {
+        val bookmarks = listOf(
+            BookmarkEntity(id = 1, title = "Kotlin Docs", url = "https://kotlinlang.org/docs", createdAt = 100L),
+            BookmarkEntity(id = 2, title = "GitHub Home", url = "https://github.com/", createdAt = 200L),
+            BookmarkEntity(id = 3, title = "Git Guide", url = "https://example.org/git-tutorial", createdAt = 300L)
+        )
+        val history = listOf(
+            // Duplicate of bookmark #2 with www + no trailing slash -> must be deduplicated
+            BrowserHistoryEntity(id = 10, title = "GitHub", url = "https://www.github.com", visitedAt = 500L),
+            BrowserHistoryEntity(id = 11, title = "GitLab", url = "https://gitlab.com/explore", visitedAt = 490L),
+            BrowserHistoryEntity(id = 12, title = "Gitea", url = "https://gitea.io/", visitedAt = 480L),
+            BrowserHistoryEntity(id = 13, title = "GitHub Issues", url = "https://github.com/issues", visitedAt = 470L),
+            BrowserHistoryEntity(id = 14, title = "Learning Git", url = "https://news.ycombinator.com/git", visitedAt = 460L)
+        )
+
+        val results = OmniboxSuggestionEngine.buildLocalSuggestions(
+            query = "git",
+            bookmarks = bookmarks,
+            history = history
+        )
+
+        assertEquals(OmniboxSuggestionEngine.DEFAULT_MAX_LOCAL_RESULTS, results.size)
+        // Host prefix match + bookmark boost puts GitHub first, and www.github.com duplicate is removed
+        assertEquals("https://github.com/", results[0].queryOrUrl)
+        assertEquals(OmniboxSuggestionType.BOOKMARK, results[0].type)
+        assertEquals(
+            results.map { OmniboxSuggestionEngine.normalizeUrlForDedup(it.queryOrUrl) }.distinct().size,
+            results.size
+        )
+    }
+
+    // =========================================================================
+    // 2. Smart Omnibox: Live Suggestion Parsers (Google, DuckDuckGo, Bing, Brave, Ecosia)
+    // =========================================================================
+
+    @Test
+    fun parseSuggestionsResponse_parsesGoogleAndBingOpenSearchFormat() {
+        val googleJson = """["kotlin", ["kotlin", "kotlin coroutines", "kotlin flow", "Kotlin Flow", "kotlin multiplatform"]]"""
+        val parsed = OmniboxSuggestionEngine.parseSuggestionsResponse(
+            rawBody = googleJson,
+            originalQuery = "kotlin"
+        )
+
+        assertEquals(
+            listOf("kotlin coroutines", "kotlin flow", "kotlin multiplatform"),
+            parsed
+        )
+    }
+
+    @Test
+    fun parseSuggestionsResponse_parsesDuckDuckGoLegacyAndObjectFormats() {
+        val ddgLegacyJson = """[{"phrase":"android studio"},{"phrase":"android jetpack compose"},{"phrase":"android"}]"""
+        val parsedDdg = OmniboxSuggestionEngine.parseSuggestionsResponse(
+            rawBody = ddgLegacyJson,
+            originalQuery = "android"
+        )
+        assertEquals(listOf("android studio", "android jetpack compose"), parsedDdg)
+
+        val objectJson = """{"query":"speed","suggestions":["speed test","speed download manager"]}"""
+        val parsedObj = OmniboxSuggestionEngine.parseSuggestionsResponse(
+            rawBody = objectJson,
+            originalQuery = "speed"
+        )
+        assertEquals(listOf("speed test", "speed download manager"), parsedObj)
+    }
+
+    @Test
+    fun parseSuggestionsResponse_malformedOrEmptyBody_failsSilently() {
+        assertTrue(OmniboxSuggestionEngine.parseSuggestionsResponse("").isEmpty())
+        assertTrue(OmniboxSuggestionEngine.parseSuggestionsResponse("{broken json").isEmpty())
+        assertTrue(OmniboxSuggestionEngine.parseSuggestionsResponse(null).isEmpty())
+    }
+
+    // =========================================================================
+    // 3. Smart Omnibox: Strict Privacy Guardrails
+    // =========================================================================
+
+    @Test
+    fun shouldFetchLiveSuggestions_blocksPrivateTabsDisabledSettingUrlsAndUnsupportedEngines() {
+        // Allowed in normal tab for search keywords on supported engines
+        assertTrue(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "android compose",
+                engine = BrowserSearchEngine.GOOGLE,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+        assertTrue(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "privacy browser",
+                engine = BrowserSearchEngine.DUCKDUCKGO,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+        assertTrue(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "kotlin flow",
+                engine = BrowserSearchEngine.BING,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+        assertTrue(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "kotlin flow",
+                engine = BrowserSearchEngine.BRAVE,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+        assertTrue(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "plant trees",
+                engine = BrowserSearchEngine.ECOSIA,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+
+        // Blocked in Private tabs
+        assertFalse(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "android compose",
+                engine = BrowserSearchEngine.GOOGLE,
+                isPrivate = true,
+                searchSuggestionsEnabled = true
+            )
+        )
+
+        // Blocked when user disables search suggestions
+        assertFalse(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "android compose",
+                engine = BrowserSearchEngine.GOOGLE,
+                isPrivate = false,
+                searchSuggestionsEnabled = false
+            )
+        )
+
+        // Blocked for URLs, domains, IPs, localhost
+        val urlLikeInputs = listOf(
+            "https://example.com",
+            "http://internal.corp/secret",
+            "github.com",
+            "192.168.1.1",
+            "localhost:8080",
+            "about:blank"
+        )
+        urlLikeInputs.forEach { input ->
+            assertFalse(
+                "Expected URL-like input '$input' to block live suggestions",
+                OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                    query = input,
+                    engine = BrowserSearchEngine.GOOGLE,
+                    isPrivate = false,
+                    searchSuggestionsEnabled = true
+                )
+            )
+        }
+
+        // Safely skipped for STARTPAGE and CUSTOM
+        assertFalse(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "android compose",
+                engine = BrowserSearchEngine.STARTPAGE,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+        assertFalse(
+            OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = "android compose",
+                engine = BrowserSearchEngine.CUSTOM,
+                isPrivate = false,
+                searchSuggestionsEnabled = true
+            )
+        )
+    }
+
+    @Test
+    fun fetchLiveSuggestions_inPrivateTab_neverInvokesHttpClient() = runTest {
+        var clientCalled = false
+        val results = OmniboxSuggestionEngine.fetchLiveSuggestions(
+            query = "secret query",
+            engine = BrowserSearchEngine.GOOGLE,
+            isPrivate = true,
+            searchSuggestionsEnabled = true,
+            clientProvider = {
+                clientCalled = true
+                OkHttpClient()
+            }
+        )
+        assertTrue(results.isEmpty())
+        assertFalse(clientCalled)
+    }
+
+    // =========================================================================
+    // 4. Swipe Address Bar Neighbor Tab Calculation
+    // =========================================================================
+
+    @Test
+    fun findNeighborTabId_staysWithinSamePrivacySegmentAndRespectsBoundaries() {
+        val tabs = listOf(
+            BrowserTabState(tabId = "n1", isPrivate = false),
+            BrowserTabState(tabId = "p1", isPrivate = true),
+            BrowserTabState(tabId = "n2", isPrivate = false),
+            BrowserTabState(tabId = "p2", isPrivate = true),
+            BrowserTabState(tabId = "n3", isPrivate = false)
+        )
+
+        // Normal segment: n1 <-> n2 <-> n3 (never jumps to p1 or p2)
+        assertNull(BrowserTabSwipeHelper.findNeighborTabId(tabs, "n1", direction = -1))
+        assertEquals("n2", BrowserTabSwipeHelper.findNeighborTabId(tabs, "n1", direction = +1))
+        assertEquals("n1", BrowserTabSwipeHelper.findNeighborTabId(tabs, "n2", direction = -1))
+        assertEquals("n3", BrowserTabSwipeHelper.findNeighborTabId(tabs, "n2", direction = +1))
+        assertNull(BrowserTabSwipeHelper.findNeighborTabId(tabs, "n3", direction = +1))
+
+        // Private segment: p1 <-> p2 (never jumps to n1, n2, or n3)
+        assertNull(BrowserTabSwipeHelper.findNeighborTabId(tabs, "p1", direction = -1))
+        assertEquals("p2", BrowserTabSwipeHelper.findNeighborTabId(tabs, "p1", direction = +1))
+        assertEquals("p1", BrowserTabSwipeHelper.findNeighborTabId(tabs, "p2", direction = -1))
+        assertNull(BrowserTabSwipeHelper.findNeighborTabId(tabs, "p2", direction = +1))
+
+        // Direction 0 is a no-op
+        assertNull(BrowserTabSwipeHelper.findNeighborTabId(tabs, "n2", direction = 0))
+    }
+
+    // =========================================================================
+    // 5. Page Text Zoom Helper (75%..200%, 5% step, reset 100%)
+    // =========================================================================
+
+    @Test
+    fun textZoomHelper_clampsStepsAndResetsAccurately() {
+        assertEquals(75, BrowserTextZoomHelper.clamp(10))
+        assertEquals(200, BrowserTextZoomHelper.clamp(500))
+        assertEquals(125, BrowserTextZoomHelper.clamp(125))
+
+        assertEquals(105, BrowserTextZoomHelper.stepUp(100))
+        assertEquals(200, BrowserTextZoomHelper.stepUp(200))
+        assertEquals(200, BrowserTextZoomHelper.stepUp(198))
+
+        assertEquals(95, BrowserTextZoomHelper.stepDown(100))
+        assertEquals(75, BrowserTextZoomHelper.stepDown(75))
+        assertEquals(75, BrowserTextZoomHelper.stepDown(77))
+
+        assertEquals(100, BrowserTextZoomHelper.reset())
+    }
+
+    // =========================================================================
+    // 6. Clear Browsing Data Granular Defaults & Validation
+    // =========================================================================
+
+    @Test
+    fun clearBrowsingDataOptions_defaultsAndEmptySelectionGuard() {
+        val defaults = ClearBrowsingDataOptions()
+        assertTrue(defaults.clearHistory)
+        assertTrue(defaults.clearCache)
+        assertTrue(defaults.clearCookiesAndSiteData)
+        assertFalse(defaults.clearSavedSession)
+        assertFalse(defaults.clearPerSiteSettings)
+        assertTrue(defaults.hasAnySelection)
+
+        val noneSelected = ClearBrowsingDataOptions(
+            clearHistory = false,
+            clearCache = false,
+            clearCookiesAndSiteData = false,
+            clearSavedSession = false,
+            clearPerSiteSettings = false
+        )
+        assertFalse(noneSelected.hasAnySelection)
+    }
+}

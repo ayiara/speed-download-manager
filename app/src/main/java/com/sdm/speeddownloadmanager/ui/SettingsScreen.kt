@@ -483,6 +483,11 @@ fun SettingsRoute(
                                         handleNavigateTo(SettingsDestination.ADBLOCK_FILTERS, null)
                                     },
                                     onSaveSearchEngine = viewModel::setBrowserSearchEngine,
+                                    onSearchSuggestionsChange = viewModel::setSearchSuggestionsEnabled,
+                                    onBrowserToolbarAtBottomChange = viewModel::setBrowserToolbarAtBottom,
+                                    onClearBrowsingData = { options ->
+                                        viewModel.clearBrowsingData(options, onShowMessage)
+                                    },
                                     onClipboardMonitorChange = viewModel::setClipboardMonitorEnabled,
                                     onSoundOnCompleteChange = viewModel::setSoundOnComplete
                                 )

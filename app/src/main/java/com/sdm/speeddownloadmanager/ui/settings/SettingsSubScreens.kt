@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.FileDownload
@@ -90,6 +91,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.ClearBrowsingDataDialog
+import com.sdm.speeddownloadmanager.browser.ClearBrowsingDataOptions
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -1483,18 +1486,25 @@ fun BrowserPrivacySettingsScreen(
     onClipboardMonitorChange: (Boolean) -> Unit,
     onSoundOnCompleteChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    onSaveSearchEngine: (BrowserSearchEngine, String) -> Unit = { _, _ -> }
+    onSaveSearchEngine: (BrowserSearchEngine, String) -> Unit = { _, _ -> },
+    onSearchSuggestionsChange: (Boolean) -> Unit = {},
+    onBrowserToolbarAtBottomChange: (Boolean) -> Unit = {},
+    onClearBrowsingData: (ClearBrowsingDataOptions) -> Unit = {}
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val listState = rememberLazyListState()
     var activeHighlight by remember { mutableStateOf(highlightKey) }
+    var showClearBrowsingDataDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(highlightKey) {
         if (highlightKey != null) {
             activeHighlight = highlightKey
             val targetIndex = when (highlightKey) {
                 SettingsHighlightKeys.ADBLOCK_DEFAULT,
+                SettingsHighlightKeys.SEARCH_SUGGESTIONS,
+                SettingsHighlightKeys.BROWSER_TOOLBAR_BOTTOM,
+                SettingsHighlightKeys.CLEAR_BROWSING_DATA,
                 SettingsHighlightKeys.CLIPBOARD,
                 SettingsHighlightKeys.NOTIFICATION_SOUND -> 0
                 SettingsHighlightKeys.SEARCH_ENGINE -> 1
@@ -1590,6 +1600,75 @@ fun BrowserPrivacySettingsScreen(
                     SettingsGroupDivider()
 
                     SettingSwitchRow(
+                        title = stringResource(R.string.settings_search_suggestions_title),
+                        subtitle = stringResource(R.string.settings_search_suggestions_desc),
+                        checked = settings.searchSuggestionsEnabled,
+                        onCheckedChange = onSearchSuggestionsChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.SEARCH_SUGGESTIONS
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
+                        title = stringResource(R.string.settings_browser_toolbar_bottom_title),
+                        subtitle = stringResource(R.string.settings_browser_toolbar_bottom_desc),
+                        checked = settings.browserToolbarAtBottom,
+                        onCheckedChange = onBrowserToolbarAtBottomChange,
+                        isHighlighted = activeHighlight == SettingsHighlightKeys.BROWSER_TOOLBAR_BOTTOM
+                    )
+
+                    SettingsGroupDivider()
+
+                    val isClearDataHighlighted = activeHighlight == SettingsHighlightKeys.CLEAR_BROWSING_DATA
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .then(
+                                if (isClearDataHighlighted) {
+                                    Modifier.background(
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { showClearBrowsingDataDialog = true }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_clear_browsing_data_title),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_clear_browsing_data_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    SettingsGroupDivider()
+
+                    SettingSwitchRow(
                         title = stringResource(R.string.settings_clipboard_monitor),
                         subtitle = stringResource(R.string.settings_clipboard_monitor_desc),
                         checked = settings.clipboardMonitorEnabled,
@@ -1620,6 +1699,16 @@ fun BrowserPrivacySettingsScreen(
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+
+    if (showClearBrowsingDataDialog) {
+        ClearBrowsingDataDialog(
+            onConfirm = { options ->
+                showClearBrowsingDataDialog = false
+                onClearBrowsingData(options)
+            },
+            onDismiss = { showClearBrowsingDataDialog = false }
+        )
     }
 }
 

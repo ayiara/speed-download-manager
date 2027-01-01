@@ -14,7 +14,9 @@ import android.os.Message
 import android.os.SystemClock
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -97,6 +99,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +111,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -220,6 +224,9 @@ fun InAppBrowserScreen(
     val appliedDesktopModeByTab = remember { HashMap<String, Boolean>() }
     val appliedJsEnabledByTab = remember { HashMap<String, Boolean>() }
     val appliedWebDarkModeByTab = remember { HashMap<String, Boolean>() }
+    val appliedTextZoomByTab = remember { HashMap<String, Int>() }
+    var pullRefreshProgress by remember { mutableFloatStateOf(0f) }
+    var pullRefreshReady by remember { mutableStateOf(false) }
     val tabUserAgentByTab = remember { ConcurrentHashMap<String, String>() }
     val temporarilyAllowedUrlByTab = remember { ConcurrentHashMap<String, String>() }
 
@@ -470,6 +477,7 @@ fun InAppBrowserScreen(
             appliedDesktopModeByTab.remove(pid)
             appliedJsEnabledByTab.remove(pid)
             appliedWebDarkModeByTab.remove(pid)
+            appliedTextZoomByTab.remove(pid)
             tabUserAgentByTab.remove(pid)
             temporarilyAllowedUrlByTab.remove(pid)
             documentStartAntiPopunderController.detachTab(pid)
@@ -656,7 +664,9 @@ fun InAppBrowserScreen(
             activeTempPopups.clear()
             webViewIsPrivateByTab.clear()
             appliedDesktopModeByTab.clear()
+            appliedJsEnabledByTab.clear()
             appliedWebDarkModeByTab.clear()
+            appliedTextZoomByTab.clear()
             tabUserAgentByTab.clear()
             temporarilyAllowedUrlByTab.clear()
             documentStartAntiPopunderController.detachAll()
@@ -739,7 +749,10 @@ fun InAppBrowserScreen(
                     onOpenVideoExtractor(pageUrl, headers)
                 }
 
-                if (fullscreenCustomView == null) {
+                val toolbarAtBottom = uiState.browserToolbarAtBottom
+
+                @Composable
+                fun RenderAddressBar(atBottom: Boolean) {
                     BrowserTopAddressBar(
                         url = activeTab.url,
                         isNewTabPage = activeTab.isNewTabPage,
@@ -752,6 +765,12 @@ fun InAppBrowserScreen(
                         detectedMediaCount = activeTab.detectedLinks.size,
                         tabCount = uiState.tabs.size,
                         isExtractorPlatform = isActiveTabExtractorPlatform,
+                        isAtBottom = atBottom,
+                        bottomInsetPadding = bottomNavOverlayPadding,
+                        onSwipeTab = { direction ->
+                            captureTabThumbnail(activeTab)
+                            viewModel.switchToNeighborTab(direction)
+                        },
                         onAddressBarClick = { isAddressOverlayOpen = true },
                         onShieldClick = viewModel::openSiteShield,
                         onReloadOrStopClick = {
@@ -783,6 +802,54 @@ fun InAppBrowserScreen(
                         onOpenTabSwitcher = ::openTabSwitcherWithCapture,
                         onOpenGridMenu = viewModel::openGridMenu
                     )
+                }
+
+                @Composable
+                fun RenderFindInPageBar() {
+                    AnimatedVisibility(
+                        visible = isFindInPageVisible && !activeTab.isNewTabPage && fullscreenCustomView == null,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        FindInPageBar(
+                            query = findQuery,
+                            activeMatchIndex = findActiveMatchIndex,
+                            totalMatches = findTotalMatches,
+                            onQueryChange = { newQuery ->
+                                findQuery = newQuery
+                                val activeWv = webViewsByTabId[activeTab.tabId]
+                                if (activeWv != null) {
+                                    if (newQuery.isEmpty()) {
+                                        activeWv.clearMatches()
+                                        findActiveMatchIndex = 0
+                                        findTotalMatches = 0
+                                    } else {
+                                        activeWv.setFindListener { activeOrdinal, numberOfMatches, _ ->
+                                            findActiveMatchIndex = activeOrdinal
+                                            findTotalMatches = numberOfMatches
+                                        }
+                                        activeWv.findAllAsync(newQuery)
+                                    }
+                                }
+                            },
+                            onFindPrev = { webViewsByTabId[activeTab.tabId]?.findNext(false) },
+                            onFindNext = { webViewsByTabId[activeTab.tabId]?.findNext(true) },
+                            onClose = { closeFindInPage() }
+                        )
+                    }
+                }
+
+                if (fullscreenCustomView == null) {
+                    if (!toolbarAtBottom) {
+                        RenderAddressBar(atBottom = false)
+                    } else {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface)
+                                .statusBarsPadding()
+                        )
+                    }
                 }
 
                 // 2. Smart Re-Auth Mode Banner
@@ -838,37 +905,9 @@ fun InAppBrowserScreen(
                     }
                 }
 
-                // 3. Find in Page Bar (above WebView)
-                AnimatedVisibility(
-                    visible = isFindInPageVisible && !activeTab.isNewTabPage && fullscreenCustomView == null,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    FindInPageBar(
-                        query = findQuery,
-                        activeMatchIndex = findActiveMatchIndex,
-                        totalMatches = findTotalMatches,
-                        onQueryChange = { newQuery ->
-                            findQuery = newQuery
-                            val activeWv = webViewsByTabId[activeTab.tabId]
-                            if (activeWv != null) {
-                                if (newQuery.isEmpty()) {
-                                    activeWv.clearMatches()
-                                    findActiveMatchIndex = 0
-                                    findTotalMatches = 0
-                                } else {
-                                    activeWv.setFindListener { activeOrdinal, numberOfMatches, _ ->
-                                        findActiveMatchIndex = activeOrdinal
-                                        findTotalMatches = numberOfMatches
-                                    }
-                                    activeWv.findAllAsync(newQuery)
-                                }
-                            }
-                        },
-                        onFindPrev = { webViewsByTabId[activeTab.tabId]?.findNext(false) },
-                        onFindNext = { webViewsByTabId[activeTab.tabId]?.findNext(true) },
-                        onClose = { closeFindInPage() }
-                    )
+                // 3. Find in Page Bar (above WebView when toolbar is at top)
+                if (!toolbarAtBottom) {
+                    RenderFindInPageBar()
                 }
 
                 // 4. Main WebView / Speed Dial Viewport
@@ -878,10 +917,34 @@ fun InAppBrowserScreen(
                         .fillMaxWidth()
                         .imePadding()
                 ) {
+                    val canPullToRefresh = !activeTab.isNewTabPage &&
+                        !activeTab.isRendererCrashed &&
+                        activeTab.pageError == null &&
+                        fullscreenCustomView == null &&
+                        !activeTab.isLoading
+                    val latestCanPullToRefresh by rememberUpdatedState(canPullToRefresh)
+                    val latestActiveTabIdForPull by rememberUpdatedState(activeTab.tabId)
+
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { viewContext ->
-                            FrameLayout(viewContext).apply {
+                            PullToRefreshWebViewContainer(
+                                context = viewContext,
+                                isPullEnabled = { latestCanPullToRefresh },
+                                activeWebViewProvider = { webViewsByTabId[latestActiveTabIdForPull] },
+                                onPullProgress = { progress, ready ->
+                                    pullRefreshProgress = progress
+                                    pullRefreshReady = ready
+                                },
+                                onRefreshTriggered = {
+                                    val tabId = latestActiveTabIdForPull
+                                    val wv = webViewsByTabId[tabId]
+                                    if (wv != null) {
+                                        viewModel.onReloadStarted(tabId)
+                                        wv.reload()
+                                    }
+                                }
+                            ).apply {
                                 layoutParams = ViewGroup.LayoutParams(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -916,6 +979,7 @@ fun InAppBrowserScreen(
                                 appliedDesktopModeByTab.remove(removedId)
                                 appliedJsEnabledByTab.remove(removedId)
                                 appliedWebDarkModeByTab.remove(removedId)
+                                appliedTextZoomByTab.remove(removedId)
                                 tabUserAgentByTab.remove(removedId)
                                 temporarilyAllowedUrlByTab.remove(removedId)
                                 documentStartAntiPopunderController.detachTab(removedId)
@@ -946,6 +1010,7 @@ fun InAppBrowserScreen(
                                     appliedDesktopModeByTab.remove(victimId)
                                     appliedJsEnabledByTab.remove(victimId)
                                     appliedWebDarkModeByTab.remove(victimId)
+                                    appliedTextZoomByTab.remove(victimId)
                                     tabUserAgentByTab.remove(victimId)
                                     temporarilyAllowedUrlByTab.remove(victimId)
                                     documentStartAntiPopunderController.detachTab(victimId)
@@ -1018,6 +1083,7 @@ fun InAppBrowserScreen(
                                         appliedDesktopModeByTab.remove(crashedTabId)
                                         appliedJsEnabledByTab.remove(crashedTabId)
                                         appliedWebDarkModeByTab.remove(crashedTabId)
+                                        appliedTextZoomByTab.remove(crashedTabId)
                                         tabUserAgentByTab.remove(crashedTabId)
                                         temporarilyAllowedUrlByTab.remove(crashedTabId)
                                         documentStartAntiPopunderController.detachTab(crashedTabId)
@@ -1032,6 +1098,8 @@ fun InAppBrowserScreen(
                                 created.settings.javaScriptEnabled = initialJsEnabled
                                 appliedJsEnabledByTab[tab.tabId] = initialJsEnabled
                                 appliedWebDarkModeByTab[tab.tabId] = uiState.isWebDarkModeEnabled
+                                created.settings.textZoom = uiState.browserTextZoomPercent
+                                appliedTextZoomByTab[tab.tabId] = uiState.browserTextZoomPercent
                                 syncDocumentStartAntiPopunder(tab.tabId, created, tab.url)
                                 applyWebDarkModeSettings(created, uiState.isWebDarkModeEnabled, injectCssNow = false)
                                 container.addView(
@@ -1125,6 +1193,13 @@ fun InAppBrowserScreen(
                                         injectCssNow = !tab.isNewTabPage
                                     )
                                 }
+
+                                val desiredTextZoom = uiState.browserTextZoomPercent
+                                val prevTextZoom = appliedTextZoomByTab[tab.tabId]
+                                if (prevTextZoom != desiredTextZoom) {
+                                    appliedTextZoomByTab[tab.tabId] = desiredTextZoom
+                                    wv.settings.textZoom = desiredTextZoom
+                                }
                             }
 
                             for ((id, wv) in webViewsByTabId) {
@@ -1178,13 +1253,76 @@ fun InAppBrowserScreen(
                         )
                     }
 
+                    // Pull-to-Refresh visual indicator pill (only appears while dragging at scrollY == 0)
+                    if (pullRefreshProgress > 0.05f && fullscreenCustomView == null && !activeTab.isNewTabPage) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .graphicsLayer {
+                                    alpha = pullRefreshProgress.coerceIn(0f, 1f)
+                                    translationY = (pullRefreshProgress - 1f) * 24f
+                                },
+                            shape = RoundedCornerShape(24.dp),
+                            color = if (pullRefreshReady) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                if (pullRefreshReady) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                } else {
+                                    SdmTheme.dividerColor
+                                }
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .graphicsLayer {
+                                            rotationZ = pullRefreshProgress * 220f
+                                        },
+                                    tint = if (pullRefreshReady) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Text(
+                                    text = if (pullRefreshReady) {
+                                        stringResource(R.string.browser_pull_to_refresh_release)
+                                    } else {
+                                        stringResource(R.string.browser_pull_to_refresh_pull)
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (pullRefreshReady) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     // Snackbar host inside Browser viewport (sleek dark-friendly pill, non-glaring)
                     SnackbarHost(
                         hostState = browserSnackbarHostState,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .then(
-                                if (activeTab.isNewTabPage) {
+                                if (activeTab.isNewTabPage && !toolbarAtBottom) {
                                     Modifier
                                         .navigationBarsPadding()
                                         .padding(bottom = bottomNavOverlayPadding)
@@ -1200,6 +1338,12 @@ fun InAppBrowserScreen(
                             onActionClick = { snackbarData.performAction() }
                         )
                     }
+                }
+
+                // Bottom-positioned Find in Page + Address Bar (Firefox-style one-handed mode)
+                if (toolbarAtBottom && fullscreenCustomView == null) {
+                    RenderFindInPageBar()
+                    RenderAddressBar(atBottom = true)
                 }
 
                 // 5. Thumb-Friendly Bottom Browser Toolbar (56.dp, 5 proportional 1DM+-style buttons)
@@ -1229,14 +1373,19 @@ fun InAppBrowserScreen(
                 }
             }
 
-            // Focused Address Overlay (Auto-Select All, Paste & Go, Copy, Share, Real-Time Autocomplete)
+            // Focused Address Overlay (Auto-Select All, Paste & Go, Copy, Share, Smart Omnibox)
             if (isVisible && isAddressOverlayOpen && fullscreenCustomView == null) {
                 FocusedAddressOverlay(
                     initialUrl = if (activeTab.isNewTabPage) "" else activeTab.url,
                     isPrivate = activeTab.isPrivate,
                     bookmarks = uiState.bookmarks,
                     history = uiState.history,
+                    liveSearchSuggestions = uiState.liveSearchSuggestions,
+                    onQueryChanged = { queryText ->
+                        viewModel.updateOmniboxQuery(queryText, activeTab.isPrivate)
+                    },
                     onSubmit = { rawInput ->
+                        viewModel.clearLiveSuggestions()
                         isAddressOverlayOpen = false
                         viewModel.navigateActiveTab(rawInput)
                     },
@@ -1248,7 +1397,10 @@ fun InAppBrowserScreen(
                         sharePageUrl(context, urlToShare, activeTab.title)
                     },
                     onDeleteHistoryItem = viewModel::deleteHistoryItem,
-                    onDismiss = { isAddressOverlayOpen = false }
+                    onDismiss = {
+                        viewModel.clearLiveSuggestions()
+                        isAddressOverlayOpen = false
+                    }
                 )
             }
 
@@ -1667,6 +1819,7 @@ fun InAppBrowserScreen(
             isCurrentSiteWhitelisted = uiState.isCurrentSiteWhitelisted,
             isDesktopMode = activeTab.isDesktopMode,
             isWebDarkModeEnabled = uiState.isWebDarkModeEnabled,
+            textZoomPercent = uiState.browserTextZoomPercent,
             onNewTab = {
                 captureTabThumbnail(activeTab)
                 viewModel.createNewTab(isPrivate = false)
@@ -1711,6 +1864,9 @@ fun InAppBrowserScreen(
             },
             onToggleDesktopMode = viewModel::toggleDesktopModeForActiveTab,
             onToggleWebDarkMode = viewModel::toggleWebDarkMode,
+            onDecreaseTextZoom = viewModel::decreaseTextZoom,
+            onResetTextZoom = viewModel::resetTextZoom,
+            onIncreaseTextZoom = viewModel::increaseTextZoom,
             onOpenFindInPage = {
                 if (!activeTab.isNewTabPage) {
                     isFindInPageVisible = true
@@ -1750,7 +1906,10 @@ fun InAppBrowserScreen(
             onDeleteHistoryEntry = viewModel::deleteHistoryEntry,
             onClearHistory = viewModel::clearAllHistory,
             onDismiss = viewModel::closeBookmarkHistorySheet,
-            onUpdateBookmarkFolder = viewModel::updateBookmarkFolder
+            onUpdateBookmarkFolder = viewModel::updateBookmarkFolder,
+            onClearBrowsingData = { options ->
+                viewModel.clearBrowsingData(options, webViewsByTabId.values.toList())
+            }
         )
     }
 }
@@ -3711,3 +3870,110 @@ private const val MAX_HEADLESS_POPUP_REDIRECT_HOPS = 3
 private const val AD_BLOCK_SNACKBAR_DURATION_MS = 1_800L
 private const val DEFAULT_SNACKBAR_DURATION_MS = 2_400L
 private const val TAB_THUMBNAIL_CAPTURE_DEBOUNCE_MS = 250L
+
+/**
+ * Lightweight FrameLayout container for WebViews that implements safe Pull-to-Refresh:
+ * - Only intercepts single-finger downward drags when the active WebView is strictly at `scrollY == 0`
+ *   and pull-to-refresh is enabled (not on New Tab Page, error overlay, or fullscreen video).
+ * - Never intercepts horizontal swipes, pinch-zoom, or vertical scrolling when `scrollY > 0`.
+ */
+@SuppressLint("ViewConstructor")
+private class PullToRefreshWebViewContainer(
+    context: Context,
+    private val isPullEnabled: () -> Boolean,
+    private val activeWebViewProvider: () -> WebView?,
+    private val onPullProgress: (progress: Float, isReady: Boolean) -> Unit,
+    private val onRefreshTriggered: () -> Unit
+) : FrameLayout(context) {
+
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val triggerThresholdPx = 80f * context.resources.displayMetrics.density
+    private val maxPullPx = triggerThresholdPx * 1.45f
+
+    private var downX = 0f
+    private var downY = 0f
+    private var isDragging = false
+    private var currentPullPx = 0f
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        if (!isPullEnabled()) {
+            resetPullIfNeeded()
+            return false
+        }
+        val activeWebView = activeWebViewProvider()
+        if (activeWebView == null || activeWebView.scrollY != 0) {
+            resetPullIfNeeded()
+            return false
+        }
+
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                isDragging = false
+                currentPullPx = 0f
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                resetPullIfNeeded()
+                return false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (ev.pointerCount > 1) {
+                    resetPullIfNeeded()
+                    return false
+                }
+                val dy = ev.y - downY
+                val dx = ev.x - downX
+                if (dy > touchSlop && dy > kotlin.math.abs(dx) * 1.5f && activeWebView.scrollY == 0) {
+                    isDragging = true
+                    return true
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                resetPullIfNeeded()
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isDragging) return super.onTouchEvent(event)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount > 1) {
+                    resetPullIfNeeded()
+                    return false
+                }
+                val dy = (event.y - downY).coerceAtLeast(0f)
+                currentPullPx = (dy * 0.5f).coerceAtMost(maxPullPx)
+                val progress = (currentPullPx / triggerThresholdPx).coerceIn(0f, 1.25f)
+                onPullProgress(progress, currentPullPx >= triggerThresholdPx)
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                val shouldTrigger = currentPullPx >= triggerThresholdPx
+                resetPullIfNeeded()
+                if (shouldTrigger) {
+                    onRefreshTriggered()
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                resetPullIfNeeded()
+                return true
+            }
+        }
+        return true
+    }
+
+    private fun resetPullIfNeeded() {
+        val hadProgress = isDragging || currentPullPx > 0f
+        isDragging = false
+        currentPullPx = 0f
+        if (hadProgress) {
+            onPullProgress(0f, false)
+        }
+    }
+}

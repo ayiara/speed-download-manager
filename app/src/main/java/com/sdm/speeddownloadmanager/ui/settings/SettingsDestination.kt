@@ -46,6 +46,9 @@ object SettingsHighlightKeys {
     const val ADBLOCK_FILTERS = "adblock_filters"
     const val ADBLOCK_WHITELIST = "adblock_whitelist"
     const val SEARCH_ENGINE = "search_engine"
+    const val SEARCH_SUGGESTIONS = "search_suggestions"
+    const val BROWSER_TOOLBAR_BOTTOM = "browser_toolbar_bottom"
+    const val CLEAR_BROWSING_DATA = "clear_browsing_data"
     const val CLIPBOARD = "clipboard"
     const val NOTIFICATION_SOUND = "notification_sound"
     const val INTERNAL_STORAGE = "internal_storage"
@@ -229,6 +232,36 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         keywords = listOf(
             "search", "engine", "mesin pencari", "pencarian", "browser",
             "google", "duckduckgo", "bing", "brave", "startpage", "ecosia", "custom", "kustom"
+        )
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.SEARCH_SUGGESTIONS,
+        titleRes = R.string.settings_search_suggestions_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf(
+            "search", "suggestions", "saran", "pencarian", "omnibox", "autocomplete",
+            "browser", "address bar", "bilah alamat", "privacy", "privasi"
+        )
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.BROWSER_TOOLBAR_BOTTOM,
+        titleRes = R.string.settings_browser_toolbar_bottom_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf(
+            "toolbar", "address bar", "bilah alamat", "bottom", "bawah", "top", "atas",
+            "position", "posisi", "one-handed", "satu tangan", "firefox", "browser"
+        )
+    ),
+    SettingsSearchEntry(
+        key = SettingsHighlightKeys.CLEAR_BROWSING_DATA,
+        titleRes = R.string.settings_clear_browsing_data_title,
+        categoryTitleRes = R.string.settings_hub_browser_title,
+        destination = SettingsDestination.BROWSER_PRIVACY,
+        keywords = listOf(
+            "clear", "hapus", "browsing data", "data penjelajahan", "history", "riwayat",
+            "cache", "cookies", "cookie", "session", "tabs", "site settings", "browser", "privacy", "privasi"
         )
     ),
     SettingsSearchEntry(

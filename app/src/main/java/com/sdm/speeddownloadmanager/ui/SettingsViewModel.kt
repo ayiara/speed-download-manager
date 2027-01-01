@@ -500,6 +500,35 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setSearchSuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setSearchSuggestionsEnabled(enabled)
+        }
+    }
+
+    fun setBrowserToolbarAtBottom(atBottom: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setBrowserToolbarAtBottom(atBottom)
+        }
+    }
+
+    fun clearBrowsingData(
+        options: com.sdm.speeddownloadmanager.browser.ClearBrowsingDataOptions,
+        onMessage: (String) -> Unit
+    ) {
+        if (!options.hasAnySelection) return
+        viewModelScope.launch {
+            com.sdm.speeddownloadmanager.browser.BrowserDataCleaner.clear(
+                context = app,
+                browserDao = app.database.browserDao(),
+                settingsRepository = settingsRepository,
+                options = options
+            )
+            val localizedCtx = LocaleHelper.wrapContext(app)
+            onMessage(localizedCtx.getString(R.string.clear_browsing_data_done))
+        }
+    }
+
     fun removeAdBlockerWhitelistDomain(domain: String, onMessage: (String) -> Unit) {
         viewModelScope.launch {
             settingsRepository.toggleAdBlockerWhitelistDomain(domain)

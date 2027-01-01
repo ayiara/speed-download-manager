@@ -76,10 +76,13 @@ data class BackupSettings(
     val searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
     val customSearchEngineUrl: String = "",
     val desktopModeDomains: Set<String> = emptySet(),
-    val jsDisabledDomains: Set<String> = emptySet()
+    val jsDisabledDomains: Set<String> = emptySet(),
+    val searchSuggestionsEnabled: Boolean = true,
+    val browserToolbarAtBottom: Boolean = false,
+    val browserTextZoomPercent: Int = AppSettings.DEFAULT_BROWSER_TEXT_ZOOM
 ) {
     companion object {
-        const val EXPORTED_SETTINGS_COUNT = 39
+        const val EXPORTED_SETTINGS_COUNT = 42
 
         fun fromAppSettings(settings: AppSettings): BackupSettings = BackupSettings(
             defaultThreadCount = settings.defaultThreadCount,
@@ -138,7 +141,13 @@ data class BackupSettings(
                 .toSortedSet(),
             jsDisabledDomains = settings.jsDisabledDomains
                 .mapNotNull { PerSiteBrowserPolicy.normalizeDomain(it) }
-                .toSortedSet()
+                .toSortedSet(),
+            searchSuggestionsEnabled = settings.searchSuggestionsEnabled,
+            browserToolbarAtBottom = settings.browserToolbarAtBottom,
+            browserTextZoomPercent = settings.browserTextZoomPercent.coerceIn(
+                AppSettings.MIN_BROWSER_TEXT_ZOOM,
+                AppSettings.MAX_BROWSER_TEXT_ZOOM
+            )
         )
     }
 }
@@ -241,6 +250,9 @@ object BackupManager {
     private const val KEY_CUSTOM_SEARCH_ENGINE_URL = "customSearchEngineUrl"
     private const val KEY_DESKTOP_MODE_DOMAINS = "desktopModeDomains"
     private const val KEY_JS_DISABLED_DOMAINS = "jsDisabledDomains"
+    private const val KEY_SEARCH_SUGGESTIONS_ENABLED = "searchSuggestionsEnabled"
+    private const val KEY_BROWSER_TOOLBAR_AT_BOTTOM = "browserToolbarAtBottom"
+    private const val KEY_BROWSER_TEXT_ZOOM_PERCENT = "browserTextZoomPercent"
 
     // Bookmark keys
     private const val KEY_BOOKMARK_TITLE = "title"
@@ -387,6 +399,16 @@ object BackupManager {
                 JSONArray().apply {
                     backupSettings.jsDisabledDomains.sorted().forEach { put(it) }
                 }
+            )
+            // Speed Browser Experience settings (schema v2)
+            put(KEY_SEARCH_SUGGESTIONS_ENABLED, backupSettings.searchSuggestionsEnabled)
+            put(KEY_BROWSER_TOOLBAR_AT_BOTTOM, backupSettings.browserToolbarAtBottom)
+            put(
+                KEY_BROWSER_TEXT_ZOOM_PERCENT,
+                backupSettings.browserTextZoomPercent.coerceIn(
+                    AppSettings.MIN_BROWSER_TEXT_ZOOM,
+                    AppSettings.MAX_BROWSER_TEXT_ZOOM
+                )
             )
         }
 
@@ -892,6 +914,22 @@ object BackupManager {
             defaults.jsDisabledDomains
         }
 
+        val searchSuggestionsEnabled = optBooleanSafe(
+            KEY_SEARCH_SUGGESTIONS_ENABLED,
+            defaults.searchSuggestionsEnabled
+        )
+        val browserToolbarAtBottom = optBooleanSafe(
+            KEY_BROWSER_TOOLBAR_AT_BOTTOM,
+            defaults.browserToolbarAtBottom
+        )
+        val browserTextZoomPercent = optIntSafe(
+            KEY_BROWSER_TEXT_ZOOM_PERCENT,
+            defaults.browserTextZoomPercent
+        ).coerceIn(
+            AppSettings.MIN_BROWSER_TEXT_ZOOM,
+            AppSettings.MAX_BROWSER_TEXT_ZOOM
+        )
+
         return BackupSettings(
             defaultThreadCount = defaultThreadCount,
             maxConcurrentDownloads = maxConcurrent,
@@ -931,7 +969,10 @@ object BackupManager {
             searchEngine = searchEngine,
             customSearchEngineUrl = customSearchEngineUrl,
             desktopModeDomains = desktopModeDomains,
-            jsDisabledDomains = jsDisabledDomains
+            jsDisabledDomains = jsDisabledDomains,
+            searchSuggestionsEnabled = searchSuggestionsEnabled,
+            browserToolbarAtBottom = browserToolbarAtBottom,
+            browserTextZoomPercent = browserTextZoomPercent
         ) to presentCount
     }
 

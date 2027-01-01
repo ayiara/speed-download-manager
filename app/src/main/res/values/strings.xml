@@ -1569,4 +1569,37 @@
     <string name="browser_ctx_video_title">Video</string>
     <string name="browser_ctx_download_video_sdm">Download video with SDM</string>
     <string name="browser_ctx_copy_video_link">Copy video link</string>
+
+    <!-- v1.6.0 Phase 5: Speed Browser Experience Upgrade -->
+    <string name="cd_browser_insert_suggestion">Insert into address bar</string>
+    <string name="browser_suggestions_search_header">Search suggestions</string>
+    <string name="browser_suggestions_local_header">Bookmarks &amp; history</string>
+    <string name="browser_pull_to_refresh_pull">Pull to refresh</string>
+    <string name="browser_pull_to_refresh_release">Release to refresh</string>
+    <string name="browser_grid_text_zoom">Text Zoom</string>
+    <string name="cd_browser_zoom_out">Decrease text size</string>
+    <string name="cd_browser_zoom_in">Increase text size</string>
+    <string name="cd_browser_zoom_reset">Reset text zoom to 100%</string>
+
+    <string name="settings_search_suggestions_title">Search Suggestions</string>
+    <string name="settings_search_suggestions_desc">Show live search suggestions while typing in normal tabs (disabled in Private tabs)</string>
+    <string name="settings_browser_toolbar_bottom_title">Bottom Address Bar</string>
+    <string name="settings_browser_toolbar_bottom_desc">Move Speed Browser address bar to the bottom for easier one-handed use</string>
+    <string name="settings_clear_browsing_data_title">Clear Browsing Data</string>
+    <string name="settings_clear_browsing_data_desc">Choose history, cache, cookies, saved tabs, or per-site settings to clear</string>
+
+    <string name="clear_browsing_data_dialog_title">Clear Browsing Data</string>
+    <string name="clear_browsing_data_history">Browsing history</string>
+    <string name="clear_browsing_data_history_desc">Visited pages stored in Speed Browser</string>
+    <string name="clear_browsing_data_cache">Browser cache</string>
+    <string name="clear_browsing_data_cache_desc">Cached web files and images</string>
+    <string name="clear_browsing_data_cookies">Cookies &amp; site data</string>
+    <string name="clear_browsing_data_cookies_desc">Signs you out of most websites</string>
+    <string name="clear_browsing_data_session">Saved open tabs (Session Restore)</string>
+    <string name="clear_browsing_data_session_desc">Clears saved tabs restored on next launch</string>
+    <string name="clear_browsing_data_site_settings">Per-site settings (Desktop Mode &amp; JavaScript)</string>
+    <string name="clear_browsing_data_site_settings_desc">Resets saved Desktop Mode and JavaScript rules per domain</string>
+    <string name="clear_browsing_data_confirm">Clear Selected</string>
+    <string name="clear_browsing_data_done">Selected browsing data cleared</string>
+    <string name="browser_bh_clear_data_action">Clear data…</string>
 </resources>

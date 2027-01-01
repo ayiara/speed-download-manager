@@ -79,10 +79,12 @@ fun BrowserBookmarkHistorySheet(
     onDeleteHistoryEntry: (Long) -> Unit,
     onClearHistory: () -> Unit,
     onDismiss: () -> Unit,
-    onUpdateBookmarkFolder: ((Long, String) -> Unit)? = null
+    onUpdateBookmarkFolder: ((Long, String) -> Unit)? = null,
+    onClearBrowsingData: ((ClearBrowsingDataOptions) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
+    var showClearBrowsingDataDialog by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -106,19 +108,35 @@ fun BrowserBookmarkHistorySheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                if (activeTab == BookmarkHistoryTab.HISTORY && history.isNotEmpty()) {
-                    TextButton(onClick = { showClearHistoryConfirm = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(R.string.browser_bh_clear_all),
-                            color = MaterialTheme.colorScheme.error
-                        )
+                if (activeTab == BookmarkHistoryTab.HISTORY) {
+                    if (onClearBrowsingData != null) {
+                        TextButton(onClick = { showClearBrowsingDataDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.browser_bh_clear_data_action),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else if (history.isNotEmpty()) {
+                        TextButton(onClick = { showClearHistoryConfirm = true }) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = stringResource(R.string.browser_bh_clear_all),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }
@@ -213,6 +231,16 @@ fun BrowserBookmarkHistorySheet(
                     Text(stringResource(R.string.action_cancel))
                 }
             }
+        )
+    }
+
+    if (showClearBrowsingDataDialog && onClearBrowsingData != null) {
+        ClearBrowsingDataDialog(
+            onConfirm = { options ->
+                showClearBrowsingDataDialog = false
+                onClearBrowsingData(options)
+            },
+            onDismiss = { showClearBrowsingDataDialog = false }
         )
     }
 }

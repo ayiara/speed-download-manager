@@ -242,3 +242,50 @@ object PerSiteBrowserPolicy {
         return !matchesDomainSet(hostOrUrl, jsDisabledDomains)
     }
 }
+
+/**
+ * Pure helper for calculating neighbor tab navigation when swiping the address bar horizontally.
+ * Strictly keeps navigation within the same privacy segment (Normal <-> Normal, Private <-> Private).
+ */
+object BrowserTabSwipeHelper {
+
+    /**
+     * Computes the target neighbor tab ID when moving by [direction] within the active tab's
+     * privacy segment:
+     * - [direction] < 0 -> previous tab in the same segment
+     * - [direction] > 0 -> next tab in the same segment
+     * - Returns null if [direction] == 0, the active tab is not found, or already at the boundary.
+     */
+    fun findNeighborTabId(
+        tabs: List<BrowserTabState>,
+        activeTabId: String,
+        direction: Int
+    ): String? {
+        if (direction == 0 || tabs.size < 2) return null
+        val activeTab = tabs.firstOrNull { it.tabId == activeTabId } ?: return null
+        val segmentTabs = tabs.filter { it.isPrivate == activeTab.isPrivate }
+        if (segmentTabs.size < 2) return null
+        val currentIndex = segmentTabs.indexOfFirst { it.tabId == activeTabId }
+        if (currentIndex < 0) return null
+        val targetIndex = if (direction > 0) currentIndex + 1 else currentIndex - 1
+        return segmentTabs.getOrNull(targetIndex)?.tabId
+    }
+}
+
+/**
+ * Pure helper for Speed Browser Page Text Zoom (75%..200%, 5% step, default 100%).
+ */
+object BrowserTextZoomHelper {
+    const val MIN_PERCENT = 75
+    const val MAX_PERCENT = 200
+    const val DEFAULT_PERCENT = 100
+    const val STEP_PERCENT = 5
+
+    fun clamp(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
+
+    fun stepUp(currentPercent: Int): Int = clamp(clamp(currentPercent) + STEP_PERCENT)
+
+    fun stepDown(currentPercent: Int): Int = clamp(clamp(currentPercent) - STEP_PERCENT)
+
+    fun reset(): Int = DEFAULT_PERCENT
+}

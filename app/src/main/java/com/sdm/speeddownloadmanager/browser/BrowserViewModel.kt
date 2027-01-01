@@ -142,6 +142,10 @@ data class BrowserUiState(
     val whitelistedDomains: Set<String> = emptySet(),
     val desktopModeDomains: Set<String> = emptySet(),
     val jsDisabledDomains: Set<String> = emptySet(),
+    val searchSuggestionsEnabled: Boolean = true,
+    val browserToolbarAtBottom: Boolean = false,
+    val browserTextZoomPercent: Int = BrowserTextZoomHelper.DEFAULT_PERCENT,
+    val liveSearchSuggestions: List<OmniboxSuggestion> = emptyList(),
     val canUndoCloseTab: Boolean = false,
     val isWebDarkModeEnabled: Boolean = false,
     val isFullscreenVideo: Boolean = false,
@@ -291,12 +295,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             whitelistedDomains = initialSettings.adBlockerWhitelistedDomains,
             desktopModeDomains = initialSettings.desktopModeDomains,
             jsDisabledDomains = initialSettings.jsDisabledDomains,
+            searchSuggestionsEnabled = initialSettings.searchSuggestionsEnabled,
+            browserToolbarAtBottom = initialSettings.browserToolbarAtBottom,
+            browserTextZoomPercent = initialSettings.browserTextZoomPercent,
             isWebDarkModeEnabled = initialSettings.webDarkModeEnabled
         )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     private val historySearchQueryFlow = MutableStateFlow("")
+    private var liveSuggestionsJob: Job? = null
 
     // Lock-free snapshots for WebViewClient.shouldInterceptRequest (background IO threads)
     private val adBlockerEnabledRef = AtomicBoolean(initialAdBlockerEnabled)
@@ -378,6 +386,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         whitelistedDomains = loaded.adBlockerWhitelistedDomains,
                         desktopModeDomains = loaded.desktopModeDomains,
                         jsDisabledDomains = loaded.jsDisabledDomains,
+                        searchSuggestionsEnabled = loaded.searchSuggestionsEnabled,
+                        browserToolbarAtBottom = loaded.browserToolbarAtBottom,
+                        browserTextZoomPercent = loaded.browserTextZoomPercent,
                         isWebDarkModeEnabled = loaded.webDarkModeEnabled
                     )
                 }
@@ -472,6 +483,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 .collect { domains ->
                     jsDisabledDomainsRef.set(domains)
                     _uiState.update { current -> current.copy(jsDisabledDomains = domains) }
+                }
+        }
+
+        viewModelScope.launch {
+            app.settingsRepository.settingsFlow
+                .map { Triple(it.searchSuggestionsEnabled, it.browserToolbarAtBottom, it.browserTextZoomPercent) }
+                .distinctUntilChanged()
+                .collect { (suggestionsEnabled, toolbarAtBottom, textZoomPercent) ->
+                    _uiState.update { current ->
+                        current.copy(
+                            searchSuggestionsEnabled = suggestionsEnabled,
+                            browserToolbarAtBottom = toolbarAtBottom,
+                            browserTextZoomPercent = textZoomPercent,
+                            liveSearchSuggestions = if (suggestionsEnabled) {
+                                current.liveSearchSuggestions
+                            } else {
+                                emptyList()
+                            }
+                        )
+                    }
                 }
         }
 
@@ -652,6 +683,115 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 isGridMenuVisible = false,
                 isSiteShieldVisible = false
             )
+        }
+    }
+
+    /**
+     * Switches to the previous ([direction] < 0) or next ([direction] > 0) tab within the same
+     * privacy segment (Normal <-> Normal, Private <-> Private).
+     */
+    fun switchToNeighborTab(direction: Int): Boolean {
+        val current = _uiState.value
+        val targetTabId = BrowserTabSwipeHelper.findNeighborTabId(
+            tabs = current.tabs,
+            activeTabId = current.activeTabId,
+            direction = direction
+        ) ?: return false
+        selectTab(targetTabId)
+        return true
+    }
+
+    /**
+     * Debounced live search suggestion fetcher for the focused Omnibox.
+     * Enforces strict privacy guardrails: immediately clears and skips network fetch in Private
+     * tabs, when disabled in settings, for URL/domain-like input, or for STARTPAGE/CUSTOM engines.
+     */
+    fun updateOmniboxQuery(query: String, isPrivate: Boolean) {
+        liveSuggestionsJob?.cancel()
+        liveSuggestionsJob = null
+
+        val state = _uiState.value
+        val (engine, _) = searchEngineRef.get()
+        if (!OmniboxSuggestionEngine.shouldFetchLiveSuggestions(
+                query = query,
+                engine = engine,
+                isPrivate = isPrivate,
+                searchSuggestionsEnabled = state.searchSuggestionsEnabled
+            )
+        ) {
+            if (state.liveSearchSuggestions.isNotEmpty()) {
+                _uiState.update { it.copy(liveSearchSuggestions = emptyList()) }
+            }
+            return
+        }
+
+        val capturedQuery = query.trim()
+        liveSuggestionsJob = viewModelScope.launch {
+            delay(OmniboxSuggestionEngine.LIVE_SUGGESTION_DEBOUNCE_MS)
+            val fetched = OmniboxSuggestionEngine.fetchLiveSuggestions(
+                query = capturedQuery,
+                engine = engine,
+                isPrivate = isPrivate,
+                searchSuggestionsEnabled = _uiState.value.searchSuggestionsEnabled,
+                clientProvider = app.okHttpClientProvider::resolveClient
+            )
+            _uiState.update { it.copy(liveSearchSuggestions = fetched) }
+        }
+    }
+
+    fun clearLiveSuggestions() {
+        liveSuggestionsJob?.cancel()
+        liveSuggestionsJob = null
+        if (_uiState.value.liveSearchSuggestions.isNotEmpty()) {
+            _uiState.update { it.copy(liveSearchSuggestions = emptyList()) }
+        }
+    }
+
+    fun increaseTextZoom() {
+        setTextZoomPercent(BrowserTextZoomHelper.stepUp(_uiState.value.browserTextZoomPercent))
+    }
+
+    fun decreaseTextZoom() {
+        setTextZoomPercent(BrowserTextZoomHelper.stepDown(_uiState.value.browserTextZoomPercent))
+    }
+
+    fun resetTextZoom() {
+        setTextZoomPercent(BrowserTextZoomHelper.reset())
+    }
+
+    fun setTextZoomPercent(percent: Int) {
+        val clamped = BrowserTextZoomHelper.clamp(percent)
+        if (_uiState.value.browserTextZoomPercent == clamped) return
+        _uiState.update { it.copy(browserTextZoomPercent = clamped) }
+        viewModelScope.launch {
+            app.settingsRepository.setBrowserTextZoomPercent(clamped)
+        }
+    }
+
+    fun clearBrowsingData(
+        options: ClearBrowsingDataOptions,
+        activeWebViews: List<android.webkit.WebView> = emptyList()
+    ) {
+        if (!options.hasAnySelection) return
+        viewModelScope.launch {
+            BrowserDataCleaner.clear(
+                context = app,
+                browserDao = browserDao,
+                settingsRepository = app.settingsRepository,
+                options = options,
+                activeWebViews = activeWebViews
+            )
+            if (options.clearPerSiteSettings) {
+                desktopModeDomainsRef.set(emptySet())
+                jsDisabledDomainsRef.set(emptySet())
+                _uiState.update {
+                    it.copy(
+                        desktopModeDomains = emptySet(),
+                        jsDisabledDomains = emptySet()
+                    )
+                }
+            }
+            showSnackbar(app.getString(R.string.clear_browsing_data_done))
         }
     }
 

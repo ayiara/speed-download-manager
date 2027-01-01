@@ -1560,4 +1560,37 @@
     <string name="browser_ctx_video_title">Video</string>
     <string name="browser_ctx_download_video_sdm">Unduh video via SDM</string>
     <string name="browser_ctx_copy_video_link">Salin tautan video</string>
+
+    <!-- v1.6.0 Phase 5: Speed Browser Experience Upgrade -->
+    <string name="cd_browser_insert_suggestion">Masukkan ke bilah alamat</string>
+    <string name="browser_suggestions_search_header">Saran pencarian</string>
+    <string name="browser_suggestions_local_header">Markah &amp; riwayat</string>
+    <string name="browser_pull_to_refresh_pull">Tarik untuk memuat ulang</string>
+    <string name="browser_pull_to_refresh_release">Lepas untuk memuat ulang</string>
+    <string name="browser_grid_text_zoom">Zoom Teks</string>
+    <string name="cd_browser_zoom_out">Perkecil ukuran teks</string>
+    <string name="cd_browser_zoom_in">Perbesar ukuran teks</string>
+    <string name="cd_browser_zoom_reset">Reset zoom teks ke 100%</string>
+
+    <string name="settings_search_suggestions_title">Saran Pencarian</string>
+    <string name="settings_search_suggestions_desc">Tampilkan saran pencarian langsung saat mengetik di tab normal (nonaktif di tab Private)</string>
+    <string name="settings_browser_toolbar_bottom_title">Bilah Alamat di Bawah</string>
+    <string name="settings_browser_toolbar_bottom_desc">Pindahkan bilah alamat Speed Browser ke bawah agar lebih nyaman satu tangan</string>
+    <string name="settings_clear_browsing_data_title">Hapus Data Penjelajahan</string>
+    <string name="settings_clear_browsing_data_desc">Pilih riwayat, cache, cookie, tab tersimpan, atau pengaturan per situs yang ingin dihapus</string>
+
+    <string name="clear_browsing_data_dialog_title">Hapus Data Penjelajahan</string>
+    <string name="clear_browsing_data_history">Riwayat penjelajahan</string>
+    <string name="clear_browsing_data_history_desc">Halaman yang dikunjungi di Speed Browser</string>
+    <string name="clear_browsing_data_cache">Cache browser</string>
+    <string name="clear_browsing_data_cache_desc">File web dan gambar yang tersimpan sementara</string>
+    <string name="clear_browsing_data_cookies">Cookie &amp; data situs</string>
+    <string name="clear_browsing_data_cookies_desc">Mengeluarkan Anda dari sebagian besar situs web</string>
+    <string name="clear_browsing_data_session">Tab terbuka tersimpan (Session Restore)</string>
+    <string name="clear_browsing_data_session_desc">Menghapus tab tersimpan yang dipulihkan saat dibuka</string>
+    <string name="clear_browsing_data_site_settings">Pengaturan per situs (Mode Desktop &amp; JavaScript)</string>
+    <string name="clear_browsing_data_site_settings_desc">Mengatur ulang aturan Mode Desktop dan JavaScript per domain</string>
+    <string name="clear_browsing_data_confirm">Hapus Pilihan</string>
+    <string name="clear_browsing_data_done">Data penjelajahan yang dipilih telah dihapus</string>
+    <string name="browser_bh_clear_data_action">Hapus data…</string>
 </resources>

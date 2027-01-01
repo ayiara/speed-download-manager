@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,15 +73,18 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NorthWest
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AssistChip
@@ -105,8 +109,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,7 +127,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -134,6 +142,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sdm.speeddownloadmanager.R
@@ -172,6 +181,9 @@ fun BrowserTopAddressBar(
     detectedMediaCount: Int,
     tabCount: Int,
     isExtractorPlatform: Boolean = false,
+    isAtBottom: Boolean = false,
+    bottomInsetPadding: Dp = 0.dp,
+    onSwipeTab: (Int) -> Boolean = { false },
     onAddressBarClick: () -> Unit,
     onShieldClick: () -> Unit,
     onReloadOrStopClick: () -> Unit,
@@ -189,6 +201,10 @@ fun BrowserTopAddressBar(
     }
     val adBlockActiveHere = isAdBlockerEnabled && !isCurrentSiteWhitelisted
     val privateAccent = SdmTheme.colors.warning
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val swipeThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
+    var horizontalDragOffsetPx by remember { mutableFloatStateOf(0f) }
 
     // Brief scale pulse animation on the Media Grabber button whenever new media links are detected
     val mediaPulseScale = remember { Animatable(1f) }
@@ -214,8 +230,39 @@ fun BrowserTopAddressBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .then(
+                    if (isAtBottom) {
+                        if (isNewTabPage) {
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(bottom = bottomInsetPadding)
+                        } else {
+                            Modifier
+                        }
+                    } else {
+                        Modifier.statusBarsPadding()
+                    }
+                )
         ) {
+            if (isAtBottom) {
+                // Thin 2.dp Loading Progress Indicator at top edge when Address Bar is at the bottom
+                if (isLoading && !isNewTabPage) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                } else {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = SdmTheme.dividerColor
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -224,11 +271,48 @@ fun BrowserTopAddressBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Spacious Address Pill: [AdBlock Shield] [Domain / URL] [Reload/Stop]
+                // Supports horizontal swipe (>= 72.dp) to switch neighbor tabs in the same privacy segment.
                 Surface(
                     onClick = onAddressBarClick,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(48.dp)
+                        .graphicsLayer {
+                            translationX = (horizontalDragOffsetPx * 0.25f).coerceIn(-28f, 28f)
+                        }
+                        .pointerInput(tabCount, swipeThresholdPx) {
+                            var accumulatedDrag = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    accumulatedDrag = 0f
+                                    horizontalDragOffsetPx = 0f
+                                },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    accumulatedDrag += dragAmount
+                                    horizontalDragOffsetPx = accumulatedDrag
+                                    if (kotlin.math.abs(accumulatedDrag) > 12f) {
+                                        change.consume()
+                                    }
+                                },
+                                onDragCancel = {
+                                    accumulatedDrag = 0f
+                                    horizontalDragOffsetPx = 0f
+                                },
+                                onDragEnd = {
+                                    val totalDrag = accumulatedDrag
+                                    accumulatedDrag = 0f
+                                    horizontalDragOffsetPx = 0f
+                                    val direction = when {
+                                        totalDrag <= -swipeThresholdPx -> 1
+                                        totalDrag >= swipeThresholdPx -> -1
+                                        else -> 0
+                                    }
+                                    if (direction != 0 && onSwipeTab(direction)) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                }
+                            )
+                        },
                     shape = RoundedCornerShape(24.dp),
                     color = if (isPrivate) {
                         SdmTheme.colors.warningContainer.copy(alpha = 0.45f)
@@ -425,21 +509,23 @@ fun BrowserTopAddressBar(
                 }
             }
 
-            // Thin 2.dp Loading Progress Indicator at bottom edge of Top Address Bar
-            if (isLoading && !isNewTabPage) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0.05f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                    color = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            } else {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = SdmTheme.dividerColor
-                )
+            if (!isAtBottom) {
+                // Thin 2.dp Loading Progress Indicator at bottom edge of Top Address Bar
+                if (isLoading && !isNewTabPage) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0.05f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                } else {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = SdmTheme.dividerColor
+                    )
+                }
             }
         }
     }
@@ -486,15 +572,8 @@ private fun TabCounterChip(
 }
 
 // =============================================================================
-// 2. Focused Address Overlay (Auto-Select All, Paste & Go, Copy, Share, Autocomplete)
+// 2. Focused Address Overlay (Smart Omnibox: Local Bookmarks/History + Live Suggestions)
 // =============================================================================
-
-private data class AddressSuggestionItem(
-    val title: String,
-    val url: String,
-    val isBookmark: Boolean,
-    val historyId: Long? = null
-)
 
 @Composable
 fun FocusedAddressOverlay(
@@ -502,6 +581,8 @@ fun FocusedAddressOverlay(
     isPrivate: Boolean,
     bookmarks: List<BookmarkEntity>,
     history: List<BrowserHistoryEntity>,
+    liveSearchSuggestions: List<OmniboxSuggestion> = emptyList(),
+    onQueryChanged: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
@@ -531,14 +612,30 @@ fun FocusedAddressOverlay(
     }
 
     val query = textFieldValue.text.trim()
-    val suggestions = remember(query, bookmarks, history) {
-        buildAddressSuggestions(query = query, bookmarks = bookmarks, history = history)
+    LaunchedEffect(query) {
+        onQueryChanged(query)
     }
-    val isDirectUrlLike = query.startsWith("http://", ignoreCase = true) ||
-        query.startsWith("https://", ignoreCase = true) ||
-        (!query.contains(' ') && query.contains('.'))
+    DisposableEffect(Unit) {
+        onDispose {
+            onQueryChanged("")
+        }
+    }
+
+    val localSuggestions = remember(query, bookmarks, history) {
+        OmniboxSuggestionEngine.buildLocalSuggestions(
+            query = query,
+            bookmarks = bookmarks,
+            history = history
+        )
+    }
+    val activeLiveSuggestions = remember(query, liveSearchSuggestions) {
+        if (query.isEmpty()) emptyList() else liveSearchSuggestions
+    }
+    val isDirectUrlLike = remember(query) {
+        OmniboxSuggestionEngine.looksLikeUrlOrDomain(query)
+    }
     val normalizedQueryForMatch = query.trimEnd('/')
-    val firstSuggestionUrl = suggestions.firstOrNull()?.url?.trim()?.trimEnd('/')
+    val firstSuggestionUrl = localSuggestions.firstOrNull()?.queryOrUrl?.trim()?.trimEnd('/')
     val isDuplicateOfFirstSuggestion = query.isNotEmpty() &&
         isDirectUrlLike &&
         firstSuggestionUrl != null &&
@@ -766,7 +863,7 @@ fun FocusedAddressOverlay(
                             )
                         }
                     }
-                } else if (suggestions.isNotEmpty()) {
+                } else if (localSuggestions.isNotEmpty()) {
                     item(key = "recent_header") {
                         Text(
                             text = stringResource(R.string.browser_suggestions_recent),
@@ -777,17 +874,29 @@ fun FocusedAddressOverlay(
                     }
                 }
 
+                if (query.isNotEmpty() && localSuggestions.isNotEmpty()) {
+                    item(key = "local_header") {
+                        Text(
+                            text = stringResource(R.string.browser_suggestions_local_header),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
                 items(
-                    items = suggestions,
-                    key = { "${if (it.isBookmark) "b" else "h_${it.historyId}"}_${it.url}" }
+                    items = localSuggestions,
+                    key = { "${it.type.name}_${it.historyId ?: 0L}_${it.queryOrUrl}" }
                 ) { suggestion ->
+                    val isBookmark = suggestion.type == OmniboxSuggestionType.BOOKMARK
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSubmit(suggestion.url) }
+                            .clickable { onSubmit(suggestion.queryOrUrl) }
                             .padding(
                                 start = 16.dp,
-                                end = if (!suggestion.isBookmark && suggestion.historyId != null) 8.dp else 16.dp,
+                                end = 8.dp,
                                 top = 10.dp,
                                 bottom = 10.dp
                             ),
@@ -796,16 +905,16 @@ fun FocusedAddressOverlay(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (suggestion.isBookmark) {
+                            color = if (isBookmark) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHigh
                             }
                         ) {
                             Icon(
-                                imageVector = if (suggestion.isBookmark) Icons.Rounded.Bookmark else Icons.Rounded.History,
+                                imageVector = if (isBookmark) Icons.Rounded.Bookmark else Icons.Rounded.History,
                                 contentDescription = null,
-                                tint = if (suggestion.isBookmark) {
+                                tint = if (isBookmark) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -824,14 +933,14 @@ fun FocusedAddressOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = suggestion.url,
+                                text = suggestion.subtitle,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (!suggestion.isBookmark && suggestion.historyId != null) {
+                        if (query.isEmpty() && !isBookmark && suggestion.historyId != null) {
                             IconButton(
                                 onClick = { onDeleteHistoryItem(suggestion.historyId) },
                                 modifier = Modifier.size(48.dp)
@@ -843,61 +952,98 @@ fun FocusedAddressOverlay(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    val inserted = suggestion.queryOrUrl
+                                    textFieldValue = TextFieldValue(
+                                        text = inserted,
+                                        selection = TextRange(inserted.length)
+                                    )
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = stringResource(R.string.cd_browser_insert_suggestion),
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (activeLiveSuggestions.isNotEmpty()) {
+                    item(key = "live_search_header") {
+                        Text(
+                            text = stringResource(R.string.browser_suggestions_search_header),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
+                    }
+                    items(
+                        items = activeLiveSuggestions,
+                        key = { "live_${it.queryOrUrl}" }
+                    ) { suggestion ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSubmit(suggestion.queryOrUrl) }
+                                .padding(
+                                    start = 16.dp,
+                                    end = 8.dp,
+                                    top = 9.dp,
+                                    bottom = 9.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = suggestion.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = {
+                                    val inserted = suggestion.queryOrUrl
+                                    textFieldValue = TextFieldValue(
+                                        text = inserted,
+                                        selection = TextRange(inserted.length)
+                                    )
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NorthWest,
+                                    contentDescription = stringResource(R.string.cd_browser_insert_suggestion),
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
-}
-
-private fun buildAddressSuggestions(
-    query: String,
-    bookmarks: List<BookmarkEntity>,
-    history: List<BrowserHistoryEntity>
-): List<AddressSuggestionItem> {
-    val results = ArrayList<AddressSuggestionItem>(24)
-    val seenUrls = HashSet<String>()
-
-    fun addIfNew(title: String, url: String, isBookmark: Boolean, historyId: Long? = null) {
-        val key = BrowserUiState.normalizeUrlKey(url).lowercase()
-        if (seenUrls.add(key)) {
-            results.add(
-                AddressSuggestionItem(
-                    title = title,
-                    url = url,
-                    isBookmark = isBookmark,
-                    historyId = historyId
-                )
-            )
-        }
-    }
-
-    if (query.isEmpty()) {
-        bookmarks.take(6).forEach { addIfNew(it.title, it.url, isBookmark = true) }
-        history.take(12).forEach { addIfNew(it.title, it.url, isBookmark = false, historyId = it.id) }
-        return results
-    }
-
-    val normalizedQuery = query.trimEnd('/')
-    fun matches(title: String, url: String): Boolean {
-        return title.contains(query, ignoreCase = true) ||
-            url.contains(query, ignoreCase = true) ||
-            (normalizedQuery.isNotEmpty() &&
-                url.trimEnd('/').contains(normalizedQuery, ignoreCase = true))
-    }
-
-    bookmarks.forEach { bookmark ->
-        if (matches(bookmark.title, bookmark.url)) {
-            addIfNew(bookmark.title, bookmark.url, isBookmark = true)
-        }
-    }
-    history.forEach { entry ->
-        if (matches(entry.title, entry.url)) {
-            addIfNew(entry.title, entry.url, isBookmark = false, historyId = entry.id)
-        }
-    }
-    return results.take(20)
 }
 
 // =============================================================================
@@ -1713,6 +1859,7 @@ fun BrowserGridMenuBottomSheet(
     isCurrentSiteWhitelisted: Boolean,
     isDesktopMode: Boolean,
     isWebDarkModeEnabled: Boolean,
+    textZoomPercent: Int = BrowserTextZoomHelper.DEFAULT_PERCENT,
     onNewTab: () -> Unit,
     onGoHome: () -> Unit,
     onNewPrivateTab: () -> Unit,
@@ -1722,6 +1869,9 @@ fun BrowserGridMenuBottomSheet(
     onToggleWhitelist: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onToggleWebDarkMode: () -> Unit,
+    onDecreaseTextZoom: () -> Unit = {},
+    onResetTextZoom: () -> Unit = {},
+    onIncreaseTextZoom: () -> Unit = {},
     onOpenFindInPage: () -> Unit,
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -1936,6 +2086,84 @@ fun BrowserGridMenuBottomSheet(
                         },
                         modifier = Modifier.weight(1f)
                     )
+                }
+
+                // Compact Text Zoom Row (- · 100% · +), tap percentage to reset to 100%
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = SdmTheme.cardBorder
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TextFields,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = stringResource(R.string.browser_grid_text_zoom),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val canZoomOut = textZoomPercent > BrowserTextZoomHelper.MIN_PERCENT
+                        val canZoomIn = textZoomPercent < BrowserTextZoomHelper.MAX_PERCENT
+                        val isDefaultZoom = textZoomPercent == BrowserTextZoomHelper.DEFAULT_PERCENT
+                        IconButton(
+                            onClick = onDecreaseTextZoom,
+                            enabled = canZoomOut,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Remove,
+                                contentDescription = stringResource(R.string.cd_browser_zoom_out),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        val resetZoomCd = stringResource(R.string.cd_browser_zoom_reset)
+                        Surface(
+                            onClick = onResetTextZoom,
+                            enabled = !isDefaultZoom,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isDefaultZoom) {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            },
+                            modifier = Modifier.semantics { contentDescription = resetZoomCd }
+                        ) {
+                            Text(
+                                text = "$textZoomPercent%",
+                                style = MaterialTheme.typography.labelLarge.tabular(),
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDefaultZoom) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onIncreaseTextZoom,
+                            enabled = canZoomIn,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.cd_browser_zoom_in),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
                 // Row 5 (hidden on New Tab Page): Save / Print Page as PDF

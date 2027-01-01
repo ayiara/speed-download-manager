@@ -96,6 +96,9 @@ data class AppSettings(
     val customSearchEngineUrl: String = "",
     val desktopModeDomains: Set<String> = emptySet(),
     val jsDisabledDomains: Set<String> = emptySet(),
+    val searchSuggestionsEnabled: Boolean = true,
+    val browserToolbarAtBottom: Boolean = false,
+    val browserTextZoomPercent: Int = DEFAULT_BROWSER_TEXT_ZOOM,
     val statsTotalBytesDownloaded: Long = 0L,
     val statsWifiBytesDownloaded: Long = 0L,
     val statsCellularBytesDownloaded: Long = 0L,
@@ -142,6 +145,11 @@ data class AppSettings(
 
         const val DEFAULT_SCHEDULED_SPEED_START_MINUTE = 8 * 60   // 08:00
         const val DEFAULT_SCHEDULED_SPEED_END_MINUTE = 23 * 60    // 23:00
+
+        const val MIN_BROWSER_TEXT_ZOOM = 75
+        const val MAX_BROWSER_TEXT_ZOOM = 200
+        const val DEFAULT_BROWSER_TEXT_ZOOM = 100
+        const val BROWSER_TEXT_ZOOM_STEP = 5
     }
 }
 
@@ -596,6 +604,12 @@ class SettingsRepository(context: Context) {
             } else {
                 prefs[KEY_JS_DISABLED_DOMAINS] = cleanJsDisabledDomains
             }
+            prefs[KEY_SEARCH_SUGGESTIONS_ENABLED] = backup.searchSuggestionsEnabled
+            prefs[KEY_BROWSER_TOOLBAR_AT_BOTTOM] = backup.browserToolbarAtBottom
+            prefs[KEY_BROWSER_TEXT_ZOOM_PERCENT] = backup.browserTextZoomPercent.coerceIn(
+                AppSettings.MIN_BROWSER_TEXT_ZOOM,
+                AppSettings.MAX_BROWSER_TEXT_ZOOM
+            )
         }
     }
 
@@ -664,6 +678,41 @@ class SettingsRepository(context: Context) {
             } else {
                 prefs[KEY_BROWSER_SESSION_JSON] = clean
             }
+        }
+    }
+
+    suspend fun clearSavedBrowserSession() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_BROWSER_SESSION_JSON)
+        }
+    }
+
+    suspend fun clearPerSiteBrowserSettings() {
+        dataStore.edit { prefs ->
+            prefs.remove(KEY_DESKTOP_MODE_DOMAINS)
+            prefs.remove(KEY_JS_DISABLED_DOMAINS)
+        }
+    }
+
+    suspend fun setSearchSuggestionsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SEARCH_SUGGESTIONS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setBrowserToolbarAtBottom(atBottom: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_BROWSER_TOOLBAR_AT_BOTTOM] = atBottom
+        }
+    }
+
+    suspend fun setBrowserTextZoomPercent(percent: Int) {
+        val clamped = percent.coerceIn(
+            AppSettings.MIN_BROWSER_TEXT_ZOOM,
+            AppSettings.MAX_BROWSER_TEXT_ZOOM
+        )
+        dataStore.edit { prefs ->
+            prefs[KEY_BROWSER_TEXT_ZOOM_PERCENT] = clamped
         }
     }
 
@@ -815,6 +864,13 @@ class SettingsRepository(context: Context) {
             customSearchEngineUrl = this[KEY_CUSTOM_SEARCH_ENGINE_URL].orEmpty().trim(),
             desktopModeDomains = this[KEY_DESKTOP_MODE_DOMAINS].orEmpty(),
             jsDisabledDomains = this[KEY_JS_DISABLED_DOMAINS].orEmpty(),
+            searchSuggestionsEnabled = this[KEY_SEARCH_SUGGESTIONS_ENABLED] ?: true,
+            browserToolbarAtBottom = this[KEY_BROWSER_TOOLBAR_AT_BOTTOM] ?: false,
+            browserTextZoomPercent = (this[KEY_BROWSER_TEXT_ZOOM_PERCENT]
+                ?: AppSettings.DEFAULT_BROWSER_TEXT_ZOOM).coerceIn(
+                AppSettings.MIN_BROWSER_TEXT_ZOOM,
+                AppSettings.MAX_BROWSER_TEXT_ZOOM
+            ),
             statsTotalBytesDownloaded = (this[KEY_STATS_TOTAL_BYTES] ?: 0L).coerceAtLeast(0L),
             statsWifiBytesDownloaded = (this[KEY_STATS_WIFI_BYTES] ?: 0L).coerceAtLeast(0L),
             statsCellularBytesDownloaded = (this[KEY_STATS_CELLULAR_BYTES] ?: 0L).coerceAtLeast(0L),
@@ -874,6 +930,9 @@ class SettingsRepository(context: Context) {
         private val KEY_DESKTOP_MODE_DOMAINS = stringSetPreferencesKey("browser_desktop_mode_domains")
         private val KEY_JS_DISABLED_DOMAINS = stringSetPreferencesKey("browser_js_disabled_domains")
         private val KEY_BROWSER_SESSION_JSON = stringPreferencesKey("browser_saved_session_json")
+        private val KEY_SEARCH_SUGGESTIONS_ENABLED = booleanPreferencesKey("browser_search_suggestions_enabled")
+        private val KEY_BROWSER_TOOLBAR_AT_BOTTOM = booleanPreferencesKey("browser_toolbar_at_bottom")
+        private val KEY_BROWSER_TEXT_ZOOM_PERCENT = intPreferencesKey("browser_text_zoom_percent")
         private val KEY_STATS_TOTAL_BYTES = longPreferencesKey("stats_total_bytes_downloaded")
         private val KEY_STATS_WIFI_BYTES = longPreferencesKey("stats_wifi_bytes_downloaded")
         private val KEY_STATS_CELLULAR_BYTES = longPreferencesKey("stats_cellular_bytes_downloaded")

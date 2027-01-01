@@ -913,5 +913,50 @@ class BackupManagerTest {
         assertEquals("", result.payload.settings.customSearchEngineUrl)
         assertTrue(result.payload.settings.desktopModeDomains.isEmpty())
         assertTrue(result.payload.settings.jsDisabledDomains.isEmpty())
+        assertTrue(result.payload.settings.searchSuggestionsEnabled)
+        assertFalse(result.payload.settings.browserToolbarAtBottom)
+        assertEquals(AppSettings.DEFAULT_BROWSER_TEXT_ZOOM, result.payload.settings.browserTextZoomPercent)
+    }
+
+    @Test
+    fun serializeAndParse_roundTripsPhase5BrowserExperienceSettingsAndClampsTextZoom() {
+        val settings = AppSettings(
+            searchSuggestionsEnabled = false,
+            browserToolbarAtBottom = true,
+            browserTextZoomPercent = 135
+        )
+
+        val json = BackupManager.serialize(
+            settings = settings,
+            bookmarks = emptyList(),
+            appVersion = "1.6.0",
+            exportedAtEpochMs = 1_767_225_600_000L
+        )
+        val parsed = BackupManager.parse(json) as BackupParseResult.Success
+        assertEquals(BackupManager.CURRENT_SCHEMA_VERSION, parsed.payload.schemaVersion)
+        assertEquals(BackupSettings.EXPORTED_SETTINGS_COUNT, parsed.payload.presentSettingsCount)
+        assertEquals(42, BackupSettings.EXPORTED_SETTINGS_COUNT)
+        assertFalse(parsed.payload.settings.searchSuggestionsEnabled)
+        assertTrue(parsed.payload.settings.browserToolbarAtBottom)
+        assertEquals(135, parsed.payload.settings.browserTextZoomPercent)
+
+        // Out-of-range text zoom values in backup JSON are safely clamped to 75..200
+        val outOfRangeZoomJson = """
+            {
+              "schemaVersion": 2,
+              "appVersion": "1.6.0",
+              "exportedAtUtc": "2027-01-01T00:00:00Z",
+              "settings": {
+                "browserTextZoomPercent": 999
+              },
+              "bookmarks": []
+            }
+        """.trimIndent()
+        val clampedHigh = BackupManager.parse(outOfRangeZoomJson) as BackupParseResult.Success
+        assertEquals(AppSettings.MAX_BROWSER_TEXT_ZOOM, clampedHigh.payload.settings.browserTextZoomPercent)
+
+        val lowZoomJson = outOfRangeZoomJson.replace("999", "20")
+        val clampedLow = BackupManager.parse(lowZoomJson) as BackupParseResult.Success
+        assertEquals(AppSettings.MIN_BROWSER_TEXT_ZOOM, clampedLow.payload.settings.browserTextZoomPercent)
     }
 }
