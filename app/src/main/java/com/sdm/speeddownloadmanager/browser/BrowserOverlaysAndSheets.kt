@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -146,10 +147,12 @@ import com.sdm.speeddownloadmanager.ui.theme.tabular
 data class BrowserHitTestTarget(
     val linkUrl: String?,
     val imageUrl: String?,
-    val isImage: Boolean
+    val isImage: Boolean,
+    val videoUrl: String? = null,
+    val isVideo: Boolean = false
 ) {
     val primaryUrl: String
-        get() = (linkUrl ?: imageUrl).orEmpty()
+        get() = (videoUrl ?: linkUrl ?: imageUrl).orEmpty()
 }
 
 // =============================================================================
@@ -1551,10 +1554,10 @@ fun BrowserLongPressContextSheet(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Icon(
-                        imageVector = if (target.isImage && target.linkUrl == null) {
-                            Icons.Rounded.Image
-                        } else {
-                            Icons.Rounded.Link
+                        imageVector = when {
+                            target.isVideo -> Icons.Rounded.SmartDisplay
+                            target.isImage && target.linkUrl == null -> Icons.Rounded.Image
+                            else -> Icons.Rounded.Link
                         },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1565,10 +1568,10 @@ fun BrowserLongPressContextSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (target.isImage && target.linkUrl == null) {
-                            stringResource(R.string.browser_ctx_image_title)
-                        } else {
-                            stringResource(R.string.browser_ctx_link_title)
+                        text = when {
+                            target.isVideo -> stringResource(R.string.browser_ctx_video_title)
+                            target.isImage && target.linkUrl == null -> stringResource(R.string.browser_ctx_image_title)
+                            else -> stringResource(R.string.browser_ctx_link_title)
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
@@ -1596,7 +1599,11 @@ fun BrowserLongPressContextSheet(
 
             ContextSheetActionRow(
                 icon = Icons.Rounded.Download,
-                label = stringResource(R.string.browser_ctx_download_sdm),
+                label = if (target.isVideo) {
+                    stringResource(R.string.browser_ctx_download_video_sdm)
+                } else {
+                    stringResource(R.string.browser_ctx_download_sdm)
+                },
                 highlight = true,
                 onClick = {
                     onDismiss()
@@ -1647,7 +1654,11 @@ fun BrowserLongPressContextSheet(
 
             ContextSheetActionRow(
                 icon = Icons.Rounded.ContentCopy,
-                label = stringResource(R.string.browser_ctx_copy_link),
+                label = if (target.isVideo) {
+                    stringResource(R.string.browser_ctx_copy_video_link)
+                } else {
+                    stringResource(R.string.browser_ctx_copy_link)
+                },
                 onClick = {
                     onDismiss()
                     onCopyLink(primaryUrl)

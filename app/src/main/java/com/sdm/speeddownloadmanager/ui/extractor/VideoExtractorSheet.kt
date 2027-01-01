@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -69,6 +71,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -172,6 +175,8 @@ fun VideoExtractorSheet(
     onChooseSingleVideoFromPlaylist: () -> Unit = {},
     onChooseFullPlaylist: () -> Unit = {},
     onDownloadAudioOnlyNow: () -> Unit = {},
+    onSelectSubtitleLanguage: (String?) -> Unit = {},
+    onDownloadSubtitleOnly: () -> Unit = {},
     wifiOnlyDefault: Boolean = false,
     onScheduleSingleVideo: ((DownloadScheduleConfig) -> Unit)? = null,
     onScheduleSelectedPlaylist: ((DownloadScheduleConfig) -> Unit)? = null
@@ -212,6 +217,8 @@ fun VideoExtractorSheet(
             onChooseSingleVideoFromPlaylist = onChooseSingleVideoFromPlaylist,
             onChooseFullPlaylist = onChooseFullPlaylist,
             onDownloadAudioOnlyNow = onDownloadAudioOnlyNow,
+            onSelectSubtitleLanguage = onSelectSubtitleLanguage,
+            onDownloadSubtitleOnly = onDownloadSubtitleOnly,
             wifiOnlyDefault = wifiOnlyDefault,
             onScheduleSingleVideo = onScheduleSingleVideo,
             onScheduleSelectedPlaylist = onScheduleSelectedPlaylist
@@ -251,6 +258,8 @@ fun VideoExtractorSheetContent(
     onChooseSingleVideoFromPlaylist: () -> Unit = {},
     onChooseFullPlaylist: () -> Unit = {},
     onDownloadAudioOnlyNow: () -> Unit = {},
+    onSelectSubtitleLanguage: (String?) -> Unit = {},
+    onDownloadSubtitleOnly: () -> Unit = {},
     wifiOnlyDefault: Boolean = false,
     onScheduleSingleVideo: ((DownloadScheduleConfig) -> Unit)? = null,
     onScheduleSelectedPlaylist: ((DownloadScheduleConfig) -> Unit)? = null
@@ -396,6 +405,8 @@ fun VideoExtractorSheetContent(
                         onDownloadNow = onDownloadSingleNow,
                         onSaveForLater = onSaveSingleForLater,
                         onDownloadAudioOnlyNow = onDownloadAudioOnlyNow,
+                        onSelectSubtitleLanguage = onSelectSubtitleLanguage,
+                        onDownloadSubtitleOnly = onDownloadSubtitleOnly,
                         onOpenFullPlaylist = onChooseFullPlaylist,
                         onScheduleClick = if (onScheduleSingleVideo != null) {
                             { showScheduleDialog = true }
@@ -1024,6 +1035,8 @@ private fun SingleVideoReadySection(
     onDownloadNow: () -> Unit,
     onSaveForLater: () -> Unit,
     onDownloadAudioOnlyNow: () -> Unit,
+    onSelectSubtitleLanguage: (String?) -> Unit,
+    onDownloadSubtitleOnly: () -> Unit,
     onOpenFullPlaylist: () -> Unit,
     onScheduleClick: (() -> Unit)? = null
 ) {
@@ -1345,6 +1358,115 @@ private fun SingleVideoReadySection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
+        }
+
+        if (phase.video.subtitles.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = SdmTheme.cardBorder
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Subtitles,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.extractor_subtitles_optional),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (phase.selectedSubtitleTrack != null) {
+                            OutlinedButton(
+                                onClick = onDownloadSubtitleOnly,
+                                enabled = !phase.isDownloadingSubtitle && !phase.isEnqueuing,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.heightIn(min = 32.dp)
+                            ) {
+                                if (phase.isDownloadingSubtitle) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.extractor_subtitle_download_srt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(
+                            items = phase.video.subtitles,
+                            key = { it.languageCode }
+                        ) { track ->
+                            val isSelected = phase.selectedSubtitleLanguageCode == track.languageCode
+                            val chipLabel = if (track.languageName.equals(track.languageCode, ignoreCase = true)) {
+                                track.languageCode.uppercase(Locale.US)
+                            } else {
+                                "${track.languageName} (${track.languageCode})"
+                            }
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectSubtitleLanguage(track.languageCode) },
+                                enabled = !phase.isEnqueuing && !phase.isDownloadingSubtitle,
+                                label = {
+                                    Text(
+                                        text = chipLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (phase.selectedSubtitleTrack != null) {
+                        Text(
+                            text = stringResource(R.string.extractor_subtitle_auto_hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    phase.subtitleError?.let { subError ->
+                        Text(
+                            text = subError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
         }
 
         phase.enqueueError?.let { errorMsg ->

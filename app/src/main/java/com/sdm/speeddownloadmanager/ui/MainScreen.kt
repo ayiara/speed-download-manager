@@ -546,6 +546,27 @@ fun MainScreen(
                     videoExtractorViewModel.consumeEvent()
                 }
 
+                is VideoExtractorEvent.SubtitleDownloaded -> {
+                    downloadViewModel.showMessage(
+                        resources.getString(
+                            R.string.extractor_subtitle_saved_snackbar,
+                            event.fileName,
+                            event.displayPath
+                        )
+                    )
+                    videoExtractorViewModel.consumeEvent()
+                }
+
+                is VideoExtractorEvent.SubtitleDownloadFailed -> {
+                    downloadViewModel.showMessage(
+                        resources.getString(
+                            R.string.extractor_subtitle_failed_snackbar,
+                            event.message
+                        )
+                    )
+                    videoExtractorViewModel.consumeEvent()
+                }
+
                 null -> Unit
             }
         }
@@ -592,6 +613,8 @@ fun MainScreen(
             onDownloadAudioOnlyNow = {
                 videoExtractorViewModel.downloadAudioOnlyNow(startImmediately = true)
             },
+            onSelectSubtitleLanguage = videoExtractorViewModel::selectSubtitleTrack,
+            onDownloadSubtitleOnly = videoExtractorViewModel::downloadSelectedSubtitleOnly,
             wifiOnlyDefault = extractorWifiOnly,
             onScheduleSingleVideo = videoExtractorViewModel::scheduleSingleVideo,
             onScheduleSelectedPlaylist = videoExtractorViewModel::scheduleSelectedPlaylistItems

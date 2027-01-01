@@ -109,4 +109,17 @@ interface ExtractorDownloadEnqueuer {
         audio: ExtractedAudioItem,
         startImmediately: Boolean = true
     ): Result<Long> = Result.success(1L)
+
+    suspend fun downloadSubtitleTrack(
+        track: ExtractedSubtitleTrack,
+        videoNameOrTitle: String,
+        headers: Map<String, String>,
+        sourcePageUrl: String
+    ): Result<ExportedSubtitleResult> =
+        Result.failure(UnsupportedOperationException("Subtitle download is not configured"))
 }
+
+data class ExportedSubtitleResult(
+    val fileName: String,
+    val displayPath: String
+)

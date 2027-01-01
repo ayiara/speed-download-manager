@@ -239,7 +239,9 @@ class SpeedDownloadApp : Application() {
         SdmExtractorDownloadEnqueuer(
             appContext = applicationContext,
             repository = repository,
-            settingsRepository = settingsRepository
+            settingsRepository = settingsRepository,
+            clientProvider = okHttpClientProvider::resolveClient,
+            fileExporter = fileExporter
         )
     }
 

@@ -62,6 +62,16 @@ data class ExtractedFormat(
 }
 
 /**
+ * Immutable representation of a manual creator subtitle track extracted by `yt-dlp`.
+ */
+data class ExtractedSubtitleTrack(
+    val languageCode: String,
+    val languageName: String,
+    val url: String,
+    val ext: String
+)
+
+/**
  * Immutable representation of a single extracted video with its available formats and headers.
  */
 data class ExtractedVideo(
@@ -72,7 +82,8 @@ data class ExtractedVideo(
     val thumbnailUrl: String?,
     val webpageUrl: String,
     val formats: List<ExtractedFormat>,
-    val httpHeaders: Map<String, String>
+    val httpHeaders: Map<String, String>,
+    val subtitles: List<ExtractedSubtitleTrack> = emptyList()
 )
 
 /**
@@ -358,6 +369,8 @@ object YtDlpJsonParser {
             parsedFormats.firstOrNull { it.httpHeaders.isNotEmpty() }?.httpHeaders.orEmpty()
         }
 
+        val parsedSubtitles = parseSubtitles(obj.optJSONObject("subtitles"))
+
         return ExtractedVideo(
             id = id,
             title = title,
@@ -366,8 +379,136 @@ object YtDlpJsonParser {
             thumbnailUrl = thumbnailUrl,
             webpageUrl = webpageUrl,
             formats = parsedFormats,
-            httpHeaders = effectiveHeaders
+            httpHeaders = effectiveHeaders,
+            subtitles = parsedSubtitles
         )
+    }
+
+    /**
+     * Parses `yt-dlp`'s manual creator `subtitles` map into a deduplicated, bounded list of
+     * [ExtractedSubtitleTrack]s, preferring `srt` -> `vtt` -> `ttml` and accepting only valid
+     * public `http://`/`https://` URLs.
+     */
+    internal fun parseSubtitles(subtitlesObj: JSONObject?): List<ExtractedSubtitleTrack> {
+        if (subtitlesObj == null || subtitlesObj.length() == 0) return emptyList()
+
+        val tracksByNormalizedLang = LinkedHashMap<String, Pair<Int, ExtractedSubtitleTrack>>()
+        val keys = subtitlesObj.keys()
+        while (keys.hasNext()) {
+            val rawLangKey = keys.next()?.trim().orEmpty()
+            if (rawLangKey.isEmpty() || rawLangKey.equals("live_chat", ignoreCase = true)) continue
+
+            val normalizedLang = normalizeSubtitleLangKey(rawLangKey)
+            if (normalizedLang.isEmpty()) continue
+
+            val entries = subtitlesObj.optJSONArray(rawLangKey) ?: continue
+            var bestPriority = Int.MAX_VALUE
+            var bestTrack: ExtractedSubtitleTrack? = null
+
+            for (i in 0 until entries.length()) {
+                val entry = entries.optJSONObject(i) ?: continue
+                val url = entry.optCleanString("url") ?: continue
+                if (!isHttpUrl(url)) continue
+
+                val ext = resolveSubtitleExt(entry.optCleanString("ext"), url) ?: continue
+                val priority = SUBTITLE_EXT_PRIORITY[ext] ?: continue
+                if (priority < bestPriority) {
+                    val rawName = entry.optCleanString("name")
+                    val displayName = resolveSubtitleLanguageName(rawLangKey, rawName)
+                    bestPriority = priority
+                    bestTrack = ExtractedSubtitleTrack(
+                        languageCode = rawLangKey,
+                        languageName = displayName,
+                        url = url,
+                        ext = ext
+                    )
+                    if (priority == 0) break // srt is highest priority
+                }
+            }
+
+            if (bestTrack != null) {
+                val existing = tracksByNormalizedLang[normalizedLang]
+                if (existing == null) {
+                    if (tracksByNormalizedLang.size < MAX_SUBTITLE_TRACKS) {
+                        tracksByNormalizedLang[normalizedLang] = bestPriority to bestTrack
+                    }
+                } else if (bestPriority < existing.first) {
+                    tracksByNormalizedLang[normalizedLang] = bestPriority to bestTrack
+                }
+            }
+        }
+
+        return tracksByNormalizedLang.values.map { it.second }
+    }
+
+    /**
+     * Builds a sanitized `<video_name>.<lang>.srt` filename for an extracted subtitle track.
+     */
+    fun buildSubtitleFileName(videoNameOrTitle: String, languageCode: String): String {
+        val trimmedTitle = videoNameOrTitle.trim()
+        val withoutKnownExt = stripKnownMediaExtension(trimmedTitle)
+        val safeBase = sanitizeFilenameComponent(withoutKnownExt)
+            .ifEmpty { "video" }
+            .take(80)
+            .trimEnd('.', ' ', '-', '_')
+            .ifEmpty { "video" }
+        val safeLang = languageCode
+            .trim()
+            .replace('_', '-')
+            .replace(Regex("[^a-zA-Z0-9-]"), "")
+            .lowercase(Locale.ROOT)
+            .take(16)
+            .ifEmpty { "sub" }
+        return "$safeBase.$safeLang.srt"
+    }
+
+    private fun stripKnownMediaExtension(name: String): String {
+        val dotIdx = name.lastIndexOf('.')
+        if (dotIdx <= 0 || dotIdx >= name.lastIndex) return name
+        val ext = name.substring(dotIdx + 1).lowercase(Locale.ROOT)
+        return if (ext in STRIPPABLE_MEDIA_EXTENSIONS) {
+            name.substring(0, dotIdx)
+        } else {
+            name
+        }
+    }
+
+    private fun sanitizeFilenameComponent(raw: String): String {
+        val cleaned = raw
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .replace(Regex("\\s+"), " ")
+            .replace(Regex("_+"), "_")
+            .trim()
+            .trim('.')
+        return cleaned
+    }
+
+    private fun normalizeSubtitleLangKey(rawLang: String): String =
+        rawLang.trim().replace('_', '-').lowercase(Locale.ROOT)
+
+    private fun resolveSubtitleExt(rawExt: String?, url: String): String? {
+        val normalizedExt = rawExt?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (normalizedExt in SUBTITLE_EXT_PRIORITY) return normalizedExt
+
+        val pathPart = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        return when {
+            pathPart.endsWith(".srt") -> "srt"
+            pathPart.endsWith(".vtt") || pathPart.endsWith(".webvtt") -> "vtt"
+            pathPart.endsWith(".ttml") -> "ttml"
+            else -> null
+        }
+    }
+
+    private fun resolveSubtitleLanguageName(langCode: String, rawName: String?): String {
+        if (!rawName.isNullOrBlank()) return rawName.trim()
+        val normalizedTag = langCode.trim().replace('_', '-')
+        val locale = Locale.forLanguageTag(normalizedTag)
+        val display = locale.getDisplayName(Locale.ENGLISH).trim()
+        return if (display.isNotEmpty() && !display.equals(normalizedTag, ignoreCase = true)) {
+            display
+        } else {
+            normalizedTag.uppercase(Locale.US)
+        }
     }
 
     private fun parseFormatObject(
@@ -685,4 +826,11 @@ object YtDlpJsonParser {
     private val VIDEO_FALLBACK_EXTENSIONS = setOf("mp4", "m4v", "webm", "mov", "3gp")
     private val AUDIO_FALLBACK_EXTENSIONS = setOf("m4a", "mp3", "opus", "ogg", "aac", "wav")
     private val FALLBACK_MEDIA_EXTENSIONS = VIDEO_FALLBACK_EXTENSIONS + AUDIO_FALLBACK_EXTENSIONS
+    private val STRIPPABLE_MEDIA_EXTENSIONS = FALLBACK_MEDIA_EXTENSIONS + setOf("mkv", "flv", "avi", "ts", "srt", "vtt", "ttml")
+    private val SUBTITLE_EXT_PRIORITY = mapOf(
+        "srt" to 0,
+        "vtt" to 1,
+        "ttml" to 2
+    )
+    internal const val MAX_SUBTITLE_TRACKS = 16
 }

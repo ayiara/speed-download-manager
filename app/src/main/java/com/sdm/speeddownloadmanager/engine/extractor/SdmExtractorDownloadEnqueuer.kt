@@ -1,15 +1,24 @@
 package com.sdm.speeddownloadmanager.engine.extractor
 
 import android.content.Context
+import com.sdm.speeddownloadmanager.browser.BrowserUserAgentProvider
 import com.sdm.speeddownloadmanager.data.repository.DownloadRepository
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.SettingsRepository
 import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
+import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.service.DownloadForegroundService
 import com.sdm.speeddownloadmanager.service.ScheduledDownloadWorker
 import com.sdm.speeddownloadmanager.util.FileCategory
+import com.sdm.speeddownloadmanager.util.SubtitleConverter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
 
 /**
  * Production [ExtractorDownloadEnqueuer] wiring resolved `yt-dlp` plans into SDM's
@@ -20,7 +29,9 @@ import com.sdm.speeddownloadmanager.util.FileCategory
 class SdmExtractorDownloadEnqueuer(
     private val appContext: Context,
     private val repository: DownloadRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val clientProvider: (() -> OkHttpClient)? = null,
+    private val fileExporter: FileExporter? = null
 ) : ExtractorDownloadEnqueuer {
 
     override suspend fun enqueueSingleVideo(
@@ -361,5 +372,107 @@ class SdmExtractorDownloadEnqueuer(
             repository.updateTaskStatus(taskId, DownloadStatus.PAUSED, errorMessage = null)
         }
         taskId
+    }
+
+    override suspend fun downloadSubtitleTrack(
+        track: ExtractedSubtitleTrack,
+        videoNameOrTitle: String,
+        headers: Map<String, String>,
+        sourcePageUrl: String
+    ): Result<ExportedSubtitleResult> = runCatching {
+        val cleanUrl = track.url.trim()
+        require(
+            cleanUrl.startsWith("http://", ignoreCase = true) ||
+                cleanUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            "Subtitle URL must be HTTP or HTTPS"
+        }
+
+        val exporter = fileExporter ?: FileExporter(settingsRepository)
+        val client = clientProvider?.invoke()
+            ?: throw IOException("Network client unavailable for subtitle download")
+
+        val srtFileName = YtDlpJsonParser.buildSubtitleFileName(
+            videoNameOrTitle = videoNameOrTitle,
+            languageCode = track.languageCode
+        )
+
+        withContext(Dispatchers.IO) {
+            val split = PairedStreamTaskEngine.splitHeaders(headers)
+            val effectiveUa = split.userAgent?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: BrowserUserAgentProvider.getMobileUserAgent()
+            val reqBuilder = Request.Builder()
+                .url(cleanUrl)
+                .get()
+                .header("User-Agent", effectiveUa)
+            split.cookie?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                reqBuilder.header("Cookie", it)
+            }
+            val effectiveReferer = split.referer?.trim().takeUnless { it.isNullOrEmpty() }
+                ?: sourcePageUrl.trim().takeIf {
+                    it.startsWith("http://", ignoreCase = true) ||
+                        it.startsWith("https://", ignoreCase = true)
+                }
+            if (effectiveReferer != null) {
+                reqBuilder.header("Referer", effectiveReferer)
+            }
+
+            val rawSubtitleBody = client.newCall(reqBuilder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("HTTP ${response.code}")
+                }
+                val body = response.body ?: throw IOException("Empty subtitle response")
+                val bytes = body.bytes()
+                if (bytes.isEmpty()) {
+                    throw IOException("Empty subtitle response")
+                }
+                if (bytes.size > MAX_SUBTITLE_BYTES) {
+                    throw IOException("Subtitle file too large")
+                }
+                bytes.toString(Charsets.UTF_8)
+            }
+
+            val isVtt = track.ext.equals("vtt", ignoreCase = true) ||
+                rawSubtitleBody.removePrefix("\uFEFF").trimStart().startsWith("WEBVTT", ignoreCase = true)
+            val finalSrtText = if (isVtt) {
+                val converted = SubtitleConverter.convertVttToSrt(rawSubtitleBody)
+                if (converted.isBlank()) {
+                    throw IOException("No valid subtitle cues found")
+                }
+                converted
+            } else {
+                rawSubtitleBody.removePrefix("\uFEFF").trim().also {
+                    if (it.isEmpty()) throw IOException("No valid subtitle cues found")
+                }
+            }
+
+            val tempDir = exporter.getTempDownloadsDir(appContext)
+            val tempFile = File(tempDir, "sub_${System.nanoTime()}_$srtFileName")
+            try {
+                tempFile.writeBytes(finalSrtText.toByteArray(Charsets.UTF_8))
+                val exportInfo = exporter.exportToPublicDownloads(
+                    context = appContext,
+                    tempFile = tempFile,
+                    fileName = srtFileName,
+                    mimeType = "application/x-subrip"
+                )
+                val displayPath = FileExporter.resolveExportedDisplayPath(
+                    context = appContext,
+                    exportedUriString = exportInfo.uriString,
+                    storedRelativePath = exportInfo.actualRelativePath,
+                    storedFileName = exportInfo.actualFileName
+                )
+                ExportedSubtitleResult(
+                    fileName = exportInfo.actualFileName,
+                    displayPath = displayPath
+                )
+            } finally {
+                runCatching { if (tempFile.exists()) tempFile.delete() }
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_SUBTITLE_BYTES = 10 * 1024 * 1024 // 10 MB safety cap
     }
 }

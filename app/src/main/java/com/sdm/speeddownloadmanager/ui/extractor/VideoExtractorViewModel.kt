@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPage
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedSubtitleTrack
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedVideo
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorDownloadEnqueuer
 import com.sdm.speeddownloadmanager.engine.extractor.MediaExtractorInstaller
@@ -22,6 +23,7 @@ import com.sdm.speeddownloadmanager.engine.extractor.YouTubeUrlKind
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpErrorSanitizer
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpExtractor
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
+import com.sdm.speeddownloadmanager.engine.extractor.YtDlpJsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -259,7 +261,10 @@ sealed interface ExtractorPhase {
         val editableFileName: String,
         val isEnqueuing: Boolean = false,
         val enqueueError: String? = null,
-        val associatedPlaylistUrl: String? = null
+        val associatedPlaylistUrl: String? = null,
+        val selectedSubtitleLanguageCode: String? = null,
+        val isDownloadingSubtitle: Boolean = false,
+        val subtitleError: String? = null
     ) : ExtractorPhase {
         val selectedOption: QualityOptionUiModel?
             get() = availableOptions.firstOrNull { it.preset == selectedPreset }
@@ -267,6 +272,11 @@ sealed interface ExtractorPhase {
         val nativeAudioOption: QualityOptionUiModel?
             get() = availableOptions.firstOrNull {
                 it.preset == MediaQualityPreset.AUDIO_ONLY && it.isNativeAudioOnly
+            }
+
+        val selectedSubtitleTrack: ExtractedSubtitleTrack?
+            get() = selectedSubtitleLanguageCode?.let { code ->
+                video.subtitles.firstOrNull { it.languageCode == code }
             }
     }
 
@@ -335,6 +345,15 @@ sealed interface VideoExtractorEvent {
     data class OpenInBrowserRequested(
         val url: String
     ) : VideoExtractorEvent
+
+    data class SubtitleDownloaded(
+        val fileName: String,
+        val displayPath: String
+    ) : VideoExtractorEvent
+
+    data class SubtitleDownloadFailed(
+        val message: String
+    ) : VideoExtractorEvent
 }
 
 data class VideoExtractorUiState(
@@ -368,6 +387,7 @@ class VideoExtractorViewModel(
     private var lookupJob: Job? = null
     private var loadMoreJob: Job? = null
     private var enqueueJob: Job? = null
+    private var subtitleDownloadJob: Job? = null
     private var pendingAssociatedPlaylistUrl: String? = null
 
     init {
@@ -861,6 +881,88 @@ class VideoExtractorViewModel(
         )
     }
 
+    /**
+     * Toggles or clears the optional subtitle track selected in [ExtractorPhase.SingleVideoReady].
+     * Selecting the already-selected language deselects it.
+     */
+    fun selectSubtitleTrack(languageCode: String?) {
+        _uiState.update { state ->
+            val single = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
+            val nextCode = if (languageCode == null || single.selectedSubtitleLanguageCode == languageCode) {
+                null
+            } else if (single.video.subtitles.any { it.languageCode == languageCode }) {
+                languageCode
+            } else {
+                single.selectedSubtitleLanguageCode
+            }
+            state.copy(
+                phase = single.copy(
+                    selectedSubtitleLanguageCode = nextCode,
+                    subtitleError = null
+                )
+            )
+        }
+    }
+
+    /**
+     * 1-tap standalone download of the selected subtitle track as `.srt`, keeping the sheet open.
+     */
+    fun downloadSelectedSubtitleOnly() {
+        val current = _uiState.value
+        val single = current.phase as? ExtractorPhase.SingleVideoReady ?: return
+        if (single.isDownloadingSubtitle) return
+        val track = single.selectedSubtitleTrack ?: return
+        val sourcePage = single.video.webpageUrl.ifBlank { current.sourceUrl }
+        val mergedHeaders = YtDlpJsonParser.mergeHttpHeaders(current.requestHeaders, single.video.httpHeaders)
+        val videoNameOrTitle = single.editableFileName.ifBlank { single.video.title }
+
+        _uiState.update { state ->
+            val p = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
+            state.copy(phase = p.copy(isDownloadingSubtitle = true, subtitleError = null))
+        }
+
+        subtitleDownloadJob?.cancel()
+        subtitleDownloadJob = viewModelScope.launch {
+            val result = enqueuer.downloadSubtitleTrack(
+                track = track,
+                videoNameOrTitle = videoNameOrTitle,
+                headers = mergedHeaders,
+                sourcePageUrl = sourcePage
+            )
+            result.fold(
+                onSuccess = { exported ->
+                    _uiState.update { state ->
+                        val updatedPhase = (state.phase as? ExtractorPhase.SingleVideoReady)?.copy(
+                            isDownloadingSubtitle = false,
+                            subtitleError = null
+                        ) ?: state.phase
+                        state.copy(
+                            phase = updatedPhase,
+                            pendingEvent = VideoExtractorEvent.SubtitleDownloaded(
+                                fileName = exported.fileName,
+                                displayPath = exported.displayPath
+                            )
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    if (error is CancellationException) throw error
+                    val message = error.message?.takeIf { it.isNotBlank() } ?: "Subtitle download failed"
+                    _uiState.update { state ->
+                        val updatedPhase = (state.phase as? ExtractorPhase.SingleVideoReady)?.copy(
+                            isDownloadingSubtitle = false,
+                            subtitleError = message
+                        ) ?: state.phase
+                        state.copy(
+                            phase = updatedPhase,
+                            pendingEvent = VideoExtractorEvent.SubtitleDownloadFailed(message)
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     private fun enqueueSinglePlan(
         current: VideoExtractorUiState,
         single: ExtractorPhase.SingleVideoReady,
@@ -916,6 +1018,16 @@ class VideoExtractorViewModel(
             }
             result.fold(
                 onSuccess = {
+                    val selectedSubtitle = if (startImmediately && scheduleConfig == null) {
+                        single.selectedSubtitleTrack
+                    } else {
+                        null
+                    }
+                    val subtitleHeaders = if (selectedSubtitle != null) {
+                        YtDlpJsonParser.mergeHttpHeaders(current.requestHeaders, single.video.httpHeaders)
+                    } else {
+                        emptyMap()
+                    }
                     _uiState.update {
                         it.copy(
                             isVisible = false,
@@ -927,6 +1039,38 @@ class VideoExtractorViewModel(
                                 isScheduled = scheduleConfig != null
                             )
                         )
+                    }
+                    if (selectedSubtitle != null) {
+                        viewModelScope.launch {
+                            val subResult = enqueuer.downloadSubtitleTrack(
+                                track = selectedSubtitle,
+                                videoNameOrTitle = finalPlan.filename,
+                                headers = subtitleHeaders,
+                                sourcePageUrl = sourcePage
+                            )
+                            subResult.fold(
+                                onSuccess = { exported ->
+                                    _uiState.update { state ->
+                                        state.copy(
+                                            pendingEvent = VideoExtractorEvent.SubtitleDownloaded(
+                                                fileName = exported.fileName,
+                                                displayPath = exported.displayPath
+                                            )
+                                        )
+                                    }
+                                },
+                                onFailure = { error ->
+                                    if (error is CancellationException) throw error
+                                    val msg = error.message?.takeIf { it.isNotBlank() }
+                                        ?: "Subtitle download failed"
+                                    _uiState.update { state ->
+                                        state.copy(
+                                            pendingEvent = VideoExtractorEvent.SubtitleDownloadFailed(msg)
+                                        )
+                                    }
+                                }
+                            )
+                        }
                     }
                 },
                 onFailure = { error ->

@@ -1689,6 +1689,7 @@ def _handle_extract(yt_dlp_mod, req_id, req, pid):
                     opts.get("http_headers"),
                     fallback_ua=fallback_ua,
                 )
+                _compact_subtitles_payload(sanitized)
         extract_ms = int((time.monotonic() - t0) * 1000)
         return {
             "id": req_id,
@@ -1713,6 +1714,77 @@ def _handle_extract(yt_dlp_mod, req_id, req, pid):
             "error_type": type(exc).__name__,
             "stderr": "\n".join(logger.errors[-20:]),
         }
+
+
+_SUBTITLE_EXT_PRIORITY = ("srt", "vtt", "ttml")
+_MAX_COMPACT_SUBTITLE_LANGS = 24
+
+
+def _compact_subtitles_payload(info_dict):
+    """Keep a lightweight summary of manual creator `subtitles` while stripping
+    massive `automatic_captions` maps so info_json IPC stays fast and compact."""
+    if not isinstance(info_dict, dict):
+        return
+
+    # Always strip auto-translated captions to avoid bloated payloads (hundreds of languages).
+    info_dict.pop("automatic_captions", None)
+
+    raw_subs = info_dict.get("subtitles")
+    if isinstance(raw_subs, dict):
+        compact_subs = {}
+        for raw_lang, raw_tracks in raw_subs.items():
+            if len(compact_subs) >= _MAX_COMPACT_SUBTITLE_LANGS:
+                break
+            if not isinstance(raw_lang, str):
+                continue
+            lang = raw_lang.strip()
+            if not lang or lang.lower() == "live_chat":
+                continue
+            if not isinstance(raw_tracks, list):
+                continue
+
+            best_by_ext = {}
+            for track in raw_tracks:
+                if not isinstance(track, dict):
+                    continue
+                track_url = track.get("url")
+                if not isinstance(track_url, str):
+                    continue
+                clean_url = track_url.strip()
+                if not (clean_url.startswith("http://") or clean_url.startswith("https://")):
+                    continue
+                raw_ext = str(track.get("ext") or "").strip().lower()
+                if raw_ext not in _SUBTITLE_EXT_PRIORITY:
+                    continue
+                if raw_ext in best_by_ext:
+                    continue
+                entry = {
+                    "url": clean_url,
+                    "ext": raw_ext,
+                }
+                raw_name = track.get("name")
+                if isinstance(raw_name, str) and raw_name.strip():
+                    entry["name"] = raw_name.strip()
+                best_by_ext[raw_ext] = entry
+
+            if best_by_ext:
+                ordered = [
+                    best_by_ext[ext]
+                    for ext in _SUBTITLE_EXT_PRIORITY
+                    if ext in best_by_ext
+                ]
+                compact_subs[lang] = ordered
+
+        if compact_subs:
+            info_dict["subtitles"] = compact_subs
+        else:
+            info_dict.pop("subtitles", None)
+
+    entries = info_dict.get("entries")
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict):
+                entry.pop("automatic_captions", None)
 
 
 _NAVIGATION_ONLY_HEADERS = frozenset({

@@ -1550,4 +1550,14 @@
     <string name="settings_search_engine_custom_url_placeholder" formatted="false">https://kagi.com/search?q=%s</string>
     <string name="settings_search_engine_custom_invalid" formatted="false">Masukkan URL https:// publik yang valid dan memuat %s</string>
     <string name="settings_search_engine_save_button">Simpan Mesin Pencari</string>
+
+    <!-- v1.6.0 Phase 4: yt-dlp Subtitles (.srt) & Browser Long-Press Video Menu -->
+    <string name="extractor_subtitles_optional">Subtitle (opsional)</string>
+    <string name="extractor_subtitle_download_srt">Simpan .SRT</string>
+    <string name="extractor_subtitle_auto_hint">Juga otomatis tersimpan sebagai .srt saat mengetuk Unduh sekarang</string>
+    <string name="extractor_subtitle_saved_snackbar">Subtitle tersimpan: %1$s (%2$s)</string>
+    <string name="extractor_subtitle_failed_snackbar">Gagal mengunduh subtitle: %1$s</string>
+    <string name="browser_ctx_video_title">Video</string>
+    <string name="browser_ctx_download_video_sdm">Unduh video via SDM</string>
+    <string name="browser_ctx_copy_video_link">Salin tautan video</string>
 </resources>

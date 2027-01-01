@@ -1755,7 +1755,7 @@ fun InAppBrowserScreen(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 private fun createConfiguredWebView(
     context: Context,
     tabId: String,
@@ -1850,7 +1850,21 @@ private fun createConfiguredWebView(
             AntiPopunderScript.JS_BRIDGE_NAME
         )
 
-        // Long-Press HitTestResult listener for 1DM+-style Link/Image Context BottomSheet
+        // Lightweight touch coordinate tracker for HTML5 <video> long-press fallback hit-testing
+        // Always returns false so scrolling, tapping, and text selection gestures are unaffected.
+        var lastTouchX = -1f
+        var lastTouchY = -1f
+        setOnTouchListener { _, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
+                event.actionMasked == android.view.MotionEvent.ACTION_MOVE
+            ) {
+                lastTouchX = event.x
+                lastTouchY = event.y
+            }
+            false
+        }
+
+        // Long-Press HitTestResult listener for 1DM+-style Link/Image/Video Context BottomSheet
         setOnLongClickListener { view ->
             val wv = view as? WebView ?: return@setOnLongClickListener false
             val result = wv.hitTestResult
@@ -1897,6 +1911,30 @@ private fun createConfiguredWebView(
                     }
                     wv.requestFocusNodeHref(handler.obtainMessage())
                     true
+                }
+
+                WebView.HitTestResult.UNKNOWN_TYPE -> {
+                    if (lastTouchX >= 0f && lastTouchY >= 0f) {
+                        val density = wv.resources.displayMetrics.density
+                        val cssX = BrowserVideoHitTestParser.toCssPixels(lastTouchX, density)
+                        val cssY = BrowserVideoHitTestParser.toCssPixels(lastTouchY, density)
+                        val script = BrowserVideoHitTestParser.buildHitTestScript(cssX, cssY)
+                        wv.evaluateJavascript(script) { rawResult ->
+                            val videoUrl = BrowserVideoHitTestParser.parseJsVideoUrl(rawResult)
+                            if (videoUrl != null) {
+                                onLongPressHitTest(
+                                    BrowserHitTestTarget(
+                                        linkUrl = null,
+                                        imageUrl = null,
+                                        isImage = false,
+                                        videoUrl = videoUrl,
+                                        isVideo = true
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    false
                 }
 
                 else -> false
@@ -2977,11 +3015,13 @@ private class AdBlockJsBridge(
     }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 private fun destroyWebViewSafely(webView: WebView) {
     runCatching {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
         webView.removeJavascriptInterface(AntiPopunderScript.JS_BRIDGE_NAME)
+        webView.setOnTouchListener(null)
         webView.setOnLongClickListener(null)
         webView.setFindListener(null)
         webView.setDownloadListener(null)
