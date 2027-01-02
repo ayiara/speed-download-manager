@@ -203,15 +203,22 @@ fun BrowserTopAddressBar(
     onOpenGridMenu: () -> Unit
 ) {
     val isHttps = url.startsWith("https://", ignoreCase = true)
-    val displayDomain = remember(url, isNewTabPage) {
+    val extractedSearchQuery = remember(url, isNewTabPage, customSearchEngineUrl) {
         if (isNewTabPage || url.isBlank()) {
-            ""
+            null
         } else {
-            formatDisplayUrl(url)
+            BrowserSearchEngine.extractSearchQuery(url, customSearchEngineUrl)
+        }
+    }
+    val displayDomain = remember(url, isNewTabPage, extractedSearchQuery) {
+        when {
+            isNewTabPage || url.isBlank() -> ""
+            extractedSearchQuery != null -> extractedSearchQuery
+            else -> formatDisplayUrl(url)
         }
     }
     val adBlockActiveHere = isAdBlockerEnabled && !isCurrentSiteWhitelisted
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     val swipeThresholdPx = remember(density) { with(density) { 72.dp.toPx() } }
@@ -326,7 +333,7 @@ fun BrowserTopAddressBar(
                         },
                     shape = RoundedCornerShape(20.dp),
                     color = if (isPrivate) {
-                        SdmTheme.colors.warningContainer.copy(alpha = 0.45f)
+                        SdmTheme.colors.privateContainer.copy(alpha = 0.55f)
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
@@ -610,7 +617,7 @@ fun SearchEnginePickerChip(
     }
     val currentLabel = stringResource(searchEngineLabelRes(effectiveEngine))
     val chipDescription = stringResource(R.string.cd_browser_switch_search_engine, currentLabel)
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val activeAccent = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
 
     Box(modifier = modifier) {
@@ -694,8 +701,8 @@ fun SearchEnginePickerChip(
                     },
                     modifier = if (isSelected) {
                         Modifier.background(
-                            (if (isPrivate) privateAccent else MaterialTheme.colorScheme.primaryContainer)
-                                .copy(alpha = if (isPrivate) 0.16f else 0.30f)
+                            (if (isPrivate) SdmTheme.colors.privateContainer else MaterialTheme.colorScheme.primaryContainer)
+                                .copy(alpha = if (isPrivate) 0.45f else 0.30f)
                         )
                     } else {
                         Modifier
@@ -745,9 +752,9 @@ private fun TabCounterChip(
     isPrivate: Boolean,
     onClick: () -> Unit
 ) {
-    val accentColor = if (isPrivate) SdmTheme.colors.warning else MaterialTheme.colorScheme.onSurface
+    val accentColor = if (isPrivate) SdmTheme.colors.privateAccent else MaterialTheme.colorScheme.onSurface
     val containerColor = if (isPrivate) {
-        SdmTheme.colors.warningContainer
+        SdmTheme.colors.privateContainer
     } else {
         Color.Transparent
     }
@@ -803,11 +810,15 @@ fun FocusedAddressOverlay(
 ) {
     val context = LocalContext.current
     val focusRequester = remember { FocusRequester() }
-    var textFieldValue by remember(initialUrl) {
+    val extractedSearchQuery = remember(initialUrl, customSearchEngineUrl) {
+        BrowserSearchEngine.extractSearchQuery(initialUrl, customSearchEngineUrl)
+    }
+    val initialInputText = extractedSearchQuery ?: initialUrl
+    var textFieldValue by remember(initialUrl, customSearchEngineUrl) {
         mutableStateOf(
             TextFieldValue(
-                text = initialUrl,
-                selection = TextRange(0, initialUrl.length)
+                text = initialInputText,
+                selection = TextRange(0, initialInputText.length)
             )
         )
     }
@@ -900,7 +911,7 @@ fun FocusedAddressOverlay(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         width = 1.2.dp,
-                        color = if (isPrivate) SdmTheme.colors.warning else MaterialTheme.colorScheme.primary
+                        color = if (isPrivate) SdmTheme.colors.privateAccent else MaterialTheme.colorScheme.primary
                     )
                 ) {
                     Row(
@@ -914,7 +925,19 @@ fun FocusedAddressOverlay(
                             activeEngine = effectiveSearchEngine,
                             customSearchEngineUrl = customSearchEngineUrl,
                             isPrivate = isPrivate,
-                            onSelectEngine = onSelectSearchEngine,
+                            onSelectEngine = { selectedEngine ->
+                                val queryFromCurrentInput = BrowserSearchEngine.extractSearchQuery(
+                                    url = textFieldValue.text,
+                                    customSearchEngineUrl = customSearchEngineUrl
+                                )
+                                if (queryFromCurrentInput != null) {
+                                    textFieldValue = TextFieldValue(
+                                        text = queryFromCurrentInput,
+                                        selection = TextRange(0, queryFromCurrentInput.length)
+                                    )
+                                }
+                                onSelectSearchEngine(selectedEngine)
+                            },
                             onOpenSearchSettings = onOpenSearchSettings
                         )
 
@@ -957,7 +980,9 @@ fun FocusedAddressOverlay(
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = MaterialTheme.typography.bodyMedium.fontSize
                                 ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                cursorBrush = SolidColor(
+                                    if (isPrivate) SdmTheme.colors.privateAccent else MaterialTheme.colorScheme.primary
+                                ),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     autoCorrectEnabled = false,
@@ -1119,7 +1144,7 @@ fun FocusedAddressOverlay(
                             )
                         }
                     }
-                } else if (localSuggestions.isNotEmpty()) {
+                } else if (query.isEmpty() && localSuggestions.isNotEmpty()) {
                     item(key = "recent_header") {
                         Text(
                             text = stringResource(R.string.browser_suggestions_recent),
@@ -1322,7 +1347,7 @@ fun BrowserBottomToolbar(
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val backLongPressLabel = stringResource(R.string.cd_browser_back_long_press)
     val tabsDescription = stringResource(R.string.cd_browser_tabs, tabCount)
     val downloadsDescription = if (activeDownloadsCount > 0) {
@@ -1433,7 +1458,7 @@ fun BrowserBottomToolbar(
                     }
                 }
 
-                // 4. Tabs Counter Box (distinct Amber accent on Private/Incognito Tab)
+                // 4. Tabs Counter Box (distinct Purple accent on Private/Incognito Tab)
                 BottomBarIconSlot(
                     enabled = true,
                     onClick = onTabsClick,
@@ -1442,7 +1467,7 @@ fun BrowserBottomToolbar(
                         .semantics { contentDescription = tabsDescription }
                 ) {
                     val tabColor = if (isPrivateTab) privateAccent else MaterialTheme.colorScheme.onSurface
-                    val tabBg = if (isPrivateTab) SdmTheme.colors.warningContainer else Color.Transparent
+                    val tabBg = if (isPrivateTab) SdmTheme.colors.privateContainer else Color.Transparent
                     Surface(
                         modifier = Modifier.size(21.dp),
                         shape = RoundedCornerShape(6.dp),
@@ -2177,8 +2202,8 @@ fun BrowserGridMenuBottomSheet(
                 QuickCircleAction(
                     icon = Icons.Rounded.VisibilityOff,
                     label = stringResource(R.string.browser_grid_private_tab),
-                    accentColor = SdmTheme.colors.warning,
-                    accentContainer = SdmTheme.colors.warningContainer,
+                    accentColor = SdmTheme.colors.privateAccent,
+                    accentContainer = SdmTheme.colors.privateContainer,
                     onClick = {
                         onDismiss()
                         onNewPrivateTab()

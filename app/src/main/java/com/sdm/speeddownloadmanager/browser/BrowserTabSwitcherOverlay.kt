@@ -178,7 +178,7 @@ fun BrowserTabSwitcherOverlay(
         segmentTabs.sumOf { it.blockedAdsCount }
     }
 
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val activeAccent = if (showingPrivateTabs) privateAccent else MaterialTheme.colorScheme.primary
 
     BackHandler(enabled = true) {
@@ -775,7 +775,7 @@ private fun TabSwitcherTopBar(
     onSelectSegment: (isPrivate: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val normalSegmentCd = stringResource(R.string.browser_tabs_segment_normal, normalCount)
     val privateSegmentCd = stringResource(R.string.browser_tabs_segment_private, privateCount)
 
@@ -868,7 +868,7 @@ private fun TabSwitcherTopBar(
 
                     val privateBg by animateColorAsState(
                         targetValue = if (showingPrivateTabs) {
-                            SdmTheme.colors.warningContainer
+                            SdmTheme.colors.privateContainer
                         } else {
                             Color.Transparent
                         },
@@ -883,7 +883,7 @@ private fun TabSwitcherTopBar(
                         label = "privateSegmentTint"
                     )
 
-                    // Private tabs segment: amber eye/mask icon + count when > 0
+                    // Private tabs segment: purple eye/mask icon + count when > 0
                     Row(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -1022,7 +1022,7 @@ private fun VisualTabPreviewCard(
     shadowElevation: Dp = 0.dp
 ) {
     val accentColor = if (tab.isPrivate) {
-        SdmTheme.colors.warning
+        SdmTheme.colors.privateAccent
     } else {
         MaterialTheme.colorScheme.primary
     }
@@ -1189,7 +1189,7 @@ private fun TabPreviewPlaceholder(
     accentColor: Color
 ) {
     val badgeBg = if (tab.isPrivate) {
-        SdmTheme.colors.warningContainer.copy(alpha = 0.65f)
+        SdmTheme.colors.privateContainer.copy(alpha = 0.75f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
     }
@@ -1249,7 +1249,7 @@ private fun TabSwitcherEmptyState(
     activeSearchQuery: String?,
     modifier: Modifier = Modifier
 ) {
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
 
     Box(
         modifier = modifier.padding(horizontal = 32.dp),
@@ -1267,7 +1267,7 @@ private fun TabSwitcherEmptyState(
                         if (activeSearchQuery != null) {
                             MaterialTheme.colorScheme.surfaceContainer
                         } else if (showingPrivateTabs) {
-                            SdmTheme.colors.warningContainer
+                            SdmTheme.colors.privateContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainer
                         }
@@ -1333,14 +1333,14 @@ private fun TabSwitcherBottomDock(
     onCloseAllInCurrentSegment: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val privateAccent = SdmTheme.colors.warning
+    val privateAccent = SdmTheme.colors.privateAccent
     val fabContainerColor = if (showingPrivateTabs) {
         privateAccent
     } else {
         MaterialTheme.colorScheme.primary
     }
     val fabContentColor = if (showingPrivateTabs) {
-        if (privateAccent.luminance() > 0.30f) Color(0xFF1A1000) else Color.White
+        if (privateAccent.luminance() > 0.30f) Color(0xFF1E0938) else Color.White
     } else {
         MaterialTheme.colorScheme.onPrimary
     }

@@ -3523,8 +3523,8 @@ private fun NewTabSpeedDialPage(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    color = SdmTheme.colors.warningContainer,
-                    border = BorderStroke(1.dp, SdmTheme.colors.warning.copy(alpha = 0.55f))
+                    color = SdmTheme.colors.privateContainer,
+                    border = BorderStroke(1.dp, SdmTheme.colors.privateAccent.copy(alpha = 0.55f))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -3534,7 +3534,7 @@ private fun NewTabSpeedDialPage(
                         Icon(
                             imageVector = Icons.Rounded.VisibilityOff,
                             contentDescription = null,
-                            tint = SdmTheme.colors.warning,
+                            tint = SdmTheme.colors.privateAccent,
                             modifier = Modifier.size(26.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -3542,7 +3542,7 @@ private fun NewTabSpeedDialPage(
                                 text = stringResource(R.string.browser_private_new_tab_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = SdmTheme.colors.onWarningContainer
+                                color = SdmTheme.colors.onPrivateContainer
                             )
                             Text(
                                 text = if (isMultiProfileSupported) {
@@ -3551,7 +3551,7 @@ private fun NewTabSpeedDialPage(
                                     stringResource(R.string.browser_private_new_tab_desc_limited)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SdmTheme.colors.onWarningContainer.copy(alpha = 0.9f)
+                                color = SdmTheme.colors.onPrivateContainer.copy(alpha = 0.9f)
                             )
                         }
                     }

@@ -549,4 +549,158 @@ class BrowserPhase5ExperienceTest {
             )
         )
     }
+
+    // =========================================================================
+    // 9. Firefox-Style Search Query Extraction in Address Bar & Omnibox
+    // =========================================================================
+
+    @Test
+    fun extractSearchQuery_recognizesAllSixBuiltInPresets_andDecodesEncodedQueries() {
+        // 1. Google (google.* / www.google.* with /search)
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://www.google.com/search?q=kotlin%20coroutines")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://google.co.id/search?hl=id&q=tes+speed&oq=tes")
+        )
+        assertEquals(
+            "C++ guide",
+            BrowserSearchEngine.extractSearchQuery("https://www.google.com.au/search?q=%20C%2B%2B+guide%20")
+        )
+
+        // 2. DuckDuckGo (duckduckgo.com / www / html / lite)
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://duckduckgo.com/?q=tes+speed")
+        )
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://www.duckduckgo.com/?t=h_&q=kotlin%20coroutines&ia=web")
+        )
+        assertEquals(
+            "speed browser",
+            BrowserSearchEngine.extractSearchQuery("https://html.duckduckgo.com/html/?q=speed+browser")
+        )
+        assertEquals(
+            "privacy first",
+            BrowserSearchEngine.extractSearchQuery("https://lite.duckduckgo.com/lite/?q=privacy%20first")
+        )
+
+        // 3. Bing (bing.com / www.bing.com with /search)
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://www.bing.com/search?q=kotlin%20coroutines&form=QBLH")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://bing.com/search?q=tes+speed")
+        )
+
+        // 4. Brave Search (search.brave.com with /search, /images, /news, /videos)
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://search.brave.com/search?q=kotlin%20coroutines")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://search.brave.com/images?q=tes+speed")
+        )
+        assertEquals(
+            "android 16",
+            BrowserSearchEngine.extractSearchQuery("https://search.brave.com/news?q=android+16")
+        )
+        assertEquals(
+            "jetpack compose",
+            BrowserSearchEngine.extractSearchQuery("https://search.brave.com/videos?q=jetpack%20compose")
+        )
+
+        // 5. Startpage (startpage.com / www.startpage.com with /do/search or /sp/search, q or query)
+        assertEquals(
+            "tes",
+            BrowserSearchEngine.extractSearchQuery("https://www.startpage.com/do/search?q=tes")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://startpage.com/do/search?q=tes+speed")
+        )
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://www.startpage.com/sp/search?query=kotlin%20coroutines")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://startpage.com/sp/search?q=&query=tes+speed")
+        )
+
+        // 6. Ecosia (ecosia.org / www.ecosia.org with /search)
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery("https://www.ecosia.org/search?q=kotlin%20coroutines")
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery("https://ecosia.org/search?method=index&q=tes+speed")
+        )
+    }
+
+    @Test
+    fun extractSearchQuery_recognizesValidCustomSearchEngineTemplates() {
+        val kagiTemplate = "https://kagi.com/search?q=%s"
+        assertEquals(
+            "kotlin coroutines",
+            BrowserSearchEngine.extractSearchQuery(
+                url = "https://kagi.com/search?q=kotlin%20coroutines",
+                customSearchEngineUrl = kagiTemplate
+            )
+        )
+        assertEquals(
+            "tes speed",
+            BrowserSearchEngine.extractSearchQuery(
+                url = "https://www.kagi.com/search?q=tes+speed",
+                customSearchEngineUrl = kagiTemplate
+            )
+        )
+
+        val wikiTemplate = "https://id.wikipedia.org/w/index.php?search=%s"
+        assertEquals(
+            "Indonesia Raya",
+            BrowserSearchEngine.extractSearchQuery(
+                url = "https://id.wikipedia.org/w/index.php?search=Indonesia+Raya&title=Istimewa%3APencarian",
+                customSearchEngineUrl = wikiTemplate
+            )
+        )
+        // Different subdomain (en.wikipedia.org vs id.wikipedia.org) must not match
+        assertNull(
+            BrowserSearchEngine.extractSearchQuery(
+                url = "https://en.wikipedia.org/w/index.php?search=Indonesia+Raya",
+                customSearchEngineUrl = wikiTemplate
+            )
+        )
+        // Different path on same host must not match
+        assertNull(
+            BrowserSearchEngine.extractSearchQuery(
+                url = "https://kagi.com/settings?q=appearance",
+                customSearchEngineUrl = kagiTemplate
+            )
+        )
+    }
+
+    @Test
+    fun extractSearchQuery_returnsNullForOrdinaryPagesNonSearchServicesAndEmptyQueries() {
+        assertNull(BrowserSearchEngine.extractSearchQuery(null))
+        assertNull(BrowserSearchEngine.extractSearchQuery(""))
+        assertNull(BrowserSearchEngine.extractSearchQuery("   "))
+        assertNull(BrowserSearchEngine.extractSearchQuery("tes"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://example.com"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://github.com/search?q=sdm"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://mail.google.com/mail/u/0/#inbox"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://maps.google.com/maps?q=jakarta"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://www.google.com/maps/search/cafe"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://drive.google.com/drive/search?q=report"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://google.evil.com/search?q=phishing"))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://www.google.com/search?q="))
+        assertNull(BrowserSearchEngine.extractSearchQuery("https://www.startpage.com/do/search?q=%20+%20"))
+    }
 }

@@ -3,7 +3,8 @@ package com.sdm.speeddownloadmanager.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // =============================================================================
-// Tech-Grade Neutral Slate + Electric Cyan / Cobalt Palette (Zero Purple)
+// Tech-Grade Neutral Slate + Electric Cyan / Cobalt Palette
+// (Purple tokens reserved exclusively for Browser Private / Incognito Mode)
 // =============================================================================
 
 // Dark Theme Tokens
@@ -49,6 +50,10 @@ val DarkOnWarningContainer = Color(0xFFFDE68A)
 val DarkSuccess = Color(0xFF4ADE80)
 val DarkSuccessContainer = Color(0xFF0F2E1E)
 val DarkOnSuccessContainer = Color(0xFF86EFAC)
+
+val DarkPrivateAccent = Color(0xFFC084FC)
+val DarkPrivateContainer = Color(0xFF3B1D5E)
+val DarkOnPrivateContainer = Color(0xFFF3E8FF)
 
 val DarkSegmentTrack = Color(0xFF1E293B)
 
@@ -116,6 +121,10 @@ val LightOnWarningContainer = Color(0xFF78350F)
 val LightSuccess = Color(0xFF15803D)
 val LightSuccessContainer = Color(0xFFDCFCE7)
 val LightOnSuccessContainer = Color(0xFF166534)
+
+val LightPrivateAccent = Color(0xFF7C3AED)
+val LightPrivateContainer = Color(0xFFEDE9FE)
+val LightOnPrivateContainer = Color(0xFF4C1D95)
 
 val LightSegmentTrack = Color(0xFFCBD5E1)
 
