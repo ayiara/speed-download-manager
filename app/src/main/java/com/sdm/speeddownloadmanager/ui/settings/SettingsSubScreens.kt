@@ -110,6 +110,9 @@ import com.sdm.speeddownloadmanager.ui.NumericStepperRow
 import com.sdm.speeddownloadmanager.ui.ProxyTestUiState
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.ThreadSelectorControl
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
+import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.BackupManager
@@ -832,25 +835,28 @@ private fun ProxySettingsCard(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            OutlinedButton(
+                            val testProxyLabel = stringResource(R.string.settings_proxy_test_button)
+                            val proxyMorphState = rememberTransientMorphState(
+                                isLoading = proxyTestState is ProxyTestUiState.Testing,
+                                hasSucceeded = proxyTestState is ProxyTestUiState.Success,
+                                hasError = proxyTestState is ProxyTestUiState.Failure,
+                                loadingLabel = stringResource(R.string.settings_proxy_testing),
+                                successLabel = testProxyLabel,
+                                errorLabel = testProxyLabel
+                            )
+                            SdmMorphActionButton(
+                                state = proxyMorphState,
                                 onClick = {
-                                    val valid = validateFields() ?: return@OutlinedButton
+                                    val valid = validateFields() ?: return@SdmMorphActionButton
                                     onTestProxyConnection(valid)
                                 },
+                                idleLabel = testProxyLabel,
                                 enabled = proxyTestState !is ProxyTestUiState.Testing,
+                                style = SdmMorphButtonStyle.Outlined,
+                                shape = ButtonDefaults.outlinedShape,
+                                minHeight = 40.dp,
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                if (proxyTestState is ProxyTestUiState.Testing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(stringResource(R.string.settings_proxy_testing))
-                                } else {
-                                    Text(stringResource(R.string.settings_proxy_test_button))
-                                }
-                            }
+                            )
 
                             Button(
                                 onClick = {

@@ -63,7 +63,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -91,6 +90,8 @@ import com.sdm.speeddownloadmanager.browser.DetectedMediaItem
 import com.sdm.speeddownloadmanager.browser.InAppBrowserScreen
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorUrlRouter
 import com.sdm.speeddownloadmanager.engine.extractor.UrlRoute
+import com.sdm.speeddownloadmanager.ui.components.SdmGlidingPillTrack
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorEvent
 import com.sdm.speeddownloadmanager.ui.extractor.VideoExtractorSheet
@@ -741,6 +742,12 @@ private fun FloatingNavCapsule(
     onSelectSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedIndex = when (activeTab) {
+        MainNavigationTab.DOWNLOADS -> 0
+        MainNavigationTab.BROWSER -> 1
+        MainNavigationTab.SETTINGS -> 2
+    }
+
     Surface(
         modifier = modifier,
         shape = CircleShape,
@@ -749,12 +756,14 @@ private fun FloatingNavCapsule(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
+        SdmGlidingPillTrack(
+            itemCount = 3,
+            selectedIndex = selectedIndex,
+            pillColor = MaterialTheme.colorScheme.primary.copy(alpha = FLOATING_NAV_HIGHLIGHT_ALPHA),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = 4.dp,
+            itemSpacing = 2.dp,
+            pillShape = CircleShape
         ) {
             FloatingNavTabItem(
                 icon = Icons.Rounded.Download,
@@ -801,7 +810,7 @@ private fun FloatingNavTabItem(
 ) {
     val selectionProgress by animateFloatAsState(
         targetValue = if (isSelected) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = SdmMotionDefaults.crispSpring(),
         label = "floating_nav_tab_selection"
     )
     val clampedProgress = selectionProgress.coerceIn(0f, 1f)
@@ -814,11 +823,6 @@ private fun FloatingNavTabItem(
     Box(
         modifier = modifier
             .clip(CircleShape)
-            .drawBehind {
-                if (clampedProgress > 0.001f) {
-                    drawRect(color = primaryColor.copy(alpha = FLOATING_NAV_HIGHLIGHT_ALPHA * clampedProgress))
-                }
-            }
             .selectable(
                 selected = isSelected,
                 interactionSource = interactionSource,

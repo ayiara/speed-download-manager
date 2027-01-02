@@ -5,11 +5,6 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -116,6 +111,12 @@ import com.sdm.speeddownloadmanager.engine.extractor.YtDlpErrorSanitizer
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.ScheduleDownloadDialog
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonBox
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonShimmer
+import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.Dispatchers
@@ -359,8 +360,9 @@ fun VideoExtractorSheetContent(
 
         AnimatedContent(
             targetState = uiState.phase,
+            contentKey = { it::class },
             transitionSpec = {
-                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(140))
+                SdmMotionDefaults.skeletonHandoffTransform(animateSize = true)
             },
             label = "video_extractor_phase"
         ) { phase ->
@@ -882,148 +884,234 @@ private fun LookingUpSection(
     onCancel: () -> Unit
 ) {
     val (titleRes, subtitleRes) = resolveLookingUpCopyRes(mediaHint)
-    val shimmerTransition = rememberInfiniteTransition(label = "extractor_shimmer")
-    val shimmerAlpha by shimmerTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.85f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "shimmer_alpha"
-    )
-    val skeletonColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = shimmerAlpha)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(VideoExtractorTestTags.LOOKUP_SHIMMER),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Animated lookup header + URL chip
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = SdmTheme.cardBorder
+    SdmSkeletonShimmer {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(VideoExtractorTestTags.LOOKUP_SHIMMER),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            // Compact lookup status banner + URL chip
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = SdmTheme.cardBorder
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.5.dp
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(titleRes),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(subtitleRes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // URL chip
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = SdmTheme.cardBorder
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Link,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.2.dp
                         )
-                        Text(
-                            text = url,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(titleRes),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(subtitleRes),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = SdmTheme.cardBorder
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Link,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
+            }
 
-                // Shimmer skeleton mimicking thumbnail + title + quality row
+            // Shape-matched 16:9 Media Card + 2-line title + quality badge (matches SingleVideoReadySection)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = SdmTheme.cardBorder
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    SdmSkeletonBox(
                         modifier = Modifier
-                            .width(120.dp)
-                            .height(68.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(skeletonColor)
+                            .width(124.dp)
+                            .aspectRatio(16f / 9f),
+                        shape = RoundedCornerShape(10.dp)
                     )
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Box(
+                        SdmSkeletonBox(
                             modifier = Modifier
-                                .fillMaxWidth(0.92f)
-                                .height(14.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(skeletonColor)
+                                .fillMaxWidth(0.94f)
+                                .height(14.dp),
+                            shape = RoundedCornerShape(6.dp)
                         )
-                        Box(
+                        SdmSkeletonBox(
                             modifier = Modifier
-                                .fillMaxWidth(0.65f)
-                                .height(12.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(skeletonColor)
+                                .fillMaxWidth(0.72f)
+                                .height(14.dp),
+                            shape = RoundedCornerShape(6.dp)
                         )
-                        Box(
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SdmSkeletonBox(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(18.dp),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            SdmSkeletonBox(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(12.dp),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Shape-matched Filename field + Quality selector card & chips
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = SdmTheme.cardBorder
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SdmSkeletonBox(
+                            modifier = Modifier.size(22.dp),
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SdmSkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.36f)
+                                    .height(10.dp),
+                                shape = RoundedCornerShape(5.dp)
+                            )
+                            SdmSkeletonBox(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.68f)
+                                    .height(14.dp),
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SdmSkeletonBox(
                             modifier = Modifier
-                                .fillMaxWidth(0.42f)
-                                .height(10.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(skeletonColor)
+                                .width(72.dp)
+                                .height(26.dp),
+                            shape = CircleShape
+                        )
+                        SdmSkeletonBox(
+                            modifier = Modifier
+                                .width(64.dp)
+                                .height(26.dp),
+                            shape = CircleShape
+                        )
+                        SdmSkeletonBox(
+                            modifier = Modifier
+                                .width(80.dp)
+                                .height(26.dp),
+                            shape = CircleShape
                         )
                     }
                 }
+            }
 
-                Box(
+            // Shape-matched CTA action row placeholder + live Cancel action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SdmSkeletonBox(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(skeletonColor)
+                        .width(52.dp)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                SdmSkeletonBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(12.dp)
                 )
             }
-        }
 
-        OutlinedButton(
-            onClick = onCancel,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag(VideoExtractorTestTags.CANCEL_LOOKUP_BUTTON),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(stringResource(R.string.action_cancel))
+            OutlinedButton(
+                onClick = onCancel,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(VideoExtractorTestTags.CANCEL_LOOKUP_BUTTON),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
         }
     }
 }
@@ -1393,32 +1481,29 @@ private fun SingleVideoReadySection(
                             modifier = Modifier.weight(1f)
                         )
                         if (phase.selectedSubtitleTrack != null) {
-                            OutlinedButton(
+                            val saveSrtLabel = stringResource(R.string.extractor_subtitle_download_srt)
+                            val srtMorphState = rememberTransientMorphState(
+                                isLoading = phase.isDownloadingSubtitle,
+                                hasSucceeded = phase.savedSubtitleFileName != null && phase.subtitleError == null,
+                                hasError = phase.subtitleError != null,
+                                loadingLabel = null,
+                                successLabel = saveSrtLabel,
+                                errorLabel = saveSrtLabel,
+                                resetKey = phase.selectedSubtitleLanguageCode
+                            )
+                            SdmMorphActionButton(
+                                state = srtMorphState,
                                 onClick = onDownloadSubtitleOnly,
+                                idleLabel = saveSrtLabel,
+                                idleIcon = Icons.Rounded.Download,
                                 enabled = !phase.isDownloadingSubtitle && !phase.isEnqueuing,
+                                style = SdmMorphButtonStyle.Outlined,
                                 shape = RoundedCornerShape(10.dp),
+                                minHeight = 32.dp,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 32.dp)
-                            ) {
-                                if (phase.isDownloadingSubtitle) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(14.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.extractor_subtitle_download_srt),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                                iconSize = 14.dp,
+                                textStyle = MaterialTheme.typography.labelSmall
+                            )
                         }
                     }
 

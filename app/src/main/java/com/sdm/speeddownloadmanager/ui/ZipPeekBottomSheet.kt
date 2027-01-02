@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -53,6 +56,9 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipArchive
 import com.sdm.speeddownloadmanager.engine.zip.RemoteZipEntry
 import com.sdm.speeddownloadmanager.engine.zip.ZipPeekError
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonBox
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonShimmer
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 
@@ -79,81 +85,199 @@ fun ZipPeekBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
     ) {
-        when (state) {
-            is ZipPeekState.Loading -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+        AnimatedContent(
+            targetState = state,
+            contentKey = { it::class },
+            transitionSpec = { SdmMotionDefaults.skeletonHandoffTransform(animateSize = true) },
+            label = "zip_peek_sheet_handoff"
+        ) { targetState ->
+            when (targetState) {
+                is ZipPeekState.Loading -> {
+                    ZipPeekLoadingSkeleton(url = targetState.url)
+                }
+
+                is ZipPeekState.Error -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 24.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(40.dp),
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = stringResource(R.string.zip_peek_error_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = resolveZipPeekErrorMessage(targetState.error, targetState.httpCode),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(onClick = onDismiss) {
+                            Text(stringResource(R.string.action_got_it))
+                        }
+                    }
+                }
+
+                is ZipPeekState.Ready -> {
+                    ZipPeekReadyContent(
+                        archive = targetState.archive,
+                        onDownloadSelected = { selected ->
+                            onDownloadSelected(targetState.archive, selected)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZipPeekLoadingSkeleton(
+    url: String
+) {
+    val rowNameFractions = listOf(0.76f, 0.62f, 0.84f, 0.58f, 0.70f)
+    val rowPathFractions = listOf(0.48f, 0.36f, 0.54f, 0.42f, 0.45f)
+
+    SdmSkeletonShimmer {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(36.dp), strokeWidth = 3.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.FolderZip,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier
+                            .padding(9.dp)
+                            .size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.zip_peek_title),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = stringResource(R.string.zip_peek_loading),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = state.url,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                }
-            }
-
-            is ZipPeekState.Error -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(40.dp),
-                        tint = MaterialTheme.colorScheme.error
-                    )
-                    Text(
-                        text = stringResource(R.string.zip_peek_error_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = resolveZipPeekErrorMessage(state.error, state.httpCode),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Button(onClick = onDismiss) {
-                        Text(stringResource(R.string.action_got_it))
+                    if (url.isNotBlank()) {
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
-            }
-
-            is ZipPeekState.Ready -> {
-                ZipPeekReadyContent(
-                    archive = state.archive,
-                    onDownloadSelected = { selected ->
-                        onDownloadSelected(state.archive, selected)
-                    }
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.2.dp
                 )
             }
+
+            // Search bar skeleton
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(12.dp)
+            )
+
+            // 5 archive entry rows matching OutlinedCard list layout
+            OutlinedCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = SdmTheme.cardBorder
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    rowNameFractions.forEachIndexed { index, nameFraction ->
+                        if (index > 0) {
+                            HorizontalDivider(color = SdmTheme.dividerColor)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SdmSkeletonBox(
+                                modifier = Modifier.size(20.dp),
+                                shape = RoundedCornerShape(5.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                SdmSkeletonBox(
+                                    modifier = Modifier
+                                        .fillMaxWidth(nameFraction)
+                                        .height(14.dp),
+                                    shape = RoundedCornerShape(5.dp)
+                                )
+                                SdmSkeletonBox(
+                                    modifier = Modifier
+                                        .fillMaxWidth(rowPathFractions[index])
+                                        .height(10.dp),
+                                    shape = RoundedCornerShape(4.dp)
+                                )
+                            }
+                            SdmSkeletonBox(
+                                modifier = Modifier
+                                    .width(48.dp)
+                                    .height(13.dp),
+                                shape = RoundedCornerShape(5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth(0.56f)
+                    .height(14.dp),
+                shape = RoundedCornerShape(5.dp)
+            )
+
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                shape = CircleShape
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -7,10 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +54,9 @@ import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.dash.DashManifest
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonBox
+import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonShimmer
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 
@@ -99,56 +106,18 @@ fun DashQualityDialog(
         sourcePageUrl: String?
     ) -> Unit
 ) {
-    when (state) {
-        is DashDialogState.Loading -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Movie,
-                        contentDescription = null
-                    )
-                },
-                title = {
-                    Text(text = stringResource(R.string.dash_loading_title))
-                },
-                text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(36.dp),
-                            strokeWidth = 3.dp
-                        )
-                        Text(
-                            text = stringResource(R.string.dash_loading_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = state.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                },
-                confirmButton = {},
-                dismissButton = {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                }
-            )
-        }
+    val isConfirming = (state as? DashDialogState.Ready)?.isConfirming == true
+    var readyCanConfirm by remember { mutableStateOf(false) }
+    var readyConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
-        is DashDialogState.Error -> {
-            AlertDialog(
-                onDismissRequest = onDismiss,
-                icon = {
+    AlertDialog(
+        onDismissRequest = { if (!isConfirming) onDismiss() },
+        icon = {
+            when (state) {
+                is DashDialogState.Loading -> {
+                    Icon(imageVector = Icons.Rounded.Movie, contentDescription = null)
+                }
+                is DashDialogState.Error -> {
                     Icon(
                         imageVector = when {
                             state.isDrmProtected -> Icons.Rounded.Lock
@@ -158,57 +127,219 @@ fun DashQualityDialog(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error
                     )
-                },
-                title = {
-                    Text(
-                        text = when {
-                            state.isDrmProtected -> stringResource(R.string.dash_drm_unsupported_title)
-                            state.isLiveStream -> stringResource(R.string.dash_live_unsupported_title)
-                            else -> stringResource(R.string.dash_error_title)
+                }
+                is DashDialogState.Ready -> {
+                    Icon(imageVector = Icons.Rounded.Tune, contentDescription = null)
+                }
+            }
+        },
+        title = {
+            Text(
+                text = when (state) {
+                    is DashDialogState.Loading -> stringResource(R.string.dash_loading_title)
+                    is DashDialogState.Error -> when {
+                        state.isDrmProtected -> stringResource(R.string.dash_drm_unsupported_title)
+                        state.isLiveStream -> stringResource(R.string.dash_live_unsupported_title)
+                        else -> stringResource(R.string.dash_error_title)
+                    }
+                    is DashDialogState.Ready -> stringResource(R.string.dash_choose_quality_title)
+                }
+            )
+        },
+        text = {
+            AnimatedContent(
+                targetState = state,
+                contentKey = { it::class },
+                transitionSpec = { SdmMotionDefaults.skeletonHandoffTransform(animateSize = true) },
+                label = "dash_quality_dialog_handoff"
+            ) { targetState ->
+                when (targetState) {
+                    is DashDialogState.Loading -> {
+                        DashQualityLoadingSkeleton(url = targetState.url)
+                    }
+                    is DashDialogState.Error -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = targetState.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = targetState.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                    )
-                },
-                text = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = state.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = state.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                    }
+                    is DashDialogState.Ready -> {
+                        DashReadyDialogBody(
+                            state = targetState,
+                            onConfirmDownload = onConfirmDownload,
+                            onUpdateConfirmBinding = { canConfirm, confirmFn ->
+                                readyCanConfirm = canConfirm
+                                readyConfirmAction = confirmFn
+                            }
                         )
                     }
-                },
-                confirmButton = {
+                }
+            }
+        },
+        confirmButton = {
+            when (state) {
+                is DashDialogState.Loading -> Unit
+                is DashDialogState.Error -> {
                     Button(onClick = onDismiss) {
                         Text(stringResource(R.string.action_got_it))
                     }
                 }
-            )
+                is DashDialogState.Ready -> {
+                    Button(
+                        enabled = !state.isConfirming && readyCanConfirm && readyConfirmAction != null,
+                        onClick = { readyConfirmAction?.invoke() }
+                    ) {
+                        if (state.isConfirming) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.dash_preparing_button))
+                        } else {
+                            Text(stringResource(R.string.dash_download_button))
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            when (state) {
+                is DashDialogState.Loading -> {
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+                is DashDialogState.Error -> Unit
+                is DashDialogState.Ready -> {
+                    TextButton(
+                        enabled = !state.isConfirming,
+                        onClick = onDismiss
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            }
         }
+    )
+}
 
-        is DashDialogState.Ready -> {
-            DashReadyDialogContent(
-                state = state,
-                onDismiss = onDismiss,
-                onConfirmDownload = onConfirmDownload
+@Composable
+private fun DashQualityLoadingSkeleton(url: String) {
+    val labelFractions = listOf(0.56f, 0.48f, 0.52f)
+    SdmSkeletonShimmer {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.2.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.dash_loading_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = url,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth(0.42f)
+                    .height(12.dp),
+                shape = RoundedCornerShape(4.dp)
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                labelFractions.forEach { titleFraction ->
+                    OutlinedCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = SdmTheme.cardBorder
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SdmSkeletonBox(
+                                modifier = Modifier.size(18.dp),
+                                shape = CircleShape
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    SdmSkeletonBox(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .height(16.dp),
+                                        shape = RoundedCornerShape(5.dp)
+                                    )
+                                    SdmSkeletonBox(
+                                        modifier = Modifier
+                                            .fillMaxWidth(titleFraction)
+                                            .height(13.dp),
+                                        shape = RoundedCornerShape(5.dp)
+                                    )
+                                }
+                                SdmSkeletonBox(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.38f)
+                                        .height(10.dp),
+                                    shape = RoundedCornerShape(4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            SdmSkeletonBox(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(10.dp)
             )
         }
     }
 }
 
 @Composable
-private fun DashReadyDialogContent(
+private fun DashReadyDialogBody(
     state: DashDialogState.Ready,
-    onDismiss: () -> Unit,
     onConfirmDownload: (
         manifestUrl: String,
         selectedVideoTrackId: String?,
@@ -220,7 +351,8 @@ private fun DashReadyDialogContent(
         referer: String?,
         userAgent: String?,
         sourcePageUrl: String?
-    ) -> Unit
+    ) -> Unit,
+    onUpdateConfirmBinding: (canConfirm: Boolean, confirmFn: () -> Unit) -> Unit
 ) {
     val manifest = state.manifest
     val videoTracks = remember(manifest) { manifest.playableVideoTracks }
@@ -252,24 +384,37 @@ private fun DashReadyDialogContent(
     val selectedVideo = videoTracks.getOrNull(selectedVideoIndex)
     val selectedAudio = audioTracks.getOrNull(selectedAudioIndex)
 
-    AlertDialog(
-        onDismissRequest = { if (!state.isConfirming) onDismiss() },
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Tune,
-                contentDescription = null
+    val canConfirm = !state.isConfirming && (selectedVideo != null || selectedAudio != null)
+    SideEffect {
+        onUpdateConfirmBinding(canConfirm) {
+            val totalSegments = (selectedVideo?.segments?.size ?: 0) +
+                (selectedAudio?.segments?.size ?: 0)
+            val targetExt = if (selectedVideo == null) "m4a" else "mp4"
+            val resolvedName = swapExtension(
+                fileName.trim().ifBlank { state.initialFileName },
+                targetExt
             )
-        },
-        title = {
-            Text(text = stringResource(R.string.dash_choose_quality_title))
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            onConfirmDownload(
+                manifest.manifestUrl,
+                selectedVideo?.id,
+                selectedAudio?.id,
+                resolvedName,
+                threadCount,
+                totalSegments,
+                state.cookie,
+                state.referer,
+                state.userAgent,
+                state.sourcePageUrl
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
                 if (state.hasSessionHeaders) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -605,54 +750,6 @@ private fun DashReadyDialogContent(
                     title = stringResource(R.string.dialog_add_threads_label)
                 )
             }
-        },
-        confirmButton = {
-            val canConfirm = !state.isConfirming && (selectedVideo != null || selectedAudio != null)
-            Button(
-                enabled = canConfirm,
-                onClick = {
-                    val totalSegments = (selectedVideo?.segments?.size ?: 0) +
-                        (selectedAudio?.segments?.size ?: 0)
-                    val targetExt = if (selectedVideo == null) "m4a" else "mp4"
-                    val resolvedName = swapExtension(
-                        fileName.trim().ifBlank { state.initialFileName },
-                        targetExt
-                    )
-                    onConfirmDownload(
-                        manifest.manifestUrl,
-                        selectedVideo?.id,
-                        selectedAudio?.id,
-                        resolvedName,
-                        threadCount,
-                        totalSegments,
-                        state.cookie,
-                        state.referer,
-                        state.userAgent,
-                        state.sourcePageUrl
-                    )
-                }
-            ) {
-                if (state.isConfirming) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(stringResource(R.string.dash_preparing_button))
-                } else {
-                    Text(stringResource(R.string.dash_download_button))
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                enabled = !state.isConfirming,
-                onClick = onDismiss
-            ) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
-    )
 }
 
 private fun swapExtension(name: String, targetExt: String): String {

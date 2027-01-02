@@ -5,14 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -118,6 +122,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.ui.components.SdmMeasuredGlidingPillRow
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.launch
@@ -213,11 +219,27 @@ fun BrowserTabSwitcherOverlay(
                     onDismiss = onDismiss
                 )
 
-                // 2. Collapsible "Search your tabs" Pill Bar
+                // 2. Collapsible "Search your tabs" Pill Bar with elastic capsule expansion
                 AnimatedVisibility(
                     visible = isSearchOpen,
-                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = SdmMotionDefaults.crispSpring()
+                    ) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = SdmMotionDefaults.crispSpring()
+                    ) + fadeIn(
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                    ),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = SdmMotionDefaults.smoothSpring()
+                    ) + scaleOut(
+                        targetScale = 0.92f,
+                        animationSpec = tween(durationMillis = 150)
+                    ) + fadeOut(
+                        animationSpec = tween(durationMillis = 140)
+                    )
                 ) {
                     TabSwitcherSearchBar(
                         query = searchQuery,
@@ -808,36 +830,43 @@ private fun TabSwitcherTopBar(
                 shadowElevation = 0.dp,
                 modifier = Modifier.height(44.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                val activeSegmentPillColor = if (showingPrivateTabs) {
+                    SdmTheme.colors.privateContainer
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer
+                }
+                val activeSegmentPillBorder = if (showingPrivateTabs) {
+                    BorderStroke(1.dp, privateAccent.copy(alpha = 0.30f))
+                } else {
+                    null
+                }
+
+                SdmMeasuredGlidingPillRow(
+                    itemCount = 2,
+                    selectedIndex = if (showingPrivateTabs) 1 else 0,
+                    pillColor = activeSegmentPillColor,
+                    pillBorder = activeSegmentPillBorder,
+                    contentPadding = 4.dp,
+                    itemSpacing = 4.dp,
+                    pillShape = CircleShape
+                ) { registerSlotModifier ->
                     val normalSelected = !showingPrivateTabs
-                    val normalBg by animateColorAsState(
-                        targetValue = if (normalSelected) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            Color.Transparent
-                        },
-                        label = "normalSegmentBg"
-                    )
                     val normalTint by animateColorAsState(
                         targetValue = if (normalSelected) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        animationSpec = SdmMotionDefaults.smoothSpring(),
                         label = "normalSegmentTint"
                     )
 
                     // Normal tabs segment: [N] badge icon
                     Box(
-                        modifier = Modifier
+                        modifier = registerSlotModifier(0)
                             .fillMaxHeight()
                             .widthIn(min = 64.dp)
                             .clip(CircleShape)
-                            .background(normalBg)
                             .clickable { onSelectSegment(false) }
                             .semantics {
                                 role = Role.Tab
@@ -866,30 +895,22 @@ private fun TabSwitcherTopBar(
                         }
                     }
 
-                    val privateBg by animateColorAsState(
-                        targetValue = if (showingPrivateTabs) {
-                            SdmTheme.colors.privateContainer
-                        } else {
-                            Color.Transparent
-                        },
-                        label = "privateSegmentBg"
-                    )
                     val privateTint by animateColorAsState(
                         targetValue = if (showingPrivateTabs) {
                             privateAccent
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
+                        animationSpec = SdmMotionDefaults.smoothSpring(),
                         label = "privateSegmentTint"
                     )
 
                     // Private tabs segment: purple eye/mask icon + count when > 0
                     Row(
-                        modifier = Modifier
+                        modifier = registerSlotModifier(1)
                             .fillMaxHeight()
                             .widthIn(min = 64.dp)
                             .clip(CircleShape)
-                            .background(privateBg)
                             .clickable { onSelectSegment(true) }
                             .semantics {
                                 role = Role.Tab
@@ -934,6 +955,15 @@ private fun TabSwitcherSearchBar(
 ) {
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    val pillBorderColor by animateColorAsState(
+        targetValue = if (query.isNotEmpty()) {
+            accentColor.copy(alpha = 0.55f)
+        } else {
+            accentColor.copy(alpha = 0.28f)
+        },
+        animationSpec = SdmMotionDefaults.smoothSpring(),
+        label = "tab_switcher_search_border"
+    )
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
@@ -948,7 +978,7 @@ private fun TabSwitcherSearchBar(
             .testTag(BROWSER_TAB_SWITCHER_SEARCH_BAR_TEST_TAG),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = SdmTheme.cardBorder
+        border = BorderStroke(1.dp, pillBorderColor)
     ) {
         Row(
             modifier = Modifier
@@ -1370,20 +1400,38 @@ private fun TabSwitcherBottomDock(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    val searchBtnBg by animateColorAsState(
+                        targetValue = if (isSearchOpen) {
+                            (if (showingPrivateTabs) privateAccent else MaterialTheme.colorScheme.primary)
+                                .copy(alpha = 0.16f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = SdmMotionDefaults.smoothSpring(),
+                        label = "tab_switcher_search_btn_bg"
+                    )
+                    val searchBtnTint by animateColorAsState(
+                        targetValue = if (isSearchOpen) {
+                            if (showingPrivateTabs) privateAccent else MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        animationSpec = SdmMotionDefaults.smoothSpring(),
+                        label = "tab_switcher_search_btn_tint"
+                    )
                     IconButton(
                         onClick = onToggleSearch,
                         modifier = Modifier
                             .size(48.dp)
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(searchBtnBg)
                             .testTag(BROWSER_TAB_SWITCHER_SEARCH_BUTTON_TEST_TAG)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = stringResource(R.string.cd_browser_tabs_search),
-                            tint = if (isSearchOpen) {
-                                if (showingPrivateTabs) privateAccent else MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
+                            tint = searchBtnTint
                         )
                     }
 

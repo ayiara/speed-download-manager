@@ -42,11 +42,11 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -93,6 +93,9 @@ import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.UpdateDownloadState
 import com.sdm.speeddownloadmanager.ui.components.ReleaseNotesText
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
+import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import com.sdm.speeddownloadmanager.util.ApkInstaller
@@ -263,6 +266,18 @@ fun AboutScreen(
                     )
                 }
 
+                var checkBaselineMs by remember { mutableStateOf(settings.lastUpdateCheckMs) }
+                if (uiState.isCheckingUpdate && checkBaselineMs != settings.lastUpdateCheckMs) {
+                    checkBaselineMs = settings.lastUpdateCheckMs
+                }
+                val checkUpdateSucceeded =
+                    settings.lastUpdateCheckMs > checkBaselineMs || uiState.availableUpdate != null
+                val checkUpdateMorphState = rememberTransientMorphState(
+                    isLoading = uiState.isCheckingUpdate,
+                    hasSucceeded = checkUpdateSucceeded,
+                    hasError = !checkUpdateSucceeded
+                )
+
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsSectionLabel(text = stringResource(R.string.settings_about_group_updates))
                     SettingsGroupCard(isHighlighted = updatesHighlighted) {
@@ -272,16 +287,19 @@ fun AboutScreen(
                             icon = Icons.Rounded.CloudDownload,
                             enabled = !uiState.isCheckingUpdate,
                             onClick = onCheckForUpdates,
-                            trailingContent = if (uiState.isCheckingUpdate) {
-                                {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            } else {
-                                null
+                            trailingContent = {
+                                SdmMorphActionButton(
+                                    state = checkUpdateMorphState,
+                                    onClick = onCheckForUpdates,
+                                    idleLabel = null,
+                                    idleIcon = Icons.Rounded.Refresh,
+                                    enabled = !uiState.isCheckingUpdate,
+                                    style = SdmMorphButtonStyle.FilledTonal,
+                                    shape = CircleShape,
+                                    minHeight = 34.dp,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    iconSize = 17.dp
+                                )
                             }
                         )
 

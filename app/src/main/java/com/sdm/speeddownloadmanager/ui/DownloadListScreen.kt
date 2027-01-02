@@ -19,9 +19,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -61,6 +65,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -71,6 +78,7 @@ import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BatteryStd
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -153,11 +161,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -166,6 +179,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -180,6 +194,8 @@ import com.sdm.speeddownloadmanager.engine.DownloadStatus
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.FileExporter
 import com.sdm.speeddownloadmanager.engine.ScheduleConstraintsSpec
+import com.sdm.speeddownloadmanager.ui.components.SdmGlidingTabIndicator
+import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
 import com.sdm.speeddownloadmanager.ui.downloads.BatchImportSheet
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.SpeedDownloadManagerTheme
@@ -592,44 +608,69 @@ fun DownloadListScreen(
                 } else {
                     TopAppBar(
                         title = {
-                            if (uiState.isSearchActive) {
-                                TextField(
-                                    value = uiState.searchQuery,
-                                    onValueChange = onUpdateSearchQuery,
-                                    placeholder = {
-                                        Text(
-                                            text = stringResource(R.string.downloads_search_placeholder),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    },
-                                    singleLine = true,
-                                    colors = TextFieldDefaults.colors(
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        focusedIndicatorColor = Color.Transparent,
-                                        unfocusedIndicatorColor = Color.Transparent
-                                    ),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            } else {
-                                Text(
-                                    text = stringResource(R.string.downloads_title),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            AnimatedContent(
+                                targetState = uiState.isSearchActive,
+                                transitionSpec = {
+                                    if (targetState) {
+                                        (fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+                                            expandHorizontally(
+                                                expandFrom = Alignment.End,
+                                                clip = false,
+                                                animationSpec = SdmMotionDefaults.crispSpring()
+                                            ) +
+                                            scaleIn(
+                                                initialScale = 0.92f,
+                                                transformOrigin = TransformOrigin(1f, 0.5f),
+                                                animationSpec = SdmMotionDefaults.crispSpring()
+                                            )) togetherWith
+                                            fadeOut(tween(120))
+                                    } else {
+                                        fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                            (fadeOut(tween(130)) +
+                                                shrinkHorizontally(
+                                                    shrinkTowards = Alignment.End,
+                                                    clip = false,
+                                                    animationSpec = SdmMotionDefaults.smoothSpring()
+                                                ) +
+                                                scaleOut(
+                                                    targetScale = 0.92f,
+                                                    transformOrigin = TransformOrigin(1f, 0.5f),
+                                                    animationSpec = tween(140)
+                                                ))
+                                    }
+                                },
+                                label = "downloads_topbar_search_expand"
+                            ) { searchOpen ->
+                                if (searchOpen) {
+                                    DownloadsExpandableSearchCapsule(
+                                        query = uiState.searchQuery,
+                                        onQueryChange = onUpdateSearchQuery,
+                                        onCloseSearch = onCloseSearch,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(end = 4.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.downloads_title),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         },
                         actions = {
-                            if (uiState.isSearchActive) {
-                                IconButton(onClick = onCloseSearch) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = stringResource(R.string.cd_close_search)
-                                    )
-                                }
-                            } else {
+                            AnimatedVisibility(
+                                visible = !uiState.isSearchActive,
+                                enter = fadeIn(tween(160)) +
+                                    scaleIn(initialScale = 0.85f, animationSpec = SdmMotionDefaults.crispSpring()) +
+                                    expandHorizontally(animationSpec = SdmMotionDefaults.crispSpring()),
+                                exit = fadeOut(tween(120)) +
+                                    scaleOut(targetScale = 0.85f, animationSpec = tween(120)) +
+                                    shrinkHorizontally(animationSpec = SdmMotionDefaults.smoothSpring())
+                            ) {
                                 IconButton(onClick = onOpenSearch) {
                                     Icon(
                                         imageVector = Icons.Rounded.Search,
@@ -822,11 +863,23 @@ fun DownloadListScreen(
             // Smart Filter Tabs: All, Active, Completed, Failed (with red indicator when failedCount > 0)
             val tabs = DownloadFilterTab.entries
             val selectedIndex = tabs.indexOf(uiState.selectedTab).coerceAtLeast(0)
+            val selectedTabIsFailedWithErrors =
+                uiState.selectedTab == DownloadFilterTab.FAILED && uiState.failedCount > 0
 
             PrimaryTabRow(
                 selectedTabIndex = selectedIndex,
                 containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.primary
+                contentColor = MaterialTheme.colorScheme.primary,
+                indicator = {
+                    SdmGlidingTabIndicator(
+                        selectedTabIndex = selectedIndex,
+                        color = if (selectedTabIsFailedWithErrors) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
             ) {
                 tabs.forEach { tab ->
                     val isSelected = uiState.selectedTab == tab
@@ -4382,3 +4435,112 @@ private fun DownloadListScreenPreview() {
         )
     }
 }
+
+@Composable
+private fun DownloadsExpandableSearchCapsule(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onCloseSearch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val borderColor by animateColorAsState(
+        targetValue = if (query.isNotEmpty()) {
+            primaryColor.copy(alpha = 0.55f)
+        } else {
+            primaryColor.copy(alpha = 0.28f)
+        },
+        animationSpec = SdmMotionDefaults.smoothSpring(),
+        label = "downloads_search_capsule_border"
+    )
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Surface(
+        modifier = modifier.height(44.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 14.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = primaryColor
+            )
+
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.downloads_search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(primaryColor),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() }
+                    )
+                )
+            }
+
+            AnimatedVisibility(
+                visible = query.isNotEmpty(),
+                enter = fadeIn(tween(140)) + scaleIn(initialScale = 0.8f, animationSpec = SdmMotionDefaults.crispSpring()),
+                exit = fadeOut(tween(110)) + scaleOut(targetScale = 0.8f, animationSpec = tween(110))
+            ) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cancel,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onCloseSearch,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.cd_close_search),
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+

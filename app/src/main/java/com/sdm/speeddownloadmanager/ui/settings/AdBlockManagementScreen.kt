@@ -63,6 +63,9 @@ import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
+import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.delay
@@ -909,45 +912,38 @@ private fun AdBlockFilterListsCard(
 
         SettingsGroupDivider()
 
+        var syncBaselineMs by remember { mutableStateOf(latestUpdatedMs) }
+        if (isSyncing && syncBaselineMs != latestUpdatedMs) {
+            syncBaselineMs = latestUpdatedMs
+        }
+        val updateListsLabel = stringResource(R.string.settings_adblock_filter_lists_update_button)
+        val updateListsMorphState = rememberTransientMorphState(
+            isLoading = isSyncing,
+            hasSucceeded = latestUpdatedMs > syncBaselineMs || displayedDomainCount > 0,
+            hasError = latestUpdatedMs <= syncBaselineMs && displayedDomainCount == 0,
+            loadingLabel = stringResource(R.string.settings_adblock_filter_lists_updating),
+            successLabel = updateListsLabel,
+            errorLabel = updateListsLabel
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilledTonalButton(
+            SdmMorphActionButton(
+                state = updateListsMorphState,
                 onClick = onUpdateLists,
+                idleLabel = updateListsLabel,
+                idleIcon = Icons.Rounded.Refresh,
                 enabled = !isSyncing && settings.enabledFilterLists.isNotEmpty(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                if (isSyncing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_adblock_filter_lists_updating),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(R.string.settings_adblock_filter_lists_update_button),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+                style = SdmMorphButtonStyle.FilledTonal,
+                shape = RoundedCornerShape(12.dp),
+                minHeight = 48.dp,
+                iconSize = 16.dp,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

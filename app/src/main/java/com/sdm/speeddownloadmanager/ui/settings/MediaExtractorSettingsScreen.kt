@@ -28,7 +28,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -56,6 +55,9 @@ import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.engine.extractor.YtDlpInstallState
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.SettingsUiState
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
+import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
+import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.delay
@@ -480,38 +482,38 @@ fun YtDlpManagementCard(
 
             // Action Buttons - deliberately terse single-word labels so both fit
             // side-by-side on narrow (~360dp) screens in English and Indonesian.
+            val installOrUpdateLabel = if (isInstalled) {
+                stringResource(R.string.settings_extractor_update_button)
+            } else {
+                stringResource(R.string.settings_extractor_install_button)
+            }
+            val extractorMorphState = rememberTransientMorphState(
+                isLoading = isBusy,
+                hasSucceeded = installState is YtDlpInstallState.Ready,
+                hasError = installState is YtDlpInstallState.Error,
+                loadingLabel = stringResource(R.string.settings_extractor_status_updating),
+                successLabel = installOrUpdateLabel,
+                errorLabel = installOrUpdateLabel
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
+                SdmMorphActionButton(
+                    state = extractorMorphState,
                     onClick = onInstallOrUpdateClick,
+                    idleLabel = installOrUpdateLabel,
+                    idleIcon = if (isInstalled) Icons.Rounded.Refresh else Icons.Rounded.Download,
                     enabled = isAbiSupported && !isBusy,
+                    style = SdmMorphButtonStyle.Filled,
+                    shape = RoundedCornerShape(12.dp),
+                    minHeight = 48.dp,
+                    contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag(MediaExtractorSettingsTestTags.INSTALL_OR_UPDATE_BUTTON),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = if (isInstalled) Icons.Rounded.Refresh else Icons.Rounded.Download,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isInstalled) {
-                            stringResource(R.string.settings_extractor_update_button)
-                        } else {
-                            stringResource(R.string.settings_extractor_install_button)
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                        .testTag(MediaExtractorSettingsTestTags.INSTALL_OR_UPDATE_BUTTON)
+                )
 
                 if (isInstalled) {
                     OutlinedButton(
