@@ -1,14 +1,26 @@
 package com.sdm.speeddownloadmanager.browser
 
 import android.app.Application
+import androidx.compose.ui.graphics.Color
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
 import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
+import com.sdm.speeddownloadmanager.ui.theme.AmoledExtendedColors
+import com.sdm.speeddownloadmanager.ui.theme.AmoledPrivateContainer
+import com.sdm.speeddownloadmanager.ui.theme.DarkExtendedColors
+import com.sdm.speeddownloadmanager.ui.theme.DarkOnPrivateContainer
+import com.sdm.speeddownloadmanager.ui.theme.DarkPrivateAccent
+import com.sdm.speeddownloadmanager.ui.theme.DarkPrivateContainer
+import com.sdm.speeddownloadmanager.ui.theme.LightExtendedColors
+import com.sdm.speeddownloadmanager.ui.theme.LightOnPrivateContainer
+import com.sdm.speeddownloadmanager.ui.theme.LightPrivateAccent
+import com.sdm.speeddownloadmanager.ui.theme.LightPrivateContainer
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -702,5 +714,122 @@ class BrowserPhase5ExperienceTest {
         assertNull(BrowserSearchEngine.extractSearchQuery("https://google.evil.com/search?q=phishing"))
         assertNull(BrowserSearchEngine.extractSearchQuery("https://www.google.com/search?q="))
         assertNull(BrowserSearchEngine.extractSearchQuery("https://www.startpage.com/do/search?q=%20+%20"))
+    }
+
+    // =========================================================================
+    // 10. Web Dark Mode Double-Inversion Guard & Stealth Indigo-Violet Private Palette
+    // =========================================================================
+
+    @Test
+    fun webDarkModeEnableScript_removesOldStyleBeforeMeasuring_andContainsSmartLuminanceAndColorSchemeGuards() {
+        val script = WebDarkModeScriptHelper.buildEnableScript(
+            WebDarkModeScriptHelper.NativeDarkeningMode.ALGORITHMIC
+        )
+
+        // Uses standardized style ID and strips any existing dark style BEFORE measuring computed colors
+        assertTrue(script.contains(WebDarkModeScriptHelper.STYLE_ELEMENT_ID))
+        val evaluateStart = script.indexOf("function evaluateAndApply")
+        assertTrue("evaluateAndApply function must exist", evaluateStart >= 0)
+        val removeCallIdx = script.indexOf("removeExistingDarkStyle();", evaluateStart)
+        val measureCallIdx = script.indexOf("resolveEffectiveBackground(", evaluateStart)
+        assertTrue("Old style must be removed inside evaluateAndApply", removeCallIdx > evaluateStart)
+        assertTrue(
+            "Old dark style must be removed BEFORE measuring page computed colors",
+            removeCallIdx < measureCallIdx
+        )
+
+        // Checks documentElement, body, fallback containers, and elementFromPoint with opaque alpha > 0.2
+        assertTrue(script.contains("getComputedStyle(docEl).backgroundColor"))
+        assertTrue(script.contains("getComputedStyle(body).backgroundColor"))
+        assertTrue(script.contains("main, #main, #app"))
+        assertTrue(script.contains("document.elementFromPoint"))
+        assertTrue(script.contains("0.299 * c.r + 0.587 * c.g + 0.114 * c.b"))
+        assertTrue(script.contains("bgL < 0.45"))
+
+        // Checks <meta name="color-scheme">, computedStyle colorScheme, and light text luminance > 0.6
+        assertTrue(script.contains("meta[name=\"color-scheme\"]"))
+        assertTrue(script.contains(".colorScheme"))
+        assertTrue(script.contains("hasDarkColorScheme && textL > 0.6"))
+
+        // Preserves media elements when fallback CSS filter is injected on genuinely light pages
+        assertTrue(script.contains("img, video, picture, canvas, svg, iframe"))
+    }
+
+    @Test
+    fun webDarkModeLuminanceAndDisableHelpers_preventDoubleInversionOnNativeDarkPagesAndCleanlyRemoveStyle() {
+        // Google dark background (#202124 -> RGB 32, 33, 36) has L ~ 0.129 < 0.45 -> must skip CSS invert
+        val googleDarkL = WebDarkModeScriptHelper.computeRelativeLuminance(32, 33, 36)
+        assertTrue(googleDarkL < WebDarkModeScriptHelper.DARK_BG_LUMINANCE_THRESHOLD)
+        assertTrue(
+            WebDarkModeScriptHelper.shouldSkipCssInvert(
+                effectiveBgLuminance = googleDarkL,
+                hasDarkColorScheme = false,
+                textLuminance = null
+            )
+        )
+
+        // Transparent background with color-scheme: dark and light text (#E8EAED -> RGB 232, 234, 237) -> skip CSS invert
+        val lightTextL = WebDarkModeScriptHelper.computeRelativeLuminance(232, 234, 237)
+        assertTrue(lightTextL > WebDarkModeScriptHelper.LIGHT_TEXT_LUMINANCE_THRESHOLD)
+        assertTrue(
+            WebDarkModeScriptHelper.shouldSkipCssInvert(
+                effectiveBgLuminance = null,
+                hasDarkColorScheme = true,
+                textLuminance = lightTextL
+            )
+        )
+
+        // Legacy bright white blog (#FFFFFF) with dark text (#111111) -> must NOT skip fallback dark CSS
+        val whiteBgL = WebDarkModeScriptHelper.computeRelativeLuminance(255, 255, 255)
+        val darkTextL = WebDarkModeScriptHelper.computeRelativeLuminance(17, 17, 17)
+        assertFalse(
+            WebDarkModeScriptHelper.shouldSkipCssInvert(
+                effectiveBgLuminance = whiteBgL,
+                hasDarkColorScheme = false,
+                textLuminance = darkTextL
+            )
+        )
+
+        // Disable script cleanly removes style element without injecting any new filter or <style>
+        val disableScript = WebDarkModeScriptHelper.buildDisableScript()
+        assertTrue(disableScript.contains(WebDarkModeScriptHelper.STYLE_ELEMENT_ID))
+        assertTrue(disableScript.contains("removeChild"))
+        assertFalse(disableScript.contains("createElement('style')"))
+        assertFalse(disableScript.contains("appendChild"))
+        assertFalse(disableScript.contains("invert("))
+    }
+
+    @Test
+    fun privateTabPalette_usesStealthIndigoVioletTokens_andRemainsDistinctFromWarningInDarkAndAmoledThemes() {
+        // Dark theme stealth indigo-violet tokens
+        assertEquals(Color(0xFFA78BFA), DarkPrivateAccent)
+        assertEquals(Color(0xFF1D172B), DarkPrivateContainer)
+        assertEquals(Color(0xFFE9E2FF), DarkOnPrivateContainer)
+        assertEquals(Color(0xFFA78BFA), DarkExtendedColors.privateAccent)
+        assertEquals(Color(0xFF1D172B), DarkExtendedColors.privateContainer)
+        assertEquals(Color(0xFFE9E2FF), DarkExtendedColors.onPrivateContainer)
+
+        // AMOLED Black theme midnight stealth container override
+        assertEquals(Color(0xFF14101F), AmoledPrivateContainer)
+        assertEquals(Color(0xFFA78BFA), AmoledExtendedColors.privateAccent)
+        assertEquals(Color(0xFF14101F), AmoledExtendedColors.privateContainer)
+        assertEquals(Color(0xFFE9E2FF), AmoledExtendedColors.onPrivateContainer)
+        assertNotEquals(DarkExtendedColors.privateContainer, AmoledExtendedColors.privateContainer)
+
+        // Light theme refined indigo-violet tokens
+        assertEquals(Color(0xFF6D28D9), LightPrivateAccent)
+        assertEquals(Color(0xFFF3F0FF), LightPrivateContainer)
+        assertEquals(Color(0xFF3B1A78), LightOnPrivateContainer)
+        assertEquals(Color(0xFF6D28D9), LightExtendedColors.privateAccent)
+        assertEquals(Color(0xFFF3F0FF), LightExtendedColors.privateContainer)
+        assertEquals(Color(0xFF3B1A78), LightExtendedColors.onPrivateContainer)
+
+        // Private Tab tokens must never collide with warning tokens
+        assertNotEquals(DarkExtendedColors.warning, DarkExtendedColors.privateAccent)
+        assertNotEquals(DarkExtendedColors.warningContainer, DarkExtendedColors.privateContainer)
+        assertNotEquals(DarkExtendedColors.onWarningContainer, DarkExtendedColors.onPrivateContainer)
+        assertNotEquals(AmoledExtendedColors.warning, AmoledExtendedColors.privateAccent)
+        assertNotEquals(AmoledExtendedColors.warningContainer, AmoledExtendedColors.privateContainer)
+        assertNotEquals(AmoledExtendedColors.onWarningContainer, AmoledExtendedColors.onPrivateContainer)
     }
 }

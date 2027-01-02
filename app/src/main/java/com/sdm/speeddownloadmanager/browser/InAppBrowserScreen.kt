@@ -134,7 +134,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.ProfileStore
-import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.sdm.speeddownloadmanager.R
@@ -2705,10 +2704,16 @@ private fun createConfiguredWebView(
                     }
                 }
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true) &&
-                    isWebDarkModeProvider()
+                    !url.equals("about:blank", ignoreCase = true)
                 ) {
-                    view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                    val darkScript = if (isWebDarkModeProvider()) {
+                        WebDarkModeScriptHelper.buildEnableScript(
+                            WebDarkModeScriptHelper.resolveActiveNativeDarkeningMode()
+                        )
+                    } else {
+                        WebDarkModeScriptHelper.buildDisableScript()
+                    }
+                    view?.evaluateJavascript(darkScript, null)
                 }
                 if (view != null &&
                     !url.isNullOrBlank() &&
@@ -2753,10 +2758,16 @@ private fun createConfiguredWebView(
                     }
                 }
                 if (!url.isNullOrBlank() &&
-                    !url.equals("about:blank", ignoreCase = true) &&
-                    isWebDarkModeProvider()
+                    !url.equals("about:blank", ignoreCase = true)
                 ) {
-                    view?.evaluateJavascript(AdBlocker.WEB_DARK_MODE_ENABLE_JS, null)
+                    val darkScript = if (isWebDarkModeProvider()) {
+                        WebDarkModeScriptHelper.buildEnableScript(
+                            WebDarkModeScriptHelper.resolveActiveNativeDarkeningMode()
+                        )
+                    } else {
+                        WebDarkModeScriptHelper.buildDisableScript()
+                    }
+                    view?.evaluateJavascript(darkScript, null)
                 }
                 if (view != null &&
                     !url.isNullOrBlank() &&
@@ -3119,16 +3130,12 @@ private fun applyWebDarkModeSettings(
     enabled: Boolean,
     injectCssNow: Boolean
 ) {
-    runCatching {
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(webView.settings, enabled)
-        }
-    }
+    val nativeMode = WebDarkModeScriptHelper.applyNativeDarkening(webView.settings, enabled)
     if (injectCssNow) {
         val script = if (enabled) {
-            AdBlocker.WEB_DARK_MODE_ENABLE_JS
+            WebDarkModeScriptHelper.buildEnableScript(nativeMode)
         } else {
-            AdBlocker.WEB_DARK_MODE_DISABLE_JS
+            WebDarkModeScriptHelper.buildDisableScript()
         }
         webView.evaluateJavascript(script, null)
     }
@@ -3524,7 +3531,7 @@ private fun NewTabSpeedDialPage(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     color = SdmTheme.colors.privateContainer,
-                    border = BorderStroke(1.dp, SdmTheme.colors.privateAccent.copy(alpha = 0.55f))
+                    border = BorderStroke(1.dp, SdmTheme.colors.privateAccent.copy(alpha = 0.35f))
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -3551,7 +3558,7 @@ private fun NewTabSpeedDialPage(
                                     stringResource(R.string.browser_private_new_tab_desc_limited)
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = SdmTheme.colors.onPrivateContainer.copy(alpha = 0.9f)
+                                color = SdmTheme.colors.onPrivateContainer.copy(alpha = 0.78f)
                             )
                         }
                     }

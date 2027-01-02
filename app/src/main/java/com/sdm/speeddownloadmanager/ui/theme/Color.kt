@@ -51,9 +51,9 @@ val DarkSuccess = Color(0xFF4ADE80)
 val DarkSuccessContainer = Color(0xFF0F2E1E)
 val DarkOnSuccessContainer = Color(0xFF86EFAC)
 
-val DarkPrivateAccent = Color(0xFFC084FC)
-val DarkPrivateContainer = Color(0xFF3B1D5E)
-val DarkOnPrivateContainer = Color(0xFFF3E8FF)
+val DarkPrivateAccent = Color(0xFFA78BFA)
+val DarkPrivateContainer = Color(0xFF1D172B)
+val DarkOnPrivateContainer = Color(0xFFE9E2FF)
 
 val DarkSegmentTrack = Color(0xFF1E293B)
 
@@ -72,6 +72,8 @@ val AmoledSurfaceContainerHigh = Color(0xFF181818)
 val AmoledSurfaceContainerHighest = Color(0xFF222222)
 val AmoledSurfaceVariant = Color(0xFF161616)
 val AmoledOutlineVariant = Color(0xFF262626)
+
+val AmoledPrivateContainer = Color(0xFF14101F)
 
 val AmoledSegmentTrack = Color(0xFF181818)
 val AmoledSwitchUncheckedTrack = Color(0xFF161616)
@@ -122,9 +124,9 @@ val LightSuccess = Color(0xFF15803D)
 val LightSuccessContainer = Color(0xFFDCFCE7)
 val LightOnSuccessContainer = Color(0xFF166534)
 
-val LightPrivateAccent = Color(0xFF7C3AED)
-val LightPrivateContainer = Color(0xFFEDE9FE)
-val LightOnPrivateContainer = Color(0xFF4C1D95)
+val LightPrivateAccent = Color(0xFF6D28D9)
+val LightPrivateContainer = Color(0xFFF3F0FF)
+val LightOnPrivateContainer = Color(0xFF3B1A78)
 
 val LightSegmentTrack = Color(0xFFCBD5E1)
 

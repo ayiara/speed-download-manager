@@ -8,9 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.preferences.preferencesDataStoreFile
 import com.sdm.speeddownloadmanager.browser.AdBlocker
 import com.sdm.speeddownloadmanager.browser.PerSiteBrowserPolicy
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
@@ -24,6 +25,7 @@ import com.sdm.speeddownloadmanager.util.BackupSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -32,9 +34,47 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "sdm_app_settings"
-)
+private const val SETTINGS_DATASTORE_NAME = "sdm_app_settings"
+
+private object SettingsDataStoreHolder {
+    private val lock = Any()
+
+    @Volatile
+    private var currentPath: String? = null
+
+    @Volatile
+    private var currentStore: DataStore<Preferences>? = null
+
+    private var currentScope: CoroutineScope? = null
+
+    fun getOrCreate(context: Context): DataStore<Preferences> {
+        val appContext = context.applicationContext
+        val targetFile = appContext.preferencesDataStoreFile(SETTINGS_DATASTORE_NAME)
+        val targetPath = targetFile.absolutePath
+        val existing = currentStore
+        if (existing != null && currentPath == targetPath) {
+            return existing
+        }
+        return synchronized(lock) {
+            val again = currentStore
+            if (again != null && currentPath == targetPath) {
+                again
+            } else {
+                currentScope?.cancel()
+                targetFile.parentFile?.mkdirs()
+                val newScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+                PreferenceDataStoreFactory.create(
+                    scope = newScope,
+                    produceFile = { targetFile }
+                ).also { created ->
+                    currentScope = newScope
+                    currentStore = created
+                    currentPath = targetPath
+                }
+            }
+        }
+    }
+}
 
 enum class AppThemeMode {
     SYSTEM,
@@ -155,7 +195,7 @@ data class AppSettings(
 
 class SettingsRepository(context: Context) {
 
-    private val dataStore: DataStore<Preferences> = context.applicationContext.settingsDataStore
+    private val dataStore: DataStore<Preferences> = SettingsDataStoreHolder.getOrCreate(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _isLoaded = java.util.concurrent.atomic.AtomicBoolean(false)

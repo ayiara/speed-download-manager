@@ -333,12 +333,12 @@ fun BrowserTopAddressBar(
                         },
                     shape = RoundedCornerShape(20.dp),
                     color = if (isPrivate) {
-                        SdmTheme.colors.privateContainer.copy(alpha = 0.55f)
+                        SdmTheme.colors.privateContainer
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
                     border = if (isPrivate) {
-                        BorderStroke(1.dp, privateAccent.copy(alpha = 0.55f))
+                        BorderStroke(1.dp, privateAccent.copy(alpha = 0.42f))
                     } else {
                         SdmTheme.cardBorder
                     }

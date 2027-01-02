@@ -2278,34 +2278,12 @@ object AdBlocker {
     fun getCosmeticCleanerJs(): String = COSMETIC_CLEANER_JS
 
     /**
-     * Injeksi CSS dark-mode ringan yang aman untuk video & gambar (tidak membalik warna media)
-     * dan dapat dilepas secara instan saat Mode Gelap Web dimatikan.
+     * Script fallback Web Dark Mode dengan guard luminansi & `color-scheme`
+     * (didelegasikan ke [WebDarkModeScriptHelper] agar bebas *double-inversion*).
      */
-    const val WEB_DARK_MODE_ENABLE_JS: String = """
-        (function() {
-            try {
-                if (!document || !document.documentElement) return;
-                if (document.getElementById('sdm-web-dark-style')) return;
-                var style = document.createElement('style');
-                style.id = 'sdm-web-dark-style';
-                style.textContent = [
-                    'html { filter: invert(0.92) hue-rotate(180deg) !important; background-color: #11151c !important; }',
-                    'img, video, picture, canvas, svg, iframe, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }',
-                    'video::-webkit-media-controls { filter: none !important; }'
-                ].join('\n');
-                (document.head || document.documentElement).appendChild(style);
-            } catch (e) {}
-        })();
-    """
+    val WEB_DARK_MODE_ENABLE_JS: String
+        get() = WebDarkModeScriptHelper.buildEnableScript()
 
-    const val WEB_DARK_MODE_DISABLE_JS: String = """
-        (function() {
-            try {
-                var existing = document.getElementById('sdm-web-dark-style');
-                if (existing && existing.parentNode) {
-                    existing.parentNode.removeChild(existing);
-                }
-            } catch (e) {}
-        })();
-    """
+    val WEB_DARK_MODE_DISABLE_JS: String
+        get() = WebDarkModeScriptHelper.buildDisableScript()
 }

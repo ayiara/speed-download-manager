@@ -43,7 +43,7 @@ data class SdmExtendedColors(
     val subtleDivider: Color
 )
 
-private val DarkExtendedColors = SdmExtendedColors(
+internal val DarkExtendedColors = SdmExtendedColors(
     warning = DarkWarning,
     warningContainer = DarkWarningContainer,
     onWarningContainer = DarkOnWarningContainer,
@@ -61,7 +61,10 @@ private val DarkExtendedColors = SdmExtendedColors(
     subtleDivider = Color.White.copy(alpha = 0.08f)
 )
 
-private val AmoledExtendedColors = DarkExtendedColors.copy(
+internal val AmoledExtendedColors = DarkExtendedColors.copy(
+    privateAccent = DarkPrivateAccent,
+    privateContainer = AmoledPrivateContainer,
+    onPrivateContainer = DarkOnPrivateContainer,
     segmentTrack = AmoledSegmentTrack,
     switchUncheckedTrack = AmoledSwitchUncheckedTrack,
     switchUncheckedThumb = AmoledSwitchUncheckedThumb,
@@ -70,7 +73,7 @@ private val AmoledExtendedColors = DarkExtendedColors.copy(
     subtleDivider = Color.White.copy(alpha = 0.09f)
 )
 
-private val LightExtendedColors = SdmExtendedColors(
+internal val LightExtendedColors = SdmExtendedColors(
     warning = LightWarning,
     warningContainer = LightWarningContainer,
     onWarningContainer = LightOnWarningContainer,
