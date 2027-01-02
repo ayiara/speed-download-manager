@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Blue-teal globe circle -->
+    <path
+        android:fillColor="#0284C7"
+        android:pathData="M12,1A11,11 0,1 1,12 23A11,11 0,1 1,12 1Z" />
+    <!-- Sky-cyan upper hemisphere accent -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M3.4,9.6C7.6,8.2 12.6,8.2 18.8,10.2C16.5,6.2 12.5,3.5 8.2,4.2C5.7,4.8 4.1,6.9 3.4,9.6Z" />
+    <!-- Vibrant green leaf upper half -->
+    <path
+        android:fillColor="#22C55E"
+        android:pathData="M6.5,17.5C6.2,11.8 10.4,7.2 17.6,6.4C17.4,13.4 13.4,17.8 6.5,17.5Z" />
+    <!-- Deep emerald leaf lower half -->
+    <path
+        android:fillColor="#15803D"
+        android:pathData="M6.5,17.5C10.6,13.4 13.8,10.2 17.6,6.4C17.4,13.4 13.4,17.8 6.5,17.5Z" />
+    <!-- Crisp leaf stem & vein -->
+    <path
+        android:fillColor="#DCFCE7"
+        android:pathData="M5.8,18.2C9.4,14.6 12.8,11.2 15.6,8.4L16.3,9.1C13.5,11.9 10.1,15.3 6.5,18.9Z" />
+</vector>

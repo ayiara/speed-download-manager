@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -134,6 +135,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -141,6 +143,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -190,6 +193,7 @@ fun BrowserTopAddressBar(
     isAtBottom: Boolean = false,
     bottomInsetPadding: Dp = 0.dp,
     onSelectSearchEngine: (BrowserSearchEngine) -> Unit = {},
+    onOpenSearchSettings: (() -> Unit)? = null,
     onSwipeTab: (Int) -> Boolean = { false },
     onAddressBarClick: () -> Unit,
     onShieldClick: () -> Unit,
@@ -382,6 +386,7 @@ fun BrowserTopAddressBar(
                                 customSearchEngineUrl = customSearchEngineUrl,
                                 isPrivate = isPrivate,
                                 onSelectEngine = onSelectSearchEngine,
+                                onOpenSearchSettings = onOpenSearchSettings,
                                 modifier = Modifier.padding(start = 2.dp)
                             )
                         }
@@ -546,53 +551,37 @@ private fun searchEngineLabelRes(engine: BrowserSearchEngine): Int = when (engin
     BrowserSearchEngine.CUSTOM -> R.string.settings_search_engine_custom
 }
 
+/**
+ * Renders the colored VectorDrawable logo for the 6 built-in search engine presets,
+ * or `Icons.Rounded.Language` for [BrowserSearchEngine.CUSTOM].
+ */
 @Composable
-private fun SearchEngineMonogramBadge(
+fun SearchEngineIcon(
     engine: BrowserSearchEngine,
-    isPrivate: Boolean,
     modifier: Modifier = Modifier,
-    isHighlighted: Boolean = true
+    iconSize: Dp = 20.dp,
+    customTint: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
-    val privateAccent = SdmTheme.colors.warning
-    val containerColor = when {
-        isPrivate && isHighlighted -> privateAccent.copy(alpha = 0.22f)
-        isHighlighted -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val contentColor = when {
-        isPrivate && isHighlighted -> privateAccent
-        isHighlighted -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val borderColor = when {
-        isPrivate && isHighlighted -> privateAccent.copy(alpha = 0.55f)
-        isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-    }
-    val monogram = BrowserSearchEngineQuickSwitcher.badgeMonogram(engine)
-
-    Surface(
-        modifier = modifier.size(22.dp),
-        shape = CircleShape,
-        color = containerColor,
-        border = BorderStroke(0.8.dp, borderColor)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (monogram != null) {
-                Text(
-                    text = monogram,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = if (monogram.length > 1) 9.5.sp else 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = contentColor,
-                    maxLines = 1
-                )
-            } else {
+    val iconRes = BrowserSearchEngineQuickSwitcher.iconRes(engine)
+    if (iconRes != null) {
+        androidx.compose.foundation.Image(
+            painter = painterResource(id = iconRes),
+            contentDescription = null,
+            modifier = modifier.size(iconSize)
+        )
+    } else {
+        Surface(
+            modifier = modifier.size(iconSize),
+            shape = CircleShape,
+            color = customTint.copy(alpha = 0.14f),
+            border = BorderStroke(0.8.dp, customTint.copy(alpha = 0.35f))
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Language,
                     contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = contentColor
+                    modifier = Modifier.size(iconSize * 0.65f),
+                    tint = customTint
                 )
             }
         }
@@ -600,7 +589,8 @@ private fun SearchEngineMonogramBadge(
 }
 
 /**
- * Compact Firefox-style search engine quick switcher chip with MIT-safe monogram badges.
+ * Compact Firefox-style search engine quick switcher chip with crisp colored logos,
+ * `"Search with:"` header, active checkmark, and `"Search settings"` shortcut.
  */
 @Composable
 fun SearchEnginePickerChip(
@@ -608,7 +598,8 @@ fun SearchEnginePickerChip(
     customSearchEngineUrl: String,
     isPrivate: Boolean,
     onSelectEngine: (BrowserSearchEngine) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenSearchSettings: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     val effectiveEngine = remember(activeEngine, customSearchEngineUrl) {
@@ -620,6 +611,7 @@ fun SearchEnginePickerChip(
     val currentLabel = stringResource(searchEngineLabelRes(effectiveEngine))
     val chipDescription = stringResource(R.string.cd_browser_switch_search_engine, currentLabel)
     val privateAccent = SdmTheme.colors.warning
+    val activeAccent = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
 
     Box(modifier = modifier) {
         Row(
@@ -632,10 +624,10 @@ fun SearchEnginePickerChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            SearchEngineMonogramBadge(
+            SearchEngineIcon(
                 engine = effectiveEngine,
-                isPrivate = isPrivate,
-                isHighlighted = true
+                iconSize = 21.dp,
+                customTint = activeAccent
             )
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
@@ -647,16 +639,33 @@ fun SearchEnginePickerChip(
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false }
+            onDismissRequest = { expanded = false },
+            shape = RoundedCornerShape(14.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = SdmTheme.cardBorder,
+            modifier = Modifier.widthIn(min = 216.dp)
         ) {
+            // Non-clickable Firefox-style header
+            Text(
+                text = stringResource(R.string.browser_search_with_header),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+            )
+
             options.forEach { option ->
                 val isSelected = option == effectiveEngine
                 DropdownMenuItem(
                     leadingIcon = {
-                        SearchEngineMonogramBadge(
+                        SearchEngineIcon(
                             engine = option,
-                            isPrivate = isPrivate,
-                            isHighlighted = isSelected
+                            iconSize = 20.dp,
+                            customTint = if (isSelected) {
+                                activeAccent
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     },
                     text = {
@@ -665,25 +674,64 @@ fun SearchEnginePickerChip(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isSelected) {
-                                if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
+                                activeAccent
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             }
                         )
                     },
-                    trailingIcon = {
-                        if (isSelected) {
+                    trailingIcon = if (isSelected) {
+                        {
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
-                                tint = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
+                                tint = activeAccent
                             )
                         }
+                    } else {
+                        null
+                    },
+                    modifier = if (isSelected) {
+                        Modifier.background(
+                            (if (isPrivate) privateAccent else MaterialTheme.colorScheme.primaryContainer)
+                                .copy(alpha = if (isPrivate) 0.16f else 0.30f)
+                        )
+                    } else {
+                        Modifier
                     },
                     onClick = {
                         expanded = false
                         onSelectEngine(option)
+                    }
+                )
+            }
+
+            if (onOpenSearchSettings != null) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    thickness = 0.8.dp,
+                    color = SdmTheme.dividerColor
+                )
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.browser_search_settings_action),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    onClick = {
+                        expanded = false
+                        onOpenSearchSettings()
                     }
                 )
             }
@@ -745,6 +793,7 @@ fun FocusedAddressOverlay(
     searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
     customSearchEngineUrl: String = "",
     onSelectSearchEngine: (BrowserSearchEngine) -> Unit = {},
+    onOpenSearchSettings: (() -> Unit)? = null,
     onQueryChanged: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
@@ -801,10 +850,13 @@ fun FocusedAddressOverlay(
     val activeLiveSuggestions = remember(query, liveSearchSuggestions) {
         if (query.isEmpty()) emptyList() else liveSearchSuggestions
     }
-    val isDirectUrlLike = remember(query) {
-        OmniboxSuggestionEngine.looksLikeUrlOrDomain(query)
+    val normalizedQuery = remember(query) {
+        BrowserUrlInputSanitizer.normalizeBeforeNavigation(query)
     }
-    val normalizedQueryForMatch = query.trimEnd('/')
+    val isDirectUrlLike = remember(normalizedQuery) {
+        OmniboxSuggestionEngine.looksLikeUrlOrDomain(normalizedQuery)
+    }
+    val normalizedQueryForMatch = normalizedQuery.trimEnd('/')
     val firstSuggestionUrl = localSuggestions.firstOrNull()?.queryOrUrl?.trim()?.trimEnd('/')
     val isDuplicateOfFirstSuggestion = query.isNotEmpty() &&
         isDirectUrlLike &&
@@ -862,7 +914,8 @@ fun FocusedAddressOverlay(
                             activeEngine = effectiveSearchEngine,
                             customSearchEngineUrl = customSearchEngineUrl,
                             isPrivate = isPrivate,
-                            onSelectEngine = onSelectSearchEngine
+                            onSelectEngine = onSelectSearchEngine,
+                            onOpenSearchSettings = onOpenSearchSettings
                         )
 
                         Box(
@@ -882,7 +935,23 @@ fun FocusedAddressOverlay(
                             }
                             BasicTextField(
                                 value = textFieldValue,
-                                onValueChange = { textFieldValue = it },
+                                onValueChange = { newValue ->
+                                    val sanitizedText = BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput(
+                                        previous = textFieldValue.text,
+                                        current = newValue.text
+                                    )
+                                    textFieldValue = if (sanitizedText != newValue.text) {
+                                        val delta = newValue.text.length - sanitizedText.length
+                                        val adjustedCursor = (newValue.selection.end - delta)
+                                            .coerceIn(0, sanitizedText.length)
+                                        newValue.copy(
+                                            text = sanitizedText,
+                                            selection = TextRange(adjustedCursor)
+                                        )
+                                    } else {
+                                        newValue
+                                    }
+                                },
                                 singleLine = true,
                                 textStyle = TextStyle(
                                     color = MaterialTheme.colorScheme.onSurface,
@@ -891,6 +960,8 @@ fun FocusedAddressOverlay(
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
+                                    autoCorrectEnabled = false,
+                                    capitalization = KeyboardCapitalization.None,
                                     imeAction = ImeAction.Go
                                 ),
                                 keyboardActions = KeyboardActions(
@@ -1031,7 +1102,7 @@ fun FocusedAddressOverlay(
                             }
                             Text(
                                 text = when {
-                                    isDirectUrlLike -> stringResource(R.string.browser_go_to_url, query)
+                                    isDirectUrlLike -> stringResource(R.string.browser_go_to_url, normalizedQuery)
                                     activeEngineDisplayName != null -> stringResource(
                                         R.string.browser_search_engine_for,
                                         activeEngineDisplayName,

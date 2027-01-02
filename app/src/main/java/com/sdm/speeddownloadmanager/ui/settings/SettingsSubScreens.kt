@@ -85,14 +85,18 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.BrowserUrlInputSanitizer
 import com.sdm.speeddownloadmanager.browser.ClearBrowsingDataDialog
 import com.sdm.speeddownloadmanager.browser.ClearBrowsingDataOptions
+import com.sdm.speeddownloadmanager.browser.SearchEngineIcon
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
@@ -747,7 +751,7 @@ private fun ProxySettingsCard(
                             OutlinedTextField(
                                 value = hostInput,
                                 onValueChange = {
-                                    hostInput = it
+                                    hostInput = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                                     hostError = null
                                     onClearProxyTestState()
                                 },
@@ -756,6 +760,12 @@ private fun ProxySettingsCard(
                                 singleLine = true,
                                 isError = hostError != null,
                                 supportingText = hostError?.let { err -> { Text(err) } },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    autoCorrectEnabled = false,
+                                    capitalization = KeyboardCapitalization.None,
+                                    imeAction = ImeAction.Next
+                                ),
                                 colors = SdmTheme.outlinedTextFieldColors(),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1237,7 +1247,7 @@ private fun DohSettingsCard(
                         OutlinedTextField(
                             value = customUrlInput,
                             onValueChange = {
-                                customUrlInput = it
+                                customUrlInput = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                                 customUrlError = null
                             },
                             label = { Text(stringResource(R.string.settings_doh_custom_url_label)) },
@@ -1245,7 +1255,12 @@ private fun DohSettingsCard(
                             singleLine = true,
                             isError = customUrlError != null,
                             supportingText = customUrlError?.let { err -> { Text(err) } },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                                capitalization = KeyboardCapitalization.None,
+                                imeAction = ImeAction.Done
+                            ),
                             colors = SdmTheme.outlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1254,7 +1269,7 @@ private fun DohSettingsCard(
                             onClick = {
                                 val candidate = DohConfig(
                                     mode = DohMode.CUSTOM,
-                                    customUrl = customUrlInput.trim()
+                                    customUrl = BrowserUrlInputSanitizer.stripStrayDotSpaces(customUrlInput).trim()
                                 )
                                 if (!candidate.isValid) {
                                     customUrlError = invalidUrlMsg
@@ -1786,6 +1801,13 @@ private fun BrowserSearchEngineSettingsCard(
                         onValueChange = {},
                         readOnly = true,
                         singleLine = true,
+                        leadingIcon = {
+                            SearchEngineIcon(
+                                engine = selectedEngine,
+                                iconSize = 20.dp,
+                                customTint = MaterialTheme.colorScheme.primary
+                            )
+                        },
                         trailingIcon = {
                             ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded)
                         },
@@ -1805,6 +1827,17 @@ private fun BrowserSearchEngineSettingsCard(
                         BrowserSearchEngine.entries.forEach { engine ->
                             val isSelected = selectedEngine == engine
                             DropdownMenuItem(
+                                leadingIcon = {
+                                    SearchEngineIcon(
+                                        engine = engine,
+                                        iconSize = 20.dp,
+                                        customTint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
                                 text = {
                                     Text(
                                         text = engineLabel(engine),
@@ -1860,7 +1893,7 @@ private fun BrowserSearchEngineSettingsCard(
                         OutlinedTextField(
                             value = customUrlInput,
                             onValueChange = {
-                                customUrlInput = it
+                                customUrlInput = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                                 customUrlError = null
                             },
                             label = { Text(stringResource(R.string.settings_search_engine_custom_url_label)) },
@@ -1868,14 +1901,19 @@ private fun BrowserSearchEngineSettingsCard(
                             singleLine = true,
                             isError = customUrlError != null,
                             supportingText = customUrlError?.let { err -> { Text(err) } },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                autoCorrectEnabled = false,
+                                capitalization = KeyboardCapitalization.None,
+                                imeAction = ImeAction.Done
+                            ),
                             colors = SdmTheme.outlinedTextFieldColors(),
                             modifier = Modifier.fillMaxWidth()
                         )
 
                         Button(
                             onClick = {
-                                val trimmed = customUrlInput.trim()
+                                val trimmed = BrowserUrlInputSanitizer.stripStrayDotSpaces(customUrlInput).trim()
                                 if (!BrowserSearchEngine.isValidCustomUrl(trimmed)) {
                                     customUrlError = invalidUrlMsg
                                 } else {

@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Soft white circular backing for crisp contrast on Dark, AMOLED & Light themes -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M12,1A11,11 0,1 1,12 23A11,11 0,1 1,12 1Z"
+        android:strokeWidth="0.7"
+        android:strokeColor="#D5DCE6" />
+    <!-- Red upper arc -->
+    <path
+        android:fillColor="#EA4335"
+        android:pathData="M6.43,8.1A6.8,6.8 0,0 1,17.05 7.45L15.05,9.26A4.1,4.1 0,0 0,8.64 9.65Z" />
+    <!-- Yellow left arc -->
+    <path
+        android:fillColor="#FBBC05"
+        android:pathData="M6.43,15.9A6.8,6.8 0,0 1,6.43 8.1L8.64,9.65A4.1,4.1 0,0 0,8.64 14.35Z" />
+    <!-- Green bottom arc -->
+    <path
+        android:fillColor="#34A853"
+        android:pathData="M16.55,17.05A6.8,6.8 0,0 1,6.43 15.9L8.64,14.35A4.1,4.1 0,0 0,14.74 15.05Z" />
+    <!-- Blue crossbar and lower-right arc -->
+    <path
+        android:fillColor="#4285F4"
+        android:pathData="M12,10.75L18.68,10.75A6.8,6.8 0,0 1,16.55 17.05L14.74,15.05A4.1,4.1 0,0 0,15.9 13.25L12,13.25Z" />
+</vector>

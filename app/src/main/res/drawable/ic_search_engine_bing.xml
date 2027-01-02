@@ -1,0 +1,24 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Soft ice-blue circular badge -->
+    <path
+        android:fillColor="#F0F8FF"
+        android:pathData="M12,1A11,11 0,1 1,12 23A11,11 0,1 1,12 1Z"
+        android:strokeWidth="0.7"
+        android:strokeColor="#BFE0FF" />
+    <!-- Royal blue vertical ribbon stem -->
+    <path
+        android:fillColor="#0277BD"
+        android:pathData="M7.8,5C7.8,4.5 8.3,4.2 8.8,4.4L10.8,5.3C11.1,5.4 11.3,5.7 11.3,6.1L11.3,15.2L8.1,17.1C7.9,16.7 7.8,16.2 7.8,15.6Z" />
+    <!-- Bright cyan-blue diagonal ribbon fold -->
+    <path
+        android:fillColor="#00B0FF"
+        android:pathData="M11.6,8.7L16,10.4C16.8,10.7 17.3,11.5 17.3,12.4C17.3,13.1 16.9,13.7 16.3,14.1L13.1,12.4L11.6,11.6Z" />
+    <!-- Cyan lower ribbon bowl -->
+    <path
+        android:fillColor="#00ACC1"
+        android:pathData="M13.1,12.4L16.9,13.6C16.4,16.6 14,18.8 10.9,18.8C9.5,18.8 8.5,18.1 8.1,17.1L13.5,13.9C13.9,13.6 13.8,12.8 13.1,12.4Z" />
+</vector>

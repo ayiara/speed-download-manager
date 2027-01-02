@@ -1,6 +1,7 @@
 package com.sdm.speeddownloadmanager.browser
 
 import android.app.Application
+import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
 import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
@@ -370,6 +371,181 @@ class BrowserPhase5ExperienceTest {
             BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(
                 BrowserSearchEngine.DUCKDUCKGO,
                 ""
+            )
+        )
+    }
+
+    @Test
+    fun searchEngineQuickSwitcher_mapsAllSixPresetsToDistinctColoredVectorDrawables_andNullForCustom() {
+        val expectedIcons = mapOf(
+            BrowserSearchEngine.GOOGLE to R.drawable.ic_search_engine_google,
+            BrowserSearchEngine.BING to R.drawable.ic_search_engine_bing,
+            BrowserSearchEngine.DUCKDUCKGO to R.drawable.ic_search_engine_duckduckgo,
+            BrowserSearchEngine.BRAVE to R.drawable.ic_search_engine_brave,
+            BrowserSearchEngine.STARTPAGE to R.drawable.ic_search_engine_startpage,
+            BrowserSearchEngine.ECOSIA to R.drawable.ic_search_engine_ecosia
+        )
+
+        expectedIcons.forEach { (engine, expectedResId) ->
+            assertEquals(expectedResId, BrowserSearchEngineQuickSwitcher.iconRes(engine))
+        }
+        assertEquals(6, expectedIcons.values.distinct().size)
+        assertNull(BrowserSearchEngineQuickSwitcher.iconRes(BrowserSearchEngine.CUSTOM))
+    }
+
+    // =========================================================================
+    // 8. URL & Domain Input Sanitizer (IME Auto-Space After Dot Fix)
+    // =========================================================================
+
+    @Test
+    fun sanitizeLiveOmniboxInput_trimsAutoInsertedSpaceAfterDotOnSpacelessUrls_andKeepsSearchSpaces() {
+        // IME inserts ". " at end of spaceless domain/URL prefix
+        assertEquals(
+            "example.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("example", "example. ")
+        )
+        assertEquals(
+            "https://github.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("https://github", "https://github. ")
+        )
+        assertEquals(
+            "www.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("www", "www. ")
+        )
+
+        // Mid-string ". " insertion inside spaceless URL
+        assertEquals(
+            "https://github.com",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("https://githubcom", "https://github. com")
+        )
+
+        // Two-step IME "." then " " on an explicit URL or multi-label host prefix
+        assertEquals(
+            "https://github.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("https://github.", "https://github. ")
+        )
+        assertEquals(
+            "www.google.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("www.google.", "www.google. ")
+        )
+        assertEquals(
+            "sub.example.",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("sub.example.", "sub.example. ")
+        )
+
+        // Normal search queries with spaces remain untouched
+        assertEquals(
+            "kotlin ",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("kotlin", "kotlin ")
+        )
+        assertEquals(
+            "kotlin compose",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("kotlin ", "kotlin compose")
+        )
+        assertEquals(
+            "versi 1. ",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("versi 1", "versi 1. ")
+        )
+        // Explicit second space tap after single-word abbreviation ("dr." -> "dr. ") is allowed
+        assertEquals(
+            "dr. ",
+            BrowserUrlInputSanitizer.sanitizeLiveOmniboxInput("dr.", "dr. ")
+        )
+    }
+
+    @Test
+    fun normalizeBeforeNavigation_repairsDotSpacesInUrlsAndDomains_withoutAlteringSearchQueries() {
+        // Clearly URLs / domains / IPs -> stray dot-spaces repaired
+        assertEquals(
+            "https://example.com/path",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("https://example. com/path")
+        )
+        assertEquals(
+            "http://sub.example.org:8080/login?next=1",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("http://sub. example. org:8080/login?next=1")
+        )
+        assertEquals(
+            "www.google.com",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("www.google. com")
+        )
+        assertEquals(
+            "www.google.co.id",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("www. google. co. id")
+        )
+        assertEquals(
+            "example.com",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("example. com")
+        )
+        assertEquals(
+            "github.com/sdm/app",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("github. com/sdm/app")
+        )
+        assertEquals(
+            "192.168.1.1:8080",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("192. 168. 1. 1:8080")
+        )
+
+        // End-to-end integration with BrowserViewModel.resolveAddressInput
+        assertEquals(
+            "https://example.com/path",
+            BrowserViewModel.resolveAddressInput("https://example. com/path", BrowserSearchEngine.GOOGLE)
+        )
+        assertEquals(
+            "https://www.google.com",
+            BrowserViewModel.resolveAddressInput("www.google. com", BrowserSearchEngine.GOOGLE)
+        )
+        assertEquals(
+            "https://example.com",
+            BrowserViewModel.resolveAddressInput("example. com", BrowserSearchEngine.GOOGLE)
+        )
+
+        // Ordinary search queries must NEVER be turned into domains
+        assertEquals(
+            "versi 1. 5 terbaru",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("versi 1. 5 terbaru")
+        )
+        assertEquals(
+            "berita hari ini",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("berita hari ini")
+        )
+        assertEquals(
+            "1. 5",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("1. 5")
+        )
+        assertEquals(
+            "dr. strange",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("dr. strange")
+        )
+        assertEquals(
+            "mr. bean",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("mr. bean")
+        )
+        assertEquals(
+            "node. js",
+            BrowserUrlInputSanitizer.normalizeBeforeNavigation("node. js")
+        )
+        assertTrue(
+            BrowserViewModel.resolveAddressInput(
+                "versi 1. 5 terbaru",
+                BrowserSearchEngine.DUCKDUCKGO
+            ).startsWith("https://duckduckgo.com/?q=")
+        )
+    }
+
+    @Test
+    fun stripStrayDotSpaces_cleansPureUrlAndDomainInputs_preservingMultilineBreaks() {
+        assertEquals(
+            "https://cdn.example.com/files/archive.zip",
+            BrowserUrlInputSanitizer.stripStrayDotSpaces("https://cdn. example. com/files/archive. zip")
+        )
+        assertEquals(
+            "*.media.example.co.id",
+            BrowserUrlInputSanitizer.stripStrayDotSpaces("*. media. example. co. id")
+        )
+        assertEquals(
+            "https://one.example.com/a.zip\nhttps://two.example.org/b.mp4",
+            BrowserUrlInputSanitizer.stripStrayDotSpaces(
+                "https://one. example. com/a. zip\nhttps://two. example. org/b. mp4"
             )
         )
     }

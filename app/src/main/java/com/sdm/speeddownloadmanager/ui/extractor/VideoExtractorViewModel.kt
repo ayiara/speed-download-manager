@@ -264,7 +264,8 @@ sealed interface ExtractorPhase {
         val associatedPlaylistUrl: String? = null,
         val selectedSubtitleLanguageCode: String? = null,
         val isDownloadingSubtitle: Boolean = false,
-        val subtitleError: String? = null
+        val subtitleError: String? = null,
+        val savedSubtitleFileName: String? = null
     ) : ExtractorPhase {
         val selectedOption: QualityOptionUiModel?
             get() = availableOptions.firstOrNull { it.preset == selectedPreset }
@@ -898,7 +899,8 @@ class VideoExtractorViewModel(
             state.copy(
                 phase = single.copy(
                     selectedSubtitleLanguageCode = nextCode,
-                    subtitleError = null
+                    subtitleError = null,
+                    savedSubtitleFileName = null
                 )
             )
         }
@@ -918,7 +920,13 @@ class VideoExtractorViewModel(
 
         _uiState.update { state ->
             val p = state.phase as? ExtractorPhase.SingleVideoReady ?: return@update state
-            state.copy(phase = p.copy(isDownloadingSubtitle = true, subtitleError = null))
+            state.copy(
+                phase = p.copy(
+                    isDownloadingSubtitle = true,
+                    subtitleError = null,
+                    savedSubtitleFileName = null
+                )
+            )
         }
 
         subtitleDownloadJob?.cancel()
@@ -934,7 +942,8 @@ class VideoExtractorViewModel(
                     _uiState.update { state ->
                         val updatedPhase = (state.phase as? ExtractorPhase.SingleVideoReady)?.copy(
                             isDownloadingSubtitle = false,
-                            subtitleError = null
+                            subtitleError = null,
+                            savedSubtitleFileName = exported.fileName
                         ) ?: state.phase
                         state.copy(
                             phase = updatedPhase,
@@ -951,7 +960,8 @@ class VideoExtractorViewModel(
                     _uiState.update { state ->
                         val updatedPhase = (state.phase as? ExtractorPhase.SingleVideoReady)?.copy(
                             isDownloadingSubtitle = false,
-                            subtitleError = message
+                            subtitleError = message,
+                            savedSubtitleFileName = null
                         ) ?: state.phase
                         state.copy(
                             phase = updatedPhase,

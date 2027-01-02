@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -50,9 +51,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.BrowserUrlInputSanitizer
 import com.sdm.speeddownloadmanager.engine.DownloadType
 import com.sdm.speeddownloadmanager.engine.RefreshIncompatibleReason
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -212,7 +217,7 @@ fun RefreshUrlDialog(
                 OutlinedTextField(
                     value = newUrl,
                     onValueChange = {
-                        newUrl = it
+                        newUrl = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                         urlError = null
                         if (dialogState.warning != null || dialogState.errorMessage != null) {
                             onClearFeedback()
@@ -232,7 +237,7 @@ fun RefreshUrlDialog(
                             onClick = {
                                 val pasted = readTextFromClipboard(context)
                                 if (!pasted.isNullOrBlank()) {
-                                    newUrl = pasted.trim()
+                                    newUrl = BrowserUrlInputSanitizer.stripStrayDotSpaces(pasted.trim())
                                     urlError = null
                                     onClearFeedback()
                                 }
@@ -244,6 +249,12 @@ fun RefreshUrlDialog(
                             )
                         }
                     },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Done
+                    ),
                     colors = SdmTheme.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -358,7 +369,7 @@ fun RefreshUrlDialog(
             Button(
                 enabled = !dialogState.isProbing,
                 onClick = {
-                    val trimmed = newUrl.trim()
+                    val trimmed = BrowserUrlInputSanitizer.stripStrayDotSpaces(newUrl).trim()
                     if (!FormatUtils.isValidHttpUrl(trimmed)) {
                         urlError = invalidUrlError
                     } else {

@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Indigo-purple circular badge -->
+    <path
+        android:fillColor="#4F46E5"
+        android:pathData="M12,1A11,11 0,1 1,12 23A11,11 0,1 1,12 1Z" />
+    <!-- Violet-blue inner accent arc -->
+    <path
+        android:fillColor="#818CF8"
+        android:pathData="M12,2.6A9.4,9.4 0,0 1,21.4 12L19.6,12A7.6,7.6 0,0 0,12 4.4Z" />
+    <!-- Magnifying glass handle -->
+    <path
+        android:fillColor="#C7D2FE"
+        android:pathData="M13.5,14.9L14.9,13.5L18.3,16.9C18.7,17.3 18.7,17.9 18.3,18.3C17.9,18.7 17.3,18.7 16.9,18.3Z" />
+    <!-- Magnifying glass lens ring -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M10.6,6A4.6,4.6 0,1 1,10.6 15.2A4.6,4.6 0,1 1,10.6 6ZM10.6,8A2.6,2.6 0,1 0,10.6 13.2A2.6,2.6 0,1 0,10.6 8Z" />
+</vector>

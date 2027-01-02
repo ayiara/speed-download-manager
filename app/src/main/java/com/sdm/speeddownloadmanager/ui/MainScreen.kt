@@ -408,6 +408,13 @@ fun MainScreen(
                 activeDownloadsCount = chromeState.activeCount,
                 onOpenDownloadsTab = onOpenDownloadsTab,
                 onOpenSettingsTab = onOpenSettingsTab,
+                onOpenSearchSettings = {
+                    hasVisitedSettings = true
+                    settingsReturnDestination = SettingsDestination.HUB
+                    settingsDestination = SettingsDestination.BROWSER_PRIVACY
+                    settingsHighlightKey = com.sdm.speeddownloadmanager.ui.settings.SettingsHighlightKeys.SEARCH_ENGINE
+                    downloadViewModel.selectMainTab(MainNavigationTab.SETTINGS)
+                },
                 reAuthTarget = reAuthTarget,
                 onCancelReAuth = onCancelReAuth,
                 onReAuthCaptured = onReAuthCaptured,

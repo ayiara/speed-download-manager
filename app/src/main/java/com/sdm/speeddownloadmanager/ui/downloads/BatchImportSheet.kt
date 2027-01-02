@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -52,8 +53,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.BrowserUrlInputSanitizer
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.engine.DownloadScheduleConfig
 import com.sdm.speeddownloadmanager.ui.ScheduleDownloadDialog
@@ -260,7 +264,7 @@ fun BatchImportSheet(
             OutlinedTextField(
                 value = rawUrlsText,
                 onValueChange = {
-                    rawUrlsText = it
+                    rawUrlsText = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                     statusNotice = null
                 },
                 label = { Text(stringResource(R.string.dialog_batch_urls_label)) },
@@ -269,6 +273,11 @@ fun BatchImportSheet(
                 },
                 minLines = 5,
                 maxLines = 9,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    autoCorrectEnabled = false,
+                    capitalization = KeyboardCapitalization.None
+                ),
                 colors = SdmTheme.outlinedTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )

@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Orange circular badge -->
+    <path
+        android:fillColor="#DE5833"
+        android:pathData="M12,1A11,11 0,1 1,12 23A11,11 0,1 1,12 1Z" />
+    <!-- White duck head & neck silhouette -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M8.6,21.4L8.9,15.6C7.6,14.2 7.2,12.2 7.6,10.1C8,7.7 9.8,6 12,5.8C11.4,5 12,4.5 12.8,5.4C14.7,5.8 16,7.3 16.2,9.5L16.4,14.8C16.4,16.6 15.7,19.1 15.1,21.4Z" />
+    <!-- Golden-yellow duck bill -->
+    <path
+        android:fillColor="#FFC107"
+        android:pathData="M14.4,9.7C16.2,9.5 18.5,9.9 19,10.9C19.4,11.7 18.2,12.5 16.2,12.7C15.2,12.8 14.4,12.5 14.1,11.8Z" />
+    <!-- Dark eye -->
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M12.6,8A0.9,0.9 0,1 1,12.6 9.8A0.9,0.9 0,1 1,12.6 8Z" />
+    <!-- Green bow-tie accent -->
+    <path
+        android:fillColor="#43A047"
+        android:pathData="M9.7,16.8L12,17.9L9.7,19ZM14.3,16.8L12,17.9L14.3,19Z" />
+</vector>

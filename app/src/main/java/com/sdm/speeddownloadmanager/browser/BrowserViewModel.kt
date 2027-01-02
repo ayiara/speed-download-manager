@@ -4195,7 +4195,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
             customSearchEngineUrl: String = ""
         ): String {
-            val trimmed = rawInput.trim()
+            val trimmed = BrowserUrlInputSanitizer.normalizeBeforeNavigation(rawInput)
             if (trimmed.isEmpty()) return DEFAULT_HOME_URL
 
             if (trimmed.startsWith("http://", ignoreCase = true) ||

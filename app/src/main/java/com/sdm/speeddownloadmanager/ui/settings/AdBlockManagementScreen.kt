@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
@@ -48,11 +49,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import android.text.format.DateUtils
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.browser.AdBlocker
+import com.sdm.speeddownloadmanager.browser.BrowserUrlInputSanitizer
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockFilterListCatalog
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscription
 import com.sdm.speeddownloadmanager.browser.adblock.AdBlockSubscriptionCodec
@@ -324,6 +329,12 @@ fun AdBlockManagementScreen(
                                         )
                                     },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        autoCorrectEnabled = false,
+                                        capitalization = KeyboardCapitalization.None,
+                                        imeAction = ImeAction.Done
+                                    ),
                                     colors = SdmTheme.outlinedTextFieldColors(),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -461,17 +472,25 @@ fun AdBlockManagementScreen(
                             ) {
                                 OutlinedTextField(
                                     value = whitelistInput,
-                                    onValueChange = { whitelistInput = it },
+                                    onValueChange = {
+                                        whitelistInput = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
+                                    },
                                     placeholder = {
                                         Text(stringResource(R.string.settings_adblock_whitelist_input_placeholder))
                                     },
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Uri,
+                                        autoCorrectEnabled = false,
+                                        capitalization = KeyboardCapitalization.None,
+                                        imeAction = ImeAction.Done
+                                    ),
                                     colors = SdmTheme.outlinedTextFieldColors(),
                                     modifier = Modifier.weight(1f)
                                 )
                                 FilledTonalButton(
                                     onClick = {
-                                        val input = whitelistInput.trim()
+                                        val input = BrowserUrlInputSanitizer.stripStrayDotSpaces(whitelistInput).trim()
                                         if (input.isNotEmpty()) {
                                             onAddWhitelistDomain(input)
                                             whitelistInput = ""
@@ -681,7 +700,7 @@ private fun AddFilterSubscriptionDialog(
                 OutlinedTextField(
                     value = url,
                     onValueChange = {
-                        url = it
+                        url = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
                         urlError = null
                     },
                     label = { Text(stringResource(R.string.settings_adblock_add_dialog_url_label)) },
@@ -689,6 +708,12 @@ private fun AddFilterSubscriptionDialog(
                     singleLine = true,
                     isError = urlError != null,
                     supportingText = urlError?.let { err -> { Text(err) } },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Done
+                    ),
                     colors = SdmTheme.outlinedTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -697,7 +722,7 @@ private fun AddFilterSubscriptionDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val trimmedUrl = url.trim()
+                    val trimmedUrl = BrowserUrlInputSanitizer.stripStrayDotSpaces(url).trim()
                     if (!AdBlockSubscriptionCodec.isValidSubscriptionUrl(trimmedUrl)) {
                         urlError = invalidUrlError
                     } else {

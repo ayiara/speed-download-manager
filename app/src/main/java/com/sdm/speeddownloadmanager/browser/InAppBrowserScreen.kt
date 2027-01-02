@@ -168,6 +168,7 @@ fun InAppBrowserScreen(
     activeDownloadsCount: Int,
     onOpenDownloadsTab: () -> Unit,
     onOpenSettingsTab: () -> Unit,
+    onOpenSearchSettings: () -> Unit = {},
     onRequestDownload: (PrefilledDownloadRequest) -> Unit,
     onRequestBatchDownload: (List<PrefilledDownloadRequest>) -> Unit,
     onDownloadSubtitleAsSrt: (DetectedMediaItem) -> Unit = {},
@@ -770,6 +771,7 @@ fun InAppBrowserScreen(
                         isAtBottom = atBottom,
                         bottomInsetPadding = bottomNavOverlayPadding,
                         onSelectSearchEngine = viewModel::selectSearchEngine,
+                        onOpenSearchSettings = onOpenSearchSettings,
                         onSwipeTab = { direction ->
                             captureTabThumbnail(activeTab)
                             viewModel.switchToNeighborTab(direction)
@@ -1387,6 +1389,11 @@ fun InAppBrowserScreen(
                     searchEngine = uiState.browserSearchEngine,
                     customSearchEngineUrl = uiState.customSearchEngineUrl,
                     onSelectSearchEngine = viewModel::selectSearchEngine,
+                    onOpenSearchSettings = {
+                        viewModel.clearLiveSuggestions()
+                        isAddressOverlayOpen = false
+                        onOpenSearchSettings()
+                    },
                     onQueryChanged = { queryText ->
                         viewModel.updateOmniboxQuery(queryText, activeTab.isPrivate)
                     },

@@ -1,10 +1,12 @@
 package com.sdm.speeddownloadmanager.ui.extractor
 
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.engine.extractor.ExportedSubtitleResult
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedFormat
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPage
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPhotoItem
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedPlaylistItem
+import com.sdm.speeddownloadmanager.engine.extractor.ExtractedSubtitleTrack
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractedVideo
 import com.sdm.speeddownloadmanager.engine.extractor.ExtractorDownloadEnqueuer
 import com.sdm.speeddownloadmanager.engine.extractor.MediaExtractorInstaller
@@ -30,6 +32,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -679,6 +682,63 @@ class VideoExtractorViewModelTest {
         assertFalse(photoOnlySelectionEvent.includesVideoSlides)
     }
 
+    @Test
+    fun downloadSelectedSubtitleOnly_updatesInlineSavedSubtitleState_andClearsOnLanguageSwitch() = runTest {
+        val installer = FakeMediaExtractorInstaller(YtDlpInstallState.Ready("2026.03.17", 1_000L))
+        val extractor = FakeMediaPageExtractor()
+        val enqueuer = FakeDownloadEnqueuer()
+        val videoWithSubs = buildSampleVideo().copy(
+            subtitles = listOf(
+                ExtractedSubtitleTrack("en", "English", "https://cdn.example/sub_en.vtt", "vtt"),
+                ExtractedSubtitleTrack("id", "Indonesian", "https://cdn.example/sub_id.vtt", "vtt")
+            )
+        )
+        extractor.nextPageResult = Result.success(ExtractedPage.Single(videoWithSubs))
+
+        val vm = VideoExtractorViewModel(
+            installer = installer,
+            extractor = extractor,
+            enqueuer = enqueuer,
+            isAbiSupportedProvider = { true },
+            apiLevelProvider = { 34 }
+        )
+        vm.openForUrl(videoWithSubs.webpageUrl)
+        advanceUntilIdle()
+
+        vm.selectSubtitleTrack("en")
+        enqueuer.subtitleResult = Result.success(
+            ExportedSubtitleResult(
+                fileName = "Sample_1080p60_Video.en.srt",
+                displayPath = "Download/SpeedDownloadManager/Subtitles"
+            )
+        )
+
+        vm.downloadSelectedSubtitleOnly()
+        advanceUntilIdle()
+
+        val savedPhase = vm.uiState.value.phase as ExtractorPhase.SingleVideoReady
+        assertFalse(savedPhase.isDownloadingSubtitle)
+        assertEquals("Sample_1080p60_Video.en.srt", savedPhase.savedSubtitleFileName)
+        assertNull(savedPhase.subtitleError)
+
+        // Switching subtitle language clears the previous inline banner state
+        vm.selectSubtitleTrack("id")
+        val switchedPhase = vm.uiState.value.phase as ExtractorPhase.SingleVideoReady
+        assertEquals("id", switchedPhase.selectedSubtitleLanguageCode)
+        assertNull(switchedPhase.savedSubtitleFileName)
+        assertNull(switchedPhase.subtitleError)
+
+        // Failure populates inline subtitleError and clears savedSubtitleFileName
+        enqueuer.subtitleResult = Result.failure(IllegalStateException("Network timeout"))
+        vm.downloadSelectedSubtitleOnly()
+        advanceUntilIdle()
+
+        val failedPhase = vm.uiState.value.phase as ExtractorPhase.SingleVideoReady
+        assertFalse(failedPhase.isDownloadingSubtitle)
+        assertNull(failedPhase.savedSubtitleFileName)
+        assertEquals("Network timeout", failedPhase.subtitleError)
+    }
+
     private fun buildSampleVideo(): ExtractedVideo {
         return ExtractedVideo(
             id = "abc123",
@@ -802,6 +862,8 @@ class VideoExtractorViewModelTest {
     private class FakeDownloadEnqueuer : ExtractorDownloadEnqueuer {
         val singlePlans = mutableListOf<ResolvedDownloadPlan>()
         val playlistBatches = mutableListOf<EnqueuedPlaylistBatch>()
+        var subtitleResult: Result<ExportedSubtitleResult> =
+            Result.failure(UnsupportedOperationException("Not configured"))
 
         override suspend fun enqueueSingleVideo(
             plan: ResolvedDownloadPlan,
@@ -821,5 +883,12 @@ class VideoExtractorViewModelTest {
             playlistBatches.add(EnqueuedPlaylistBatch(items, preset, startImmediately))
             return Result.success(items.size)
         }
+
+        override suspend fun downloadSubtitleTrack(
+            track: ExtractedSubtitleTrack,
+            videoNameOrTitle: String,
+            headers: Map<String, String>,
+            sourcePageUrl: String
+        ): Result<ExportedSubtitleResult> = subtitleResult
     }
 }

@@ -38,10 +38,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.sdm.speeddownloadmanager.R
+import com.sdm.speeddownloadmanager.browser.BrowserUrlInputSanitizer
 import com.sdm.speeddownloadmanager.data.local.DomainRuleEntity
 import com.sdm.speeddownloadmanager.data.settings.AppSettings
 import com.sdm.speeddownloadmanager.util.CustomHeadersParser
@@ -232,9 +235,17 @@ private fun DomainRuleEditorDialog(
             ) {
                 OutlinedTextField(
                     value = hostInput,
-                    onValueChange = { hostInput = it },
+                    onValueChange = {
+                        hostInput = BrowserUrlInputSanitizer.stripStrayDotSpaces(it)
+                    },
                     label = { Text(stringResource(R.string.settings_domain_rules_host_label)) },
                     placeholder = { Text(stringResource(R.string.settings_domain_rules_host_hint)) },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Next
+                    ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -298,7 +309,7 @@ private fun DomainRuleEditorDialog(
                     onSave(
                         DomainRuleEntity(
                             id = initialRule?.id ?: 0L,
-                            hostPattern = hostInput.trim(),
+                            hostPattern = BrowserUrlInputSanitizer.stripStrayDotSpaces(hostInput).trim(),
                             threadCount = threads,
                             speedLimitKbps = speed,
                             targetSubdir = subdirInput.trim(),

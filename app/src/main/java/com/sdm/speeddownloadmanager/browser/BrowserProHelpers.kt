@@ -1,5 +1,7 @@
 package com.sdm.speeddownloadmanager.browser
 
+import androidx.annotation.DrawableRes
+import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
@@ -293,7 +295,8 @@ object BrowserTextZoomHelper {
 
 /**
  * Pure helper for Speed Browser Quick Search Engine Switcher chip and dynamic Omnibox labels.
- * Uses clean MIT-safe text monograms (zero copyrighted brand icon assets).
+ * Maps built-in presets to crisp local colored VectorDrawables and [BrowserSearchEngine.CUSTOM] to null
+ * (rendered with a Material globe icon).
  */
 object BrowserSearchEngineQuickSwitcher {
 
@@ -316,6 +319,21 @@ object BrowserSearchEngineQuickSwitcher {
         } else {
             builtInPresets
         }
+    }
+
+    /**
+     * Returns the colored VectorDrawable resource ID for the 6 built-in search engines,
+     * or `null` for [BrowserSearchEngine.CUSTOM] (which renders `Icons.Rounded.Language`).
+     */
+    @DrawableRes
+    fun iconRes(engine: BrowserSearchEngine): Int? = when (engine) {
+        BrowserSearchEngine.GOOGLE -> R.drawable.ic_search_engine_google
+        BrowserSearchEngine.DUCKDUCKGO -> R.drawable.ic_search_engine_duckduckgo
+        BrowserSearchEngine.BING -> R.drawable.ic_search_engine_bing
+        BrowserSearchEngine.BRAVE -> R.drawable.ic_search_engine_brave
+        BrowserSearchEngine.STARTPAGE -> R.drawable.ic_search_engine_startpage
+        BrowserSearchEngine.ECOSIA -> R.drawable.ic_search_engine_ecosia
+        BrowserSearchEngine.CUSTOM -> null
     }
 
     /**
@@ -361,6 +379,196 @@ object BrowserSearchEngineQuickSwitcher {
             BrowserSearchEngine.GOOGLE
         } else {
             engine
+        }
+    }
+}
+
+/**
+ * Pure URL & domain input sanitizer fixing Android IME auto-space-after-period (`". "`) glitches
+ * while preserving natural multi-word search queries in the Omnibox.
+ */
+object BrowserUrlInputSanitizer {
+
+    private val DOT_HORIZONTAL_SPACE_REGEX = Regex("\\.[ \\t]+")
+    private val DOT_ANY_WHITESPACE_REGEX = Regex("\\.\\s+")
+    private val DOMAIN_LABEL_REGEX = Regex("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
+
+    private val HONORIFIC_OR_ABBREV_PREFIXES = setOf(
+        "mr", "mrs", "ms", "dr", "prof", "st", "jr", "sr", "vs", "no", "vol", "hlm"
+    )
+
+    private val NON_CCTLDS_TWO_LETTER = setOf(
+        "js", "ts"
+    )
+
+    private val UNAMBIGUOUS_TOP_TLDS = setOf(
+        "com", "org", "net", "edu", "gov", "mil", "int", "io", "co", "ai", "app",
+        "dev", "page", "xyz", "info", "biz", "me", "tv", "gg", "id"
+    )
+
+    private val RECOGNIZED_GTLDS = UNAMBIGUOUS_TOP_TLDS + setOf(
+        "pro", "mobi", "asia", "aero", "coop", "museum", "tel", "jobs", "travel", "name",
+        "web", "site", "online", "store", "shop", "tech", "cloud", "space", "website",
+        "blog", "news", "media", "video", "audio", "stream", "watch", "download", "link",
+        "click", "live", "life", "world", "today", "work", "tools", "wiki", "design",
+        "studio", "agency", "digital", "network", "systems", "solutions", "services",
+        "host", "domains", "email", "chat", "social", "community", "forum", "club",
+        "team", "group", "company", "center", "zone", "place", "city", "land", "earth",
+        "global", "international", "top", "vip", "icu", "fun", "one", "lol", "wtf",
+        "moe", "win", "art", "music", "games", "game", "play", "photos", "pics",
+        "gallery", "photo", "run", "fit", "health", "care", "legal", "law", "finance",
+        "money", "bank", "market", "deals", "sale", "free", "plus", "express", "direct",
+        "guide", "help", "support", "tips", "codes", "software", "security", "data",
+        "local", "test", "example", "invalid", "internal", "onion", "localhost"
+    )
+
+    /**
+     * For pure URL, host, or domain-only input fields (Add Download, Domain Rules, Proxy Host,
+     * DoH URL, Custom Search URL, AdBlock Whitelist/Subscription): strips stray horizontal spaces
+     * inserted right after a period (`". "` -> `"."`), preserving newlines for multiline inputs.
+     */
+    fun stripStrayDotSpaces(input: String): String {
+        if (!input.contains('.')) return input
+        return DOT_HORIZONTAL_SPACE_REGEX.replace(input, ".")
+    }
+
+    /**
+     * Live Omnibox sanitizer:
+     * When the user is typing an address token with no spaces in [previous] (e.g. `"example"` or
+     * `"https://github"`) and the IME auto-inserts `". "` in a single commit (or appends `" "`
+     * right after a URL/domain dot), trims the stray space to `"."`.
+     * Normal word spaces in search queries (e.g. `"kotlin"` -> `"kotlin "` -> `"kotlin compose"`,
+     * or `"versi 1"` -> `"versi 1. "`) remain completely untouched.
+     */
+    fun sanitizeLiveOmniboxInput(previous: String, current: String): String {
+        if (previous.isEmpty() || current.isEmpty()) return current
+        if (previous.any { it.isWhitespace() }) return current
+
+        // Pattern 1: IME inserted ". " in one commit inside or at the end of a spaceless token
+        if (current.length == previous.length + 2) {
+            var diffIdx = 0
+            while (diffIdx < previous.length && previous[diffIdx] == current[diffIdx]) {
+                diffIdx++
+            }
+            if (diffIdx > 0 &&
+                current[diffIdx] == '.' &&
+                current[diffIdx + 1] == ' ' &&
+                previous.substring(diffIdx) == current.substring(diffIdx + 2)
+            ) {
+                return previous.substring(0, diffIdx) + "." + previous.substring(diffIdx)
+            }
+        }
+
+        // Pattern 2: IME committed "." then auto-committed " " on an explicit URL/multi-part host
+        if (current.length == previous.length + 1 &&
+            previous.endsWith('.') &&
+            current == "$previous " &&
+            isExplicitUrlOrMultiLabelPrefix(previous)
+        ) {
+            return previous
+        }
+
+        return current
+    }
+
+    /**
+     * Pre-navigation normalizer called before `navigateActiveTab` / `resolveAddressInput`:
+     * Repairs stray spaces after dots when [rawInput] is clearly a URL, domain, or IPv4 address
+     * (e.g. `"https://example. com/path"` -> `"https://example.com/path"`,
+     * `"www.google. com"` -> `"www.google.com"`, `"example. com"` -> `"example.com"`),
+     * while leaving ordinary search queries like `"versi 1. 5 terbaru"`, `"berita hari ini"`,
+     * `"dr. strange"`, or `"1. 5"` completely untouched.
+     */
+    fun normalizeBeforeNavigation(rawInput: String): String {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return ""
+        if (!DOT_ANY_WHITESPACE_REGEX.containsMatchIn(trimmed)) return trimmed
+
+        val collapsed = DOT_ANY_WHITESPACE_REGEX.replace(trimmed, ".")
+        // If any whitespace remains outside ". ", it is a multi-word search query
+        if (collapsed.any { it.isWhitespace() }) return trimmed
+
+        return if (isClearlyUrlOrDomain(collapsed)) collapsed else trimmed
+    }
+
+    private fun isExplicitUrlOrMultiLabelPrefix(tokenEndingWithDot: String): Boolean {
+        val withoutTrailingDot = tokenEndingWithDot.dropLast(1)
+        if (withoutTrailingDot.isEmpty()) return false
+        return withoutTrailingDot.contains("://") ||
+            withoutTrailingDot.startsWith("www.", ignoreCase = true) ||
+            withoutTrailingDot.contains('.') ||
+            withoutTrailingDot.contains('/')
+    }
+
+    private fun isClearlyUrlOrDomain(candidate: String): Boolean {
+        if (candidate.startsWith("http://", ignoreCase = true) ||
+            candidate.startsWith("https://", ignoreCase = true)
+        ) {
+            val parsed = candidate.toHttpUrlOrNull() ?: return false
+            val host = parsed.host
+            return host.equals("localhost", ignoreCase = true) || host.contains('.')
+        }
+
+        val authorityEnd = candidate.indexOfFirst { it == '/' || it == '?' || it == '#' }
+        val hasUrlTail = authorityEnd >= 0
+        val authority = if (hasUrlTail) candidate.substring(0, authorityEnd) else candidate
+        if (authority.isEmpty()) return false
+
+        val colonIdx = authority.lastIndexOf(':')
+        val hasPort = colonIdx > 0
+        val host = if (hasPort) {
+            val portStr = authority.substring(colonIdx + 1)
+            val portNum = portStr.toIntOrNull() ?: return false
+            if (portNum !in 1..65535) return false
+            authority.substring(0, colonIdx)
+        } else {
+            authority
+        }
+
+        if (isValidIpv4Host(host)) {
+            return "http://$candidate".toHttpUrlOrNull() != null
+        }
+
+        val labels = host.split('.')
+        if (labels.size < 2 || labels.any { !DOMAIN_LABEL_REGEX.matches(it) }) {
+            return false
+        }
+
+        val tld = labels.last().lowercase(Locale.US)
+        if (tld.length < 2 || !tld.all { it in 'a'..'z' }) {
+            return false
+        }
+
+        if ("https://$candidate".toHttpUrlOrNull() == null) {
+            return false
+        }
+
+        // Explicit www., port, path/query/hash, or 3+ domain labels (e.g. sub.example.com / example.co.id)
+        if (host.startsWith("www.", ignoreCase = true) ||
+            hasPort ||
+            hasUrlTail ||
+            labels.size >= 3
+        ) {
+            return true
+        }
+
+        // Two-label bare candidate ("stem.tld"): verify TLD is recognized and guard honorifics ("dr. strange", "mr. bean")
+        val stem = labels.first().lowercase(Locale.US)
+        if (stem in HONORIFIC_OR_ABBREV_PREFIXES) {
+            return tld in UNAMBIGUOUS_TOP_TLDS
+        }
+
+        return tld in RECOGNIZED_GTLDS || (tld.length == 2 && tld !in NON_CCTLDS_TWO_LETTER)
+    }
+
+    private fun isValidIpv4Host(host: String): Boolean {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.length in 1..3 &&
+                part.all(Char::isDigit) &&
+                (part.length == 1 || !part.startsWith('0')) &&
+                (part.toIntOrNull() ?: -1) in 0..255
         }
     }
 }

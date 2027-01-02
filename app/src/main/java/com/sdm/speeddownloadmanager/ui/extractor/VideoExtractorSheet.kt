@@ -48,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -143,6 +144,7 @@ object VideoExtractorTestTags {
     const val PHOTO_GALLERY_GRID = "extractor_photo_gallery_grid"
     const val PHOTO_DOWNLOAD_SELECTED = "extractor_photo_download_selected"
     const val PHOTO_DOWNLOAD_AUDIO = "extractor_photo_download_audio"
+    const val SUBTITLE_STATUS_BANNER = "extractor_subtitle_status_banner"
     const val ERROR_OPEN_BROWSER_BUTTON = "extractor_error_open_browser"
     const val ERROR_RETRY_BUTTON = "extractor_error_retry"
 }
@@ -1458,12 +1460,84 @@ private fun SingleVideoReadySection(
                         )
                     }
 
-                    phase.subtitleError?.let { subError ->
-                        Text(
-                            text = subError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                    val subError = phase.subtitleError
+                    val savedFileName = phase.savedSubtitleFileName
+                    if (subError != null) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(VideoExtractorTestTags.SUBTITLE_STATUS_BANNER),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.extractor_subtitle_failed_inline,
+                                        subError
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    } else if (savedFileName != null && !phase.isDownloadingSubtitle) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(VideoExtractorTestTags.SUBTITLE_STATUS_BANNER),
+                            shape = RoundedCornerShape(10.dp),
+                            color = SdmTheme.colors.successContainer,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = SdmTheme.colors.success.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SdmTheme.colors.success,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.extractor_subtitle_saved_inline,
+                                        savedFileName
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = SdmTheme.colors.onSuccessContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

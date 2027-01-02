@@ -1604,4 +1604,10 @@
     <string name="clear_browsing_data_confirm">Clear Selected</string>
     <string name="clear_browsing_data_done">Selected browsing data cleared</string>
     <string name="browser_bh_clear_data_action">Clear data…</string>
+
+    <!-- v1.6.0 Polish: Search Engine Logos, Firefox-Style Dropdown & Inline SRT Feedback -->
+    <string name="browser_search_with_header">Search with:</string>
+    <string name="browser_search_settings_action">Search settings</string>
+    <string name="extractor_subtitle_saved_inline">Saved: %1$s</string>
+    <string name="extractor_subtitle_failed_inline">Failed to save: %1$s</string>
 </resources>
