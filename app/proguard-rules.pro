@@ -1,5 +1,5 @@
 # =============================================================================
-# Speed Download Manager - R8 / ProGuard Rules (v1.5.0 Release Audit)
+# Speed Download Manager - R8 / ProGuard Rules (v1.6.0 Release Audit)
 # Combined with AGP src/main/keepRules/rules.keep during release optimization.
 # =============================================================================
 

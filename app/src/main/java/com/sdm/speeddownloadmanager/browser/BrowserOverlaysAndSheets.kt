@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Code
@@ -91,6 +92,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -148,6 +151,7 @@ import androidx.compose.ui.unit.sp
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.local.BookmarkEntity
 import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.readHttpUrlFromClipboard
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
@@ -180,9 +184,12 @@ fun BrowserTopAddressBar(
     blockedAdsCount: Int,
     detectedMediaCount: Int,
     tabCount: Int,
+    searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+    customSearchEngineUrl: String = "",
     isExtractorPlatform: Boolean = false,
     isAtBottom: Boolean = false,
     bottomInsetPadding: Dp = 0.dp,
+    onSelectSearchEngine: (BrowserSearchEngine) -> Unit = {},
     onSwipeTab: (Int) -> Boolean = { false },
     onAddressBarClick: () -> Unit,
     onShieldClick: () -> Unit,
@@ -266,17 +273,17 @@ fun BrowserTopAddressBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Spacious Address Pill: [AdBlock Shield] [Domain / URL] [Reload/Stop]
+                // Slim Chrome/Firefox-style Address Pill (40.dp): [Shield / Engine Picker] [Domain / URL] [Reload/Stop]
                 // Supports horizontal swipe (>= 72.dp) to switch neighbor tabs in the same privacy segment.
                 Surface(
                     onClick = onAddressBarClick,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(40.dp)
                         .graphicsLayer {
                             translationX = (horizontalDragOffsetPx * 0.25f).coerceIn(-28f, 28f)
                         }
@@ -290,7 +297,7 @@ fun BrowserTopAddressBar(
                                 onHorizontalDrag = { change, dragAmount ->
                                     accumulatedDrag += dragAmount
                                     horizontalDragOffsetPx = accumulatedDrag
-                                    if (kotlin.math.abs(accumulatedDrag) > 12f) {
+                                    if (kotlin.math.abs(accumulatedDrag) > 16f) {
                                         change.consume()
                                     }
                                 },
@@ -313,7 +320,7 @@ fun BrowserTopAddressBar(
                                 }
                             )
                         },
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = if (isPrivate) {
                         SdmTheme.colors.warningContainer.copy(alpha = 0.45f)
                     } else {
@@ -333,10 +340,10 @@ fun BrowserTopAddressBar(
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         if (!isNewTabPage) {
-                            // HTTPS / AdBlock Shield Button (44dp+ touch target for Quick Site Shield & Whitelist)
+                            // HTTPS / AdBlock Shield Button (slim 38.dp inside 40.dp pill)
                             IconButton(
                                 onClick = onShieldClick,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     val shieldIcon = when {
@@ -369,26 +376,23 @@ fun BrowserTopAddressBar(
                                 }
                             }
                         } else {
-                            Box(
-                                modifier = Modifier.size(34.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isPrivate) Icons.Rounded.VisibilityOff else Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = if (isPrivate) privateAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            // Firefox-style Quick Search Engine Switcher on New Tab Page
+                            SearchEnginePickerChip(
+                                activeEngine = searchEngine,
+                                customSearchEngineUrl = customSearchEngineUrl,
+                                isPrivate = isPrivate,
+                                onSelectEngine = onSelectSearchEngine,
+                                modifier = Modifier.padding(start = 2.dp)
+                            )
                         }
 
-                        if (isPrivate && !isNewTabPage) {
+                        if (isPrivate) {
                             Icon(
                                 imageVector = Icons.Rounded.VisibilityOff,
                                 contentDescription = stringResource(R.string.browser_private_badge),
                                 modifier = Modifier
                                     .padding(end = 3.dp)
-                                    .size(15.dp),
+                                    .size(14.dp),
                                 tint = privateAccent
                             )
                         }
@@ -414,7 +418,7 @@ fun BrowserTopAddressBar(
                         if (!isNewTabPage) {
                             IconButton(
                                 onClick = onReloadOrStopClick,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -434,13 +438,13 @@ fun BrowserTopAddressBar(
                 }
 
                 if (!isNewTabPage) {
-                    // Dedicated Media & Files Grabber Button (48dp touch target + primary badge + subtle pulse)
+                    // Dedicated Media & Files Grabber Button (aligned 40.dp + primary badge + subtle pulse)
                     val hasDetectedMedia = detectedMediaCount > 0
                     val highlightGrabber = hasDetectedMedia || isExtractorPlatform
                     Surface(
                         onClick = onMediaGrabberClick,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(40.dp)
                             .graphicsLayer {
                                 scaleX = mediaPulseScale.value
                                 scaleY = mediaPulseScale.value
@@ -478,7 +482,7 @@ fun BrowserTopAddressBar(
                                 Icon(
                                     imageVector = Icons.Rounded.CloudDownload,
                                     contentDescription = stringResource(R.string.cd_browser_grabber, detectedMediaCount),
-                                    modifier = Modifier.size(21.dp),
+                                    modifier = Modifier.size(20.dp),
                                     tint = if (highlightGrabber) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -498,12 +502,12 @@ fun BrowserTopAddressBar(
                     )
                     IconButton(
                         onClick = onOpenGridMenu,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = stringResource(R.string.cd_browser_more),
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -532,6 +536,162 @@ fun BrowserTopAddressBar(
 }
 
 @Composable
+private fun searchEngineLabelRes(engine: BrowserSearchEngine): Int = when (engine) {
+    BrowserSearchEngine.GOOGLE -> R.string.settings_search_engine_google
+    BrowserSearchEngine.DUCKDUCKGO -> R.string.settings_search_engine_duckduckgo
+    BrowserSearchEngine.BING -> R.string.settings_search_engine_bing
+    BrowserSearchEngine.BRAVE -> R.string.settings_search_engine_brave
+    BrowserSearchEngine.STARTPAGE -> R.string.settings_search_engine_startpage
+    BrowserSearchEngine.ECOSIA -> R.string.settings_search_engine_ecosia
+    BrowserSearchEngine.CUSTOM -> R.string.settings_search_engine_custom
+}
+
+@Composable
+private fun SearchEngineMonogramBadge(
+    engine: BrowserSearchEngine,
+    isPrivate: Boolean,
+    modifier: Modifier = Modifier,
+    isHighlighted: Boolean = true
+) {
+    val privateAccent = SdmTheme.colors.warning
+    val containerColor = when {
+        isPrivate && isHighlighted -> privateAccent.copy(alpha = 0.22f)
+        isHighlighted -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+    val contentColor = when {
+        isPrivate && isHighlighted -> privateAccent
+        isHighlighted -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val borderColor = when {
+        isPrivate && isHighlighted -> privateAccent.copy(alpha = 0.55f)
+        isHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    }
+    val monogram = BrowserSearchEngineQuickSwitcher.badgeMonogram(engine)
+
+    Surface(
+        modifier = modifier.size(22.dp),
+        shape = CircleShape,
+        color = containerColor,
+        border = BorderStroke(0.8.dp, borderColor)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            if (monogram != null) {
+                Text(
+                    text = monogram,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = if (monogram.length > 1) 9.5.sp else 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    maxLines = 1
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Language,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = contentColor
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact Firefox-style search engine quick switcher chip with MIT-safe monogram badges.
+ */
+@Composable
+fun SearchEnginePickerChip(
+    activeEngine: BrowserSearchEngine,
+    customSearchEngineUrl: String,
+    isPrivate: Boolean,
+    onSelectEngine: (BrowserSearchEngine) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val effectiveEngine = remember(activeEngine, customSearchEngineUrl) {
+        BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(activeEngine, customSearchEngineUrl)
+    }
+    val options = remember(customSearchEngineUrl) {
+        BrowserSearchEngineQuickSwitcher.availableOptions(customSearchEngineUrl)
+    }
+    val currentLabel = stringResource(searchEngineLabelRes(effectiveEngine))
+    val chipDescription = stringResource(R.string.cd_browser_switch_search_engine, currentLabel)
+    val privateAccent = SdmTheme.colors.warning
+
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .height(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .clickable { expanded = true }
+                .semantics { contentDescription = chipDescription }
+                .padding(start = 6.dp, end = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            SearchEngineMonogramBadge(
+                engine = effectiveEngine,
+                isPrivate = isPrivate,
+                isHighlighted = true
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = if (isPrivate) privateAccent else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                val isSelected = option == effectiveEngine
+                DropdownMenuItem(
+                    leadingIcon = {
+                        SearchEngineMonogramBadge(
+                            engine = option,
+                            isPrivate = isPrivate,
+                            isHighlighted = isSelected
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(searchEngineLabelRes(option)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    },
+                    trailingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = if (isPrivate) privateAccent else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectEngine(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TabCounterChip(
     tabCount: Int,
     isPrivate: Boolean,
@@ -546,14 +706,14 @@ private fun TabCounterChip(
     val tabsDescription = stringResource(R.string.cd_browser_tabs, tabCount)
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(40.dp)
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .semantics { contentDescription = tabsDescription },
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(20.dp),
             shape = RoundedCornerShape(6.dp),
             color = containerColor,
             border = BorderStroke(1.6.dp, accentColor)
@@ -564,7 +724,7 @@ private fun TabCounterChip(
                     style = MaterialTheme.typography.labelSmall.tabular(),
                     fontWeight = FontWeight.Bold,
                     color = accentColor,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp
                 )
             }
         }
@@ -582,6 +742,9 @@ fun FocusedAddressOverlay(
     bookmarks: List<BookmarkEntity>,
     history: List<BrowserHistoryEntity>,
     liveSearchSuggestions: List<OmniboxSuggestion> = emptyList(),
+    searchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+    customSearchEngineUrl: String = "",
+    onSelectSearchEngine: (BrowserSearchEngine) -> Unit = {},
     onQueryChanged: (String) -> Unit = {},
     onSubmit: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
@@ -621,6 +784,13 @@ fun FocusedAddressOverlay(
         }
     }
 
+    val effectiveSearchEngine = remember(searchEngine, customSearchEngineUrl) {
+        BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(searchEngine, customSearchEngineUrl)
+    }
+    val activeEngineDisplayName = remember(effectiveSearchEngine) {
+        BrowserSearchEngineQuickSwitcher.presetDisplayName(effectiveSearchEngine)
+    }
+
     val localSuggestions = remember(query, bookmarks, history) {
         OmniboxSuggestionEngine.buildLocalSuggestions(
             query = query,
@@ -652,15 +822,18 @@ fun FocusedAddressOverlay(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Top Input Bar
+            // Top Input Bar (slim 44.dp capsule aligned with top address bar + quick search engine switcher)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                IconButton(onClick = onDismiss) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(42.dp)
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.cd_browser_address_close)
@@ -670,8 +843,8 @@ fun FocusedAddressOverlay(
                 Surface(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
+                        .height(44.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = BorderStroke(
                         width = 1.2.dp,
@@ -681,9 +854,17 @@ fun FocusedAddressOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 16.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(start = 4.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        SearchEnginePickerChip(
+                            activeEngine = effectiveSearchEngine,
+                            customSearchEngineUrl = customSearchEngineUrl,
+                            isPrivate = isPrivate,
+                            onSelectEngine = onSelectSearchEngine
+                        )
+
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -728,7 +909,7 @@ fun FocusedAddressOverlay(
                         if (textFieldValue.text.isNotEmpty()) {
                             IconButton(
                                 onClick = { textFieldValue = TextFieldValue("") },
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
@@ -849,10 +1030,14 @@ fun FocusedAddressOverlay(
                                 )
                             }
                             Text(
-                                text = if (isDirectUrlLike) {
-                                    stringResource(R.string.browser_go_to_url, query)
-                                } else {
-                                    stringResource(R.string.browser_search_google_for, query)
+                                text = when {
+                                    isDirectUrlLike -> stringResource(R.string.browser_go_to_url, query)
+                                    activeEngineDisplayName != null -> stringResource(
+                                        R.string.browser_search_engine_for,
+                                        activeEngineDisplayName,
+                                        query
+                                    )
+                                    else -> stringResource(R.string.browser_search_generic_for, query)
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -1047,7 +1232,7 @@ fun FocusedAddressOverlay(
 }
 
 // =============================================================================
-// 3. Thumb-Friendly Bottom Browser Toolbar (56.dp, 5 Proportional Buttons, 1DM+ Style)
+// 3. Thumb-Friendly Bottom Browser Toolbar (48.dp, 5 Proportional Buttons, 1DM+ Style)
 // =============================================================================
 
 @Composable
@@ -1088,7 +1273,7 @@ fun BrowserBottomToolbar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .height(56.dp)
+                    .height(48.dp)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1114,7 +1299,7 @@ fun BrowserBottomToolbar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.cd_browser_back),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(21.dp),
                         tint = if (canGoBack) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
@@ -1132,7 +1317,7 @@ fun BrowserBottomToolbar(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = stringResource(R.string.cd_browser_forward),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(21.dp),
                         tint = if (canGoForward) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
@@ -1167,7 +1352,7 @@ fun BrowserBottomToolbar(
                         Icon(
                             imageVector = Icons.Rounded.Download,
                             contentDescription = downloadsDescription,
-                            modifier = Modifier.size(23.dp),
+                            modifier = Modifier.size(21.dp),
                             tint = if (activeDownloadsCount > 0) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -1188,7 +1373,7 @@ fun BrowserBottomToolbar(
                     val tabColor = if (isPrivateTab) privateAccent else MaterialTheme.colorScheme.onSurface
                     val tabBg = if (isPrivateTab) SdmTheme.colors.warningContainer else Color.Transparent
                     Surface(
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(21.dp),
                         shape = RoundedCornerShape(6.dp),
                         color = tabBg,
                         border = BorderStroke(1.6.dp, tabColor)
@@ -1199,7 +1384,7 @@ fun BrowserBottomToolbar(
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 fontWeight = FontWeight.Bold,
                                 color = tabColor,
-                                fontSize = 11.sp
+                                fontSize = 10.5.sp
                             )
                         }
                     }
@@ -1214,7 +1399,7 @@ fun BrowserBottomToolbar(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = stringResource(R.string.cd_browser_more),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(21.dp),
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }

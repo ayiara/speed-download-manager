@@ -337,7 +337,9 @@
     <string name="browser_paste_and_go">Paste &amp; Go</string>
     <string name="browser_copy_url">Copy link</string>
     <string name="browser_share_page">Share</string>
-    <string name="browser_search_google_for">Search Google for “%1$s”</string>
+    <string name="browser_search_engine_for">Search %1$s for “%2$s”</string>
+    <string name="browser_search_generic_for">Search for “%1$s”</string>
+    <string name="cd_browser_switch_search_engine">Switch search engine (current: %1$s)</string>
     <string name="browser_go_to_url">Open %1$s</string>
     <string name="browser_suggestions_recent">Bookmarks &amp; recent history</string>
     <string name="browser_url_copied">Link copied to clipboard</string>

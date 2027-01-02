@@ -16,8 +16,8 @@ android {
         applicationId = "com.sdm.speeddownloadmanager"
         minSdk = 29
         targetSdk = 37
-        versionCode = 9
-        versionName = "1.5.0"
+        versionCode = 10
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

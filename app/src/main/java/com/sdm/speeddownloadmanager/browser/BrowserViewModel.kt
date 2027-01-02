@@ -142,6 +142,8 @@ data class BrowserUiState(
     val whitelistedDomains: Set<String> = emptySet(),
     val desktopModeDomains: Set<String> = emptySet(),
     val jsDisabledDomains: Set<String> = emptySet(),
+    val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.GOOGLE,
+    val customSearchEngineUrl: String = "",
     val searchSuggestionsEnabled: Boolean = true,
     val browserToolbarAtBottom: Boolean = false,
     val browserTextZoomPercent: Int = BrowserTextZoomHelper.DEFAULT_PERCENT,
@@ -295,6 +297,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             whitelistedDomains = initialSettings.adBlockerWhitelistedDomains,
             desktopModeDomains = initialSettings.desktopModeDomains,
             jsDisabledDomains = initialSettings.jsDisabledDomains,
+            browserSearchEngine = initialSettings.browserSearchEngine,
+            customSearchEngineUrl = initialSettings.customSearchEngineUrl,
             searchSuggestionsEnabled = initialSettings.searchSuggestionsEnabled,
             browserToolbarAtBottom = initialSettings.browserToolbarAtBottom,
             browserTextZoomPercent = initialSettings.browserTextZoomPercent,
@@ -305,6 +309,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private val historySearchQueryFlow = MutableStateFlow("")
     private var liveSuggestionsJob: Job? = null
+    private var lastOmniboxQuery: String = ""
+    private var lastOmniboxIsPrivate: Boolean = false
 
     // Lock-free snapshots for WebViewClient.shouldInterceptRequest (background IO threads)
     private val adBlockerEnabledRef = AtomicBoolean(initialAdBlockerEnabled)
@@ -386,6 +392,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         whitelistedDomains = loaded.adBlockerWhitelistedDomains,
                         desktopModeDomains = loaded.desktopModeDomains,
                         jsDisabledDomains = loaded.jsDisabledDomains,
+                        browserSearchEngine = loaded.browserSearchEngine,
+                        customSearchEngineUrl = loaded.customSearchEngineUrl,
                         searchSuggestionsEnabled = loaded.searchSuggestionsEnabled,
                         browserToolbarAtBottom = loaded.browserToolbarAtBottom,
                         browserTextZoomPercent = loaded.browserTextZoomPercent,
@@ -463,6 +471,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 .distinctUntilChanged()
                 .collect { pair ->
                     searchEngineRef.set(pair)
+                    _uiState.update { current ->
+                        current.copy(
+                            browserSearchEngine = pair.first,
+                            customSearchEngineUrl = pair.second
+                        )
+                    }
                 }
         }
 
@@ -709,6 +723,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun updateOmniboxQuery(query: String, isPrivate: Boolean) {
         liveSuggestionsJob?.cancel()
         liveSuggestionsJob = null
+        lastOmniboxQuery = query
+        lastOmniboxIsPrivate = isPrivate
 
         val state = _uiState.value
         val (engine, _) = searchEngineRef.get()
@@ -739,9 +755,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun selectSearchEngine(engine: BrowserSearchEngine) {
+        val currentCustomUrl = searchEngineRef.get().second
+        if (
+            engine == BrowserSearchEngine.CUSTOM &&
+            !BrowserSearchEngine.isValidCustomUrl(currentCustomUrl)
+        ) {
+            return
+        }
+        searchEngineRef.set(engine to currentCustomUrl)
+        _uiState.update { current ->
+            current.copy(
+                browserSearchEngine = engine,
+                customSearchEngineUrl = currentCustomUrl
+            )
+        }
+        viewModelScope.launch {
+            app.settingsRepository.setBrowserSearchEngine(engine, currentCustomUrl)
+        }
+        if (lastOmniboxQuery.isNotBlank()) {
+            updateOmniboxQuery(lastOmniboxQuery, lastOmniboxIsPrivate)
+        }
+    }
+
     fun clearLiveSuggestions() {
         liveSuggestionsJob?.cancel()
         liveSuggestionsJob = null
+        lastOmniboxQuery = ""
         if (_uiState.value.liveSearchSuggestions.isNotEmpty()) {
             _uiState.update { it.copy(liveSearchSuggestions = emptyList()) }
         }

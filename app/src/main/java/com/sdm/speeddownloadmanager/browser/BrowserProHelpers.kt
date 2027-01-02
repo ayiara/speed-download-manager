@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.browser
 
+import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
@@ -288,4 +289,78 @@ object BrowserTextZoomHelper {
     fun stepDown(currentPercent: Int): Int = clamp(clamp(currentPercent) - STEP_PERCENT)
 
     fun reset(): Int = DEFAULT_PERCENT
+}
+
+/**
+ * Pure helper for Speed Browser Quick Search Engine Switcher chip and dynamic Omnibox labels.
+ * Uses clean MIT-safe text monograms (zero copyrighted brand icon assets).
+ */
+object BrowserSearchEngineQuickSwitcher {
+
+    private val builtInPresets: List<BrowserSearchEngine> = listOf(
+        BrowserSearchEngine.GOOGLE,
+        BrowserSearchEngine.DUCKDUCKGO,
+        BrowserSearchEngine.BING,
+        BrowserSearchEngine.BRAVE,
+        BrowserSearchEngine.STARTPAGE,
+        BrowserSearchEngine.ECOSIA
+    )
+
+    /**
+     * Returns the ordered list of presets shown in the quick switcher dropdown.
+     * Excludes [BrowserSearchEngine.CUSTOM] unless [customSearchEngineUrl] is valid.
+     */
+    fun availableOptions(customSearchEngineUrl: String): List<BrowserSearchEngine> {
+        return if (BrowserSearchEngine.isValidCustomUrl(customSearchEngineUrl)) {
+            builtInPresets + BrowserSearchEngine.CUSTOM
+        } else {
+            builtInPresets
+        }
+    }
+
+    /**
+     * Returns a compact monogram for built-in presets (`G`, `D`, `B`, `Br`, `S`, `E`),
+     * or `null` for [BrowserSearchEngine.CUSTOM] (which renders a Material `Language` globe icon).
+     */
+    fun badgeMonogram(engine: BrowserSearchEngine): String? = when (engine) {
+        BrowserSearchEngine.GOOGLE -> "G"
+        BrowserSearchEngine.DUCKDUCKGO -> "D"
+        BrowserSearchEngine.BING -> "B"
+        BrowserSearchEngine.BRAVE -> "Br"
+        BrowserSearchEngine.STARTPAGE -> "S"
+        BrowserSearchEngine.ECOSIA -> "E"
+        BrowserSearchEngine.CUSTOM -> null
+    }
+
+    /**
+     * Returns the human-readable engine name for built-in presets, or `null` for
+     * [BrowserSearchEngine.CUSTOM] so Omnibox fallback uses a neutral search label.
+     */
+    fun presetDisplayName(engine: BrowserSearchEngine): String? = when (engine) {
+        BrowserSearchEngine.GOOGLE -> "Google"
+        BrowserSearchEngine.DUCKDUCKGO -> "DuckDuckGo"
+        BrowserSearchEngine.BING -> "Bing"
+        BrowserSearchEngine.BRAVE -> "Brave Search"
+        BrowserSearchEngine.STARTPAGE -> "Startpage"
+        BrowserSearchEngine.ECOSIA -> "Ecosia"
+        BrowserSearchEngine.CUSTOM -> null
+    }
+
+    /**
+     * Resolves the effective active search engine for UI display, falling back safely to
+     * [BrowserSearchEngine.GOOGLE] when [engine] is [BrowserSearchEngine.CUSTOM] without a valid URL.
+     */
+    fun resolveEffectiveEngine(
+        engine: BrowserSearchEngine,
+        customSearchEngineUrl: String
+    ): BrowserSearchEngine {
+        return if (
+            engine == BrowserSearchEngine.CUSTOM &&
+            !BrowserSearchEngine.isValidCustomUrl(customSearchEngineUrl)
+        ) {
+            BrowserSearchEngine.GOOGLE
+        } else {
+            engine
+        }
+    }
 }

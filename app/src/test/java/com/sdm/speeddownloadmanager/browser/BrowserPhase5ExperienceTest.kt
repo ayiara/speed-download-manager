@@ -297,4 +297,80 @@ class BrowserPhase5ExperienceTest {
         )
         assertFalse(noneSelected.hasAnySelection)
     }
+
+    // =========================================================================
+    // 7. Quick Search Engine Switcher: Monograms, Dynamic Labels & Options List
+    // =========================================================================
+
+    @Test
+    fun searchEngineQuickSwitcher_monogramsAndPresetLabelsMatchAllEngines() {
+        assertEquals("G", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.GOOGLE))
+        assertEquals("D", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.DUCKDUCKGO))
+        assertEquals("B", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.BING))
+        assertEquals("Br", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.BRAVE))
+        assertEquals("S", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.STARTPAGE))
+        assertEquals("E", BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.ECOSIA))
+        assertNull(BrowserSearchEngineQuickSwitcher.badgeMonogram(BrowserSearchEngine.CUSTOM))
+
+        assertEquals("Google", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.GOOGLE))
+        assertEquals("DuckDuckGo", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.DUCKDUCKGO))
+        assertEquals("Bing", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.BING))
+        assertEquals("Brave Search", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.BRAVE))
+        assertEquals("Startpage", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.STARTPAGE))
+        assertEquals("Ecosia", BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.ECOSIA))
+        assertNull(BrowserSearchEngineQuickSwitcher.presetDisplayName(BrowserSearchEngine.CUSTOM))
+    }
+
+    @Test
+    fun searchEngineQuickSwitcher_hidesCustomWhenUrlMissingOrInvalid_andIncludesWhenValid() {
+        val builtInOnly = listOf(
+            BrowserSearchEngine.GOOGLE,
+            BrowserSearchEngine.DUCKDUCKGO,
+            BrowserSearchEngine.BING,
+            BrowserSearchEngine.BRAVE,
+            BrowserSearchEngine.STARTPAGE,
+            BrowserSearchEngine.ECOSIA
+        )
+
+        // Blank, http-only, missing %s, or private/localhost URLs must hide CUSTOM
+        assertEquals(builtInOnly, BrowserSearchEngineQuickSwitcher.availableOptions(""))
+        assertEquals(builtInOnly, BrowserSearchEngineQuickSwitcher.availableOptions("   "))
+        assertEquals(builtInOnly, BrowserSearchEngineQuickSwitcher.availableOptions("http://kagi.com/search?q=%s"))
+        assertEquals(builtInOnly, BrowserSearchEngineQuickSwitcher.availableOptions("https://kagi.com/search?q=test"))
+        assertEquals(builtInOnly, BrowserSearchEngineQuickSwitcher.availableOptions("https://localhost/search?q=%s"))
+
+        // Valid public https:// URL with %s includes CUSTOM at the end
+        val validCustomUrl = "https://kagi.com/search?q=%s"
+        assertEquals(
+            builtInOnly + BrowserSearchEngine.CUSTOM,
+            BrowserSearchEngineQuickSwitcher.availableOptions(validCustomUrl)
+        )
+
+        // Effective engine safely falls back to GOOGLE if CUSTOM has no valid URL
+        assertEquals(
+            BrowserSearchEngine.GOOGLE,
+            BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(BrowserSearchEngine.CUSTOM, "")
+        )
+        assertEquals(
+            BrowserSearchEngine.GOOGLE,
+            BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(
+                BrowserSearchEngine.CUSTOM,
+                "http://insecure.example.com/?q=%s"
+            )
+        )
+        assertEquals(
+            BrowserSearchEngine.CUSTOM,
+            BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(
+                BrowserSearchEngine.CUSTOM,
+                validCustomUrl
+            )
+        )
+        assertEquals(
+            BrowserSearchEngine.DUCKDUCKGO,
+            BrowserSearchEngineQuickSwitcher.resolveEffectiveEngine(
+                BrowserSearchEngine.DUCKDUCKGO,
+                ""
+            )
+        )
+    }
 }

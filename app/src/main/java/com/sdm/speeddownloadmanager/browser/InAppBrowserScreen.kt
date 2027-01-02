@@ -764,9 +764,12 @@ fun InAppBrowserScreen(
                         blockedAdsCount = activeTab.blockedAdsCount,
                         detectedMediaCount = activeTab.detectedLinks.size,
                         tabCount = uiState.tabs.size,
+                        searchEngine = uiState.browserSearchEngine,
+                        customSearchEngineUrl = uiState.customSearchEngineUrl,
                         isExtractorPlatform = isActiveTabExtractorPlatform,
                         isAtBottom = atBottom,
                         bottomInsetPadding = bottomNavOverlayPadding,
+                        onSelectSearchEngine = viewModel::selectSearchEngine,
                         onSwipeTab = { direction ->
                             captureTabThumbnail(activeTab)
                             viewModel.switchToNeighborTab(direction)
@@ -1346,7 +1349,7 @@ fun InAppBrowserScreen(
                     RenderAddressBar(atBottom = true)
                 }
 
-                // 5. Thumb-Friendly Bottom Browser Toolbar (56.dp, 5 proportional 1DM+-style buttons)
+                // 5. Thumb-Friendly Bottom Browser Toolbar (48.dp, 5 proportional 1DM+-style buttons)
                 AnimatedVisibility(
                     visible = !activeTab.isNewTabPage && fullscreenCustomView == null,
                     enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
@@ -1381,6 +1384,9 @@ fun InAppBrowserScreen(
                     bookmarks = uiState.bookmarks,
                     history = uiState.history,
                     liveSearchSuggestions = uiState.liveSearchSuggestions,
+                    searchEngine = uiState.browserSearchEngine,
+                    customSearchEngineUrl = uiState.customSearchEngineUrl,
+                    onSelectSearchEngine = viewModel::selectSearchEngine,
                     onQueryChanged = { queryText ->
                         viewModel.updateOmniboxQuery(queryText, activeTab.isPrivate)
                     },
