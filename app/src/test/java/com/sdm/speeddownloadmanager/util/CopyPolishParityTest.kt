@@ -166,6 +166,77 @@ class CopyPolishParityTest {
         assertFalse(idStrings["extractor_install_badge"].orEmpty().contains("SHA-256"))
     }
 
+    @Test
+    fun checksumCopyUsesPlainFileIntegrityAndMismatchLanguage() {
+        assertEquals("Verify File Integrity (Optional)", enStrings["dialog_add_checksum_label"])
+        assertEquals("Cek Keaslian File (Opsional)", idStrings["dialog_add_checksum_label"])
+        assertEquals("Verify File Integrity (Optional)", enStrings["checksum_title"])
+        assertEquals("Cek Keaslian File (Opsional)", idStrings["checksum_title"])
+        assertEquals("File Doesn\\'t Match", enStrings["checksum_badge_mismatch"])
+        assertEquals("File Tidak Cocok", idStrings["checksum_badge_mismatch"])
+        assertTrue(
+            enStrings["dialog_add_checksum_helper"].orEmpty().contains("SHA-256") &&
+                enStrings["dialog_add_checksum_helper"].orEmpty().contains("MD5")
+        )
+        assertTrue(
+            idStrings["dialog_add_checksum_helper"].orEmpty().contains("SHA-256") &&
+                idStrings["dialog_add_checksum_helper"].orEmpty().contains("MD5")
+        )
+    }
+
+    @Test
+    fun websiteRulesAvoidPerDomainAndWildcardJargon() {
+        assertEquals("Website Rules", enStrings["settings_hub_domain_rules_title"])
+        assertEquals("Aturan Khusus Situs", idStrings["settings_hub_domain_rules_title"])
+
+        val enHostLabel = enStrings["settings_domain_rules_host_label"].orEmpty()
+        val idHostLabel = idStrings["settings_domain_rules_host_label"].orEmpty()
+        assertFalse("EN host label must avoid 'wildcard'", enHostLabel.contains("wildcard", ignoreCase = true))
+        assertFalse("ID host label must avoid 'wildcard'", idHostLabel.contains("wildcard", ignoreCase = true))
+        assertTrue(enHostLabel.contains("youtube.com") && enHostLabel.contains("*.drive.google.com"))
+        assertTrue(idHostLabel.contains("youtube.com") && idHostLabel.contains("*.drive.google.com"))
+    }
+
+    @Test
+    fun videoDownloaderLoginAvoidsYtDlpAndNetscapeInPrimaryTitles() {
+        assertEquals("Use Speed Browser Login", enStrings["settings_extractor_cookie_sync_title"])
+        assertEquals("Pakai Login dari Speed Browser", idStrings["settings_extractor_cookie_sync_title"])
+        assertEquals("Import Login File (cookies.txt)", enStrings["settings_extractor_cookies_txt_title"])
+        assertEquals("Impor File Login (cookies.txt)", idStrings["settings_extractor_cookies_txt_title"])
+
+        val primaryTitles = listOf(
+            "settings_extractor_cookie_sync_card_title",
+            "settings_extractor_cookie_sync_title",
+            "settings_extractor_cookies_txt_title",
+            "settings_extractor_status_active"
+        )
+        for (key in primaryTitles) {
+            assertFalse("EN $key must not expose yt-dlp/Netscape", enStrings[key].orEmpty().contains("yt-dlp", ignoreCase = true))
+            assertFalse("EN $key must not expose Netscape", enStrings[key].orEmpty().contains("netscape", ignoreCase = true))
+            assertFalse("ID $key must not expose yt-dlp/Netscape", idStrings[key].orEmpty().contains("yt-dlp", ignoreCase = true))
+            assertFalse("ID $key must not expose Netscape", idStrings[key].orEmpty().contains("netscape", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun browserPrivacyAndConnectionsUsePlainExplanations() {
+        assertEquals("Saved open tabs", enStrings["clear_browsing_data_session"])
+        assertEquals("Tab yang sedang terbuka", idStrings["clear_browsing_data_session"])
+        assertFalse(enStrings["clear_browsing_data_session"].orEmpty().contains("Session Restore", ignoreCase = true))
+        assertFalse(idStrings["clear_browsing_data_session"].orEmpty().contains("Session Restore", ignoreCase = true))
+
+        assertTrue(enStrings["settings_doh_desc"].orEmpty().contains("privacy", ignoreCase = true))
+        assertTrue(idStrings["settings_doh_desc"].orEmpty().contains("privasi", ignoreCase = true))
+        assertTrue(enStrings["settings_default_threads_desc"].orEmpty().contains("faster", ignoreCase = true))
+        assertTrue(idStrings["settings_default_threads_desc"].orEmpty().contains("cepat", ignoreCase = true))
+    }
+
+    @Test
+    fun noResidualMarkahInIndonesianStrings() {
+        val offendingKeys = idStrings.filterValues { it.contains("markah", ignoreCase = true) }.keys
+        assertTrue("Expected all ID strings to use 'bookmark' instead of 'markah', found: $offendingKeys", offendingKeys.isEmpty())
+    }
+
     private fun resolveResFile(relativeResPath: String): File {
         val candidates = listOf(
             File("src/main/res/$relativeResPath"),

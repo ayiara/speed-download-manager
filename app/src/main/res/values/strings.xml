@@ -117,7 +117,7 @@
     <string name="dialog_add_filename_auto">Automatic from link or server</string>
     <string name="dialog_add_threads_label">Parallel connections</string>
     <string name="dialog_add_threads_value">%1$d connections</string>
-    <string name="dialog_add_threads_helper">Automatically adjusts if the server limits parallel connections.</string>
+    <string name="dialog_add_threads_helper">More connections usually download faster. Auto-adjusts if the server limits them.</string>
     <string name="error_invalid_url">Enter a valid http:// or https:// link</string>
     <string name="cd_paste_clipboard">Paste from clipboard</string>
     <string name="action_peek_zip">Peek ZIP contents</string>
@@ -242,17 +242,17 @@
     <string name="segment_map_single_part">1 part</string>
 
     <!-- Checksum Verifier -->
-    <string name="checksum_title">Verify file integrity (advanced)</string>
-    <string name="checksum_compute_button">Compute hash</string>
-    <string name="checksum_computing">Computing hashes…</string>
+    <string name="checksum_title">Verify File Integrity (Optional)</string>
+    <string name="checksum_compute_button">Check file code (SHA-256 / MD5)</string>
+    <string name="checksum_computing">Checking file code…</string>
     <string name="checksum_sha256_label">SHA-256</string>
     <string name="checksum_md5_label">MD5</string>
-    <string name="checksum_compare_label">Paste expected hash (optional)</string>
-    <string name="checksum_compare_placeholder">SHA-256 or MD5 hex code</string>
-    <string name="checksum_verified">Match (Verified)</string>
-    <string name="checksum_mismatch">Mismatch</string>
-    <string name="checksum_copied">Hash copied to clipboard</string>
-    <string name="checksum_error">Unable to read file for hashing.</string>
+    <string name="checksum_compare_label">Paste SHA-256 or MD5 code (optional)</string>
+    <string name="checksum_compare_placeholder">Paste SHA-256 or MD5 code to verify file</string>
+    <string name="checksum_verified">File Matches (Verified)</string>
+    <string name="checksum_mismatch">File Doesn\'t Match</string>
+    <string name="checksum_copied">Verification code copied to clipboard</string>
+    <string name="checksum_error">Unable to read file for verification.</string>
 
     <!-- In-App Browser -->
     <string name="browser_new_tab_title">New tab</string>
@@ -445,7 +445,7 @@
     <string name="settings_title">Settings</string>
 
     <string name="settings_default_threads">Default connections</string>
-    <string name="settings_default_threads_desc">4–8 connections provide the best balance of speed and server stability.</string>
+    <string name="settings_default_threads_desc">More connections usually download faster (4–8 works best for most sites).</string>
     <string name="settings_max_concurrent">Simultaneous downloads</string>
     <string name="settings_max_concurrent_desc">Extra tasks stay queued and start automatically as slots free up.</string>
     <string name="settings_speed_limit">Global speed limit</string>
@@ -480,8 +480,8 @@
     <string name="settings_storage_free_value">%1$s free</string>
     <string name="settings_storage_used">Used %1$s of %2$s</string>
     <string name="settings_auto_categorize">Auto-sort into folders</string>
-    <string name="settings_auto_categorize_on">On • Saves into Downloads/SpeedDownloadManager/&lt;Category&gt;</string>
-    <string name="settings_auto_categorize_off">Off • Saves all files directly into Downloads/</string>
+    <string name="settings_auto_categorize_on">On • Saves single downloads into Downloads/SpeedDownloadManager/&lt;Category&gt; (Video, Audio, APKs, etc.)</string>
+    <string name="settings_auto_categorize_off">Off • Saves all files directly into the main Downloads/ folder</string>
     <string name="settings_clean_cache_button">Clear cache &amp; temp files</string>
     <string name="settings_clean_cache_subtitle">Current cache &amp; unused temp files: %1$s</string>
     <string name="settings_cleaning_cache">Cleaning…</string>
@@ -934,7 +934,7 @@
     <string name="settings_download_folder_reset_done">Download folder reset to default (Download/SpeedDownloadManager)</string>
     <string name="settings_download_folder_permission_failed">Could not persist folder permission. Please select a different folder.</string>
     <string name="settings_download_folder_picker_error">Unable to open folder picker on this device.</string>
-    <string name="settings_auto_categorize_custom_on">On • Saves into %1$s/&lt;Category&gt;/</string>
+    <string name="settings_auto_categorize_custom_on">On • Saves single downloads into %1$s/&lt;Category&gt;/ (Video, Audio, APKs, etc.)</string>
     <string name="settings_auto_categorize_custom_off">Off • Saves all files directly into %1$s/</string>
     <string name="settings_saf_fallback_warning">Custom download folder was unavailable. Saved to default Downloads folder instead.</string>
 
@@ -945,7 +945,7 @@
     <string name="settings_backup_restore_button">Restore backup</string>
     <string name="settings_backup_busy">Processing…</string>
     <string name="settings_backup_export_success">Backup exported (%1$d settings, %2$d bookmarks)</string>
-    <string name="settings_backup_export_success_with_rules">Backup exported (%1$d settings, %2$d bookmarks, %3$d domain rules)</string>
+    <string name="settings_backup_export_success_with_rules">Backup exported (%1$d settings, %2$d bookmarks, %3$d website rules)</string>
     <string name="settings_backup_export_failed">Failed to export backup file.</string>
     <string name="settings_backup_read_failed">Unable to read the selected backup file.</string>
     <string name="settings_backup_invalid_format">Invalid or corrupted backup file. No existing data was changed.</string>
@@ -953,13 +953,13 @@
     <string name="settings_backup_picker_error">Unable to open the file picker on this device.</string>
     <string name="settings_backup_restore_dialog_title">Restore backup?</string>
     <string name="settings_backup_restore_dialog_body">This will apply %1$d settings and import up to %2$d bookmarks. Duplicate bookmark links will be skipped safely.</string>
-    <string name="settings_backup_restore_dialog_body_with_rules">This will apply %1$d settings, import up to %2$d bookmarks, and restore %3$d domain rules. Duplicate bookmark links will be skipped safely.</string>
+    <string name="settings_backup_restore_dialog_body_with_rules">This will apply %1$d settings, import up to %2$d bookmarks, and restore %3$d website rules. Duplicate bookmark links will be skipped safely.</string>
     <string name="settings_backup_restore_dialog_meta">Backup date: %1$s</string>
     <string name="settings_backup_restore_confirm">Restore</string>
     <string name="settings_backup_restore_success">Restored %1$d settings and %2$d new bookmarks (%3$d duplicates skipped)</string>
     <string name="settings_backup_restore_success_no_dups">Restored %1$d settings and %2$d bookmarks</string>
-    <string name="settings_backup_restore_success_with_rules">Restored %1$d settings, %2$d new bookmarks (%3$d duplicates skipped), and %4$d domain rules</string>
-    <string name="settings_backup_restore_success_no_dups_with_rules">Restored %1$d settings, %2$d bookmarks, and %3$d domain rules</string>
+    <string name="settings_backup_restore_success_with_rules">Restored %1$d settings, %2$d new bookmarks (%3$d duplicates skipped), and %4$d website rules</string>
+    <string name="settings_backup_restore_success_no_dups_with_rules">Restored %1$d settings, %2$d bookmarks, and %3$d website rules</string>
     <string name="settings_backup_restore_failed">Failed to apply backup.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
@@ -998,7 +998,7 @@
     <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
     <string name="settings_doh_section">Private DNS (DoH)</string>
     <string name="settings_doh_title">Encrypted DNS</string>
-    <string name="settings_doh_desc">Protect privacy and help open ISP-blocked sites in downloads &amp; Speed Browser</string>
+    <string name="settings_doh_desc">Encrypt DNS to protect your privacy &amp; open sites blocked by your network</string>
     <string name="settings_doh_mode_off">Off</string>
     <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
     <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
@@ -1296,7 +1296,7 @@
     <!-- Settings: Video Downloader (yt-dlp) -->
     <string name="settings_hub_extractor_title">Video Downloader</string>
     <string name="settings_extractor_status_not_installed">Not installed</string>
-    <string name="settings_extractor_status_active">Active • yt-dlp %1$s</string>
+    <string name="settings_extractor_status_active">Active • Version %1$s</string>
     <string name="settings_extractor_status_updating">Updating…</string>
     <string name="settings_extractor_card_title">Video Downloader</string>
     <string name="settings_extractor_card_desc">Download HD videos, audio, and playlists from YouTube, TikTok, Instagram, and 1,000+ sites. Official verified plugin (~3 MB).</string>
@@ -1358,11 +1358,11 @@
     <string name="schedule_rule_charging_only">Only while charging</string>
     <string name="schedule_rule_battery_not_low">Pause on low battery</string>
 
-    <string name="settings_auto_organize_section_title">Auto-Organize Files</string>
+    <string name="settings_auto_organize_section_title">Playlist &amp; Advanced Subfolders</string>
     <string name="settings_auto_organize_by_type_title">Organize by file type</string>
-    <string name="settings_auto_organize_by_type_desc">Sort completed files into Videos/, Photos/, Audio/, Documents/, Archives/, and Others/</string>
-    <string name="settings_auto_organize_by_group_title">Group subfolder</string>
-    <string name="settings_auto_organize_by_group_desc">Create a subfolder using the group name for carousels, YouTube playlists, and batch queues</string>
+    <string name="settings_auto_organize_by_type_desc">Overrides Auto-sort above with media folders (Videos/, Photos/, Audio/, Documents/, Archives/, Others/) and combines with group subfolders below</string>
+    <string name="settings_auto_organize_by_group_title">Playlist &amp; batch subfolder</string>
+    <string name="settings_auto_organize_by_group_desc">Create a dedicated subfolder named after each YouTube playlist, photo post, or batch download</string>
     <string name="settings_auto_organize_preview">Example path: %1$s</string>
 
     <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
@@ -1378,35 +1378,38 @@
     <string name="action_restart_from_zero">Restart from 0%</string>
 
     <!-- v1.5.0 Phase 1: Universal Cookie Sync & Per-Domain Download Rules -->
-    <string name="settings_extractor_cookie_sync_card_title">Browser Cookie Sync &amp; cookies.txt</string>
-    <string name="settings_extractor_cookie_sync_title">Sync Speed Browser cookies to yt-dlp</string>
-    <string name="settings_extractor_cookie_sync_desc">Automatically pass Speed Browser login sessions for YouTube, X, Facebook, Reddit, Twitch, Vimeo, and custom domain rules.</string>
-    <string name="settings_extractor_cookies_txt_title">Custom cookies.txt (Netscape format)</string>
-    <string name="settings_extractor_cookies_txt_none">No cookies.txt imported</string>
-    <string name="settings_extractor_cookies_txt_active">%1$d cookies across %2$d domains</string>
+    <string name="settings_extractor_cookie_sync_card_title">Account Login &amp; cookies.txt</string>
+    <string name="settings_extractor_cookie_sync_title">Use Speed Browser Login</string>
+    <string name="settings_extractor_cookie_sync_desc">Automatically use accounts signed in on Speed Browser for private or age-restricted videos.</string>
+    <string name="settings_extractor_cookies_txt_title">Import Login File (cookies.txt)</string>
+    <string name="settings_extractor_cookies_txt_none">Optional, for advanced users • No cookies.txt imported</string>
+    <string name="settings_extractor_cookies_txt_active">Active: %1$d login cookies across %2$d sites</string>
     <string name="settings_extractor_cookies_txt_import">Import cookies.txt</string>
     <string name="settings_extractor_cookies_txt_clear">Clear</string>
-    <string name="msg_cookies_txt_imported">Imported %1$d cookies (%2$d domains)</string>
+    <string name="msg_cookies_txt_imported">Imported %1$d login cookies (%2$d sites)</string>
     <string name="msg_cookies_txt_invalid">Invalid cookies.txt: %1$s</string>
     <string name="msg_cookies_txt_cleared">Imported cookies.txt cleared</string>
 
-    <string name="settings_hub_domain_rules_title">Per-Domain Rules</string>
-    <string name="settings_hub_domain_rules_empty">No host rules configured</string>
+    <string name="settings_hub_domain_rules_title">Website Rules</string>
+    <string name="settings_hub_domain_rules_empty">No website rules yet</string>
     <string name="settings_hub_domain_rules_count">%1$d active rules</string>
-    <string name="settings_domain_rules_empty_title">No per-domain rules yet</string>
-    <string name="settings_domain_rules_empty_desc">Override threads, speed limits, custom headers, subfolders, or Speed Browser cookies automatically for specific hosts (e.g. youtube.com or *.pixeldrain.com).</string>
+    <string name="settings_domain_rules_empty_title">No website rules yet</string>
+    <string name="settings_domain_rules_empty_desc">Set custom connections, speed limits, save folders, or Speed Browser login automatically for specific websites (e.g. youtube.com or *.drive.google.com).</string>
     <string name="settings_domain_rules_add">Add rule</string>
     <string name="settings_domain_rules_edit">Edit rule</string>
-    <string name="settings_domain_rules_host_label">Domain or wildcard</string>
-    <string name="settings_domain_rules_host_hint">e.g. youtube.com or *.mega.nz</string>
-    <string name="settings_domain_rules_threads_label">Threads (0 = default)</string>
-    <string name="settings_domain_rules_speed_label">Speed cap KB/s (0 = default)</string>
+    <string name="settings_domain_rules_host_label">Website address, e.g. youtube.com or *.drive.google.com</string>
+    <string name="settings_domain_rules_host_hint">youtube.com or *.drive.google.com</string>
+    <string name="settings_domain_rules_threads_label">Parallel connections (0 = default)</string>
+    <string name="settings_domain_rules_speed_label">Speed limit in KB/s (0 = unlimited)</string>
     <string name="settings_domain_rules_subdir_label">Custom subfolder (optional)</string>
-    <string name="settings_domain_rules_headers_label">Custom headers (Key: Value per line)</string>
-    <string name="settings_domain_rules_use_cookies">Use Speed Browser cookies</string>
-    <string name="settings_domain_rules_summary_default">Default overrides</string>
+    <string name="settings_domain_rules_headers_label">Custom headers (optional, Key: Value per line)</string>
+    <string name="settings_domain_rules_use_cookies">Use Speed Browser login</string>
+    <string name="settings_domain_rules_summary_default">Default settings</string>
+    <string name="settings_domain_rules_summary_connections">%1$d connections</string>
+    <string name="settings_domain_rules_summary_login">Browser login</string>
+    <string name="settings_domain_rules_summary_headers">%1$d headers</string>
     <string name="msg_domain_rule_saved">Rule saved for %1$s</string>
-    <string name="msg_domain_rule_invalid_host">Enter a valid domain (e.g. example.com or *.example.com)</string>
+    <string name="msg_domain_rule_invalid_host">Enter a valid website address (e.g. youtube.com or *.drive.google.com)</string>
     <string name="msg_domain_rule_deleted">Rule deleted</string>
 
     <!-- v1.5.0 Phase 2: Priority Queue & Scheduled Bandwidth Profile -->
@@ -1417,7 +1420,7 @@
     <string name="task_speed_limit_label">Task speed cap</string>
     <string name="task_speed_limit_inherit">Global limit</string>
     <string name="task_speed_limit_value">%1$d KB/s</string>
-    <string name="settings_scheduled_speed_title">Scheduled Bandwidth Profile</string>
+    <string name="settings_scheduled_speed_title">Scheduled Speed Limit</string>
     <string name="settings_scheduled_speed_desc">Apply an alternate speed limit during selected hours (e.g., daytime cap, full speed at night).</string>
     <string name="settings_scheduled_speed_window">Active window: %1$s – %2$s</string>
     <string name="settings_scheduled_speed_status_active">Scheduled limit active right now (%1$s)</string>
@@ -1467,10 +1470,10 @@
 
     <string name="settings_storage_breakdown_title">Storage Breakdown</string>
     <string name="settings_storage_completed_files">Completed downloads</string>
-    <string name="settings_storage_active_temp">Active partial files (protected)</string>
-    <string name="settings_storage_orphan_temp">Orphaned temp files</string>
+    <string name="settings_storage_active_temp">Active in-progress files (protected)</string>
+    <string name="settings_storage_orphan_temp">Unused leftover temp files</string>
     <string name="settings_storage_browser_cache">Browser cache</string>
-    <string name="settings_storage_extractor_cache">Extractor cache</string>
+    <string name="settings_storage_extractor_cache">Video Downloader cache</string>
 
     <string name="settings_stats_title">Download Statistics</string>
     <string name="settings_stats_total_data">Total downloaded</string>
@@ -1479,8 +1482,8 @@
     <string name="settings_stats_reset">Reset stats</string>
     <string name="msg_stats_reset">Download statistics reset</string>
 
-    <string name="settings_queue_io_title">Download Queue Export / Import</string>
-    <string name="settings_queue_io_desc">Export your download list to JSON or import URLs from a saved queue file (.json or .txt).</string>
+    <string name="settings_queue_io_title">Save or Import Download List</string>
+    <string name="settings_queue_io_desc">Save your download list to a file or import links from a saved list.</string>
     <string name="settings_queue_export_button">Export queue</string>
     <string name="settings_queue_import_button">Import queue</string>
     <string name="msg_queue_exported">Exported %1$d downloads</string>
@@ -1517,17 +1520,17 @@
     <string name="media_preview_zip_error_storage_full">Not enough storage space to extract this archive.</string>
     <string name="media_preview_zip_error_generic">Failed to extract this ZIP archive.</string>
 
-    <string name="dialog_add_checksum_label">Expected Checksum (SHA-256 / MD5)</string>
-    <string name="dialog_add_checksum_placeholder">Paste SHA-256, MD5, sha256:…, or SHA256SUMS line</string>
-    <string name="dialog_add_checksum_helper">Optional — auto-verifies file integrity after download</string>
-    <string name="dialog_add_checksum_detected">%1$s detected — will auto-verify after download</string>
-    <string name="dialog_add_checksum_invalid">Enter a valid 32-char MD5 or 64-char SHA-256 hash</string>
+    <string name="dialog_add_checksum_label">Verify File Integrity (Optional)</string>
+    <string name="dialog_add_checksum_placeholder">SHA-256 or MD5 code</string>
+    <string name="dialog_add_checksum_helper">Paste a SHA-256 or MD5 code to make sure the file is authentic &amp; undamaged</string>
+    <string name="dialog_add_checksum_detected">%1$s code detected — will verify automatically after download</string>
+    <string name="dialog_add_checksum_invalid">Enter a valid MD5 (32 chars) or SHA-256 (64 chars) code</string>
     <string name="checksum_badge_verified">Verified</string>
-    <string name="checksum_badge_mismatch">Checksum Mismatch</string>
+    <string name="checksum_badge_mismatch">File Doesn\'t Match</string>
     <string name="checksum_badge_verifying">Verifying…</string>
     <string name="checksum_badge_pending">Auto-verify</string>
     <string name="checksum_badge_error">Verify Error</string>
-    <string name="checksum_expected_label">Expected checksum</string>
+    <string name="checksum_expected_label">Expected verification code</string>
 
     <!-- v1.6.0 Phase 3: Speed Browser Pro -->
     <string name="browser_tab_closed_undo_msg">Tab closed</string>
@@ -1597,10 +1600,10 @@
     <string name="clear_browsing_data_cache_desc">Cached web files and images</string>
     <string name="clear_browsing_data_cookies">Cookies &amp; site data</string>
     <string name="clear_browsing_data_cookies_desc">Signs you out of most websites</string>
-    <string name="clear_browsing_data_session">Saved open tabs (Session Restore)</string>
-    <string name="clear_browsing_data_session_desc">Clears saved tabs restored on next launch</string>
+    <string name="clear_browsing_data_session">Saved open tabs</string>
+    <string name="clear_browsing_data_session_desc">Clears the list of tabs that reopen automatically when the app starts</string>
     <string name="clear_browsing_data_site_settings">Per-site settings (Desktop Mode &amp; JavaScript)</string>
-    <string name="clear_browsing_data_site_settings_desc">Resets saved Desktop Mode and JavaScript rules per domain</string>
+    <string name="clear_browsing_data_site_settings_desc">Resets saved Desktop Mode and JavaScript preferences per website</string>
     <string name="clear_browsing_data_confirm">Clear Selected</string>
     <string name="clear_browsing_data_done">Selected browsing data cleared</string>
     <string name="browser_bh_clear_data_action">Clear data…</string>

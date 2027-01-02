@@ -117,7 +117,7 @@
     <string name="dialog_add_filename_auto">Otomatis dari tautan atau server</string>
     <string name="dialog_add_threads_label">Koneksi paralel</string>
     <string name="dialog_add_threads_value">%1$d koneksi</string>
-    <string name="dialog_add_threads_helper">Otomatis menyesuaikan jika server membatasi koneksi paralel.</string>
+    <string name="dialog_add_threads_helper">Makin banyak koneksi, unduhan biasanya makin cepat. Otomatis menyesuaikan bila dibatasi server.</string>
     <string name="error_invalid_url">Masukkan tautan http:// atau https:// yang valid</string>
     <string name="cd_paste_clipboard">Tempel dari papan klip</string>
     <string name="action_peek_zip">Intip isi ZIP</string>
@@ -242,17 +242,17 @@
     <string name="segment_map_single_part">1 bagian</string>
 
     <!-- Checksum Verifier -->
-    <string name="checksum_title">Cek keaslian file (lanjutan)</string>
-    <string name="checksum_compute_button">Hitung hash</string>
-    <string name="checksum_computing">Menghitung hash…</string>
+    <string name="checksum_title">Cek Keaslian File (Opsional)</string>
+    <string name="checksum_compute_button">Cek kode file (SHA-256 / MD5)</string>
+    <string name="checksum_computing">Memeriksa kode file…</string>
     <string name="checksum_sha256_label">SHA-256</string>
     <string name="checksum_md5_label">MD5</string>
-    <string name="checksum_compare_label">Tempel hash pembanding (opsional)</string>
-    <string name="checksum_compare_placeholder">Kode hex SHA-256 atau MD5</string>
-    <string name="checksum_verified">Cocok</string>
-    <string name="checksum_mismatch">Tidak cocok</string>
-    <string name="checksum_copied">Hash disalin ke papan klip</string>
-    <string name="checksum_error">Gagal membaca file untuk menghitung hash.</string>
+    <string name="checksum_compare_label">Tempel kode SHA-256 atau MD5 (opsional)</string>
+    <string name="checksum_compare_placeholder">Tempel kode SHA-256 atau MD5 untuk cek keaslian</string>
+    <string name="checksum_verified">File Cocok (Terverifikasi)</string>
+    <string name="checksum_mismatch">File Tidak Cocok</string>
+    <string name="checksum_copied">Kode verifikasi disalin ke papan klip</string>
+    <string name="checksum_error">Gagal membaca file untuk cek keaslian.</string>
 
     <!-- In-App Browser -->
     <string name="browser_new_tab_title">Tab baru</string>
@@ -445,7 +445,7 @@
     <string name="settings_title">Pengaturan</string>
 
     <string name="settings_default_threads">Koneksi paralel default</string>
-    <string name="settings_default_threads_desc">4–8 koneksi memberikan keseimbangan terbaik antara kecepatan dan stabilitas server.</string>
+    <string name="settings_default_threads_desc">Makin banyak koneksi, unduhan biasanya makin cepat (4–8 paling pas untuk kebanyakan situs).</string>
     <string name="settings_max_concurrent">Unduhan bersamaan</string>
     <string name="settings_max_concurrent_desc">Tugas tambahan tetap berada di Antrean dan mulai otomatis saat slot kosong.</string>
     <string name="settings_speed_limit">Batas kecepatan global</string>
@@ -480,8 +480,8 @@
     <string name="settings_storage_free_value">%1$s tersisa</string>
     <string name="settings_storage_used">Terpakai %1$s dari %2$s</string>
     <string name="settings_auto_categorize">Kelompokkan folder otomatis</string>
-    <string name="settings_auto_categorize_on">Aktif • Disimpan ke Downloads/SpeedDownloadManager/&lt;Kategori&gt;</string>
-    <string name="settings_auto_categorize_off">Nonaktif • Semua file disimpan langsung di folder Downloads/</string>
+    <string name="settings_auto_categorize_on">Aktif • Simpan unduhan tunggal ke Downloads/SpeedDownloadManager/&lt;Kategori&gt; (Video, Audio, APK, dll.)</string>
+    <string name="settings_auto_categorize_off">Nonaktif • Semua file disimpan langsung di folder utama Downloads/</string>
     <string name="settings_clean_cache_button">Bersihkan cache &amp; file sementara</string>
     <string name="settings_clean_cache_subtitle">Ukuran cache &amp; file sementara saat ini: %1$s</string>
     <string name="settings_cleaning_cache">Membersihkan…</string>
@@ -925,7 +925,7 @@
     <string name="settings_download_folder_reset_done">Folder unduhan dikembalikan ke default (Download/SpeedDownloadManager)</string>
     <string name="settings_download_folder_permission_failed">Gagal menyimpan izin folder. Silakan pilih folder lain.</string>
     <string name="settings_download_folder_picker_error">Tidak dapat membuka pemilih folder di perangkat ini.</string>
-    <string name="settings_auto_categorize_custom_on">Aktif • Menyimpan ke %1$s/&lt;Kategori&gt;/</string>
+    <string name="settings_auto_categorize_custom_on">Aktif • Simpan unduhan tunggal ke %1$s/&lt;Kategori&gt;/ (Video, Audio, APK, dll.)</string>
     <string name="settings_auto_categorize_custom_off">Nonaktif • Menyimpan semua file langsung ke %1$s/</string>
     <string name="settings_saf_fallback_warning">Folder unduhan kustom tidak tersedia. File disimpan ke folder Downloads default.</string>
 
@@ -936,7 +936,7 @@
     <string name="settings_backup_restore_button">Pulihkan cadangan</string>
     <string name="settings_backup_busy">Memproses…</string>
     <string name="settings_backup_export_success">Cadangan diekspor (%1$d pengaturan, %2$d bookmark)</string>
-    <string name="settings_backup_export_success_with_rules">Cadangan diekspor (%1$d pengaturan, %2$d bookmark, %3$d aturan domain)</string>
+    <string name="settings_backup_export_success_with_rules">Cadangan diekspor (%1$d pengaturan, %2$d bookmark, %3$d aturan situs)</string>
     <string name="settings_backup_export_failed">Gagal mengekspor file cadangan.</string>
     <string name="settings_backup_read_failed">Tidak dapat membaca file cadangan yang dipilih.</string>
     <string name="settings_backup_invalid_format">File cadangan tidak valid atau rusak. Data yang ada tidak diubah.</string>
@@ -944,13 +944,13 @@
     <string name="settings_backup_picker_error">Tidak dapat membuka pemilih file di perangkat ini.</string>
     <string name="settings_backup_restore_dialog_title">Pulihkan cadangan?</string>
     <string name="settings_backup_restore_dialog_body">Tindakan ini akan menerapkan %1$d pengaturan dan mengimpor hingga %2$d bookmark. Tautan bookmark yang duplikat akan dilewati dengan aman.</string>
-    <string name="settings_backup_restore_dialog_body_with_rules">Tindakan ini akan menerapkan %1$d pengaturan, mengimpor hingga %2$d bookmark, dan memulihkan %3$d aturan domain. Tautan bookmark yang duplikat akan dilewati dengan aman.</string>
+    <string name="settings_backup_restore_dialog_body_with_rules">Tindakan ini akan menerapkan %1$d pengaturan, mengimpor hingga %2$d bookmark, dan memulihkan %3$d aturan situs. Tautan bookmark yang duplikat akan dilewati dengan aman.</string>
     <string name="settings_backup_restore_dialog_meta">Tanggal cadangan: %1$s</string>
     <string name="settings_backup_restore_confirm">Pulihkan</string>
     <string name="settings_backup_restore_success">Memulihkan %1$d pengaturan dan %2$d bookmark baru (%3$d duplikat dilewati)</string>
     <string name="settings_backup_restore_success_no_dups">Memulihkan %1$d pengaturan dan %2$d bookmark</string>
-    <string name="settings_backup_restore_success_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark baru (%3$d duplikat dilewati), dan %4$d aturan domain</string>
-    <string name="settings_backup_restore_success_no_dups_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark, dan %3$d aturan domain</string>
+    <string name="settings_backup_restore_success_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark baru (%3$d duplikat dilewati), dan %4$d aturan situs</string>
+    <string name="settings_backup_restore_success_no_dups_with_rules">Memulihkan %1$d pengaturan, %2$d bookmark, dan %3$d aturan situs</string>
     <string name="settings_backup_restore_failed">Gagal menerapkan cadangan.</string>
 
     <!-- v1.1.0 Batch 2: Custom HTTP Headers & Proxy Configuration -->
@@ -989,7 +989,7 @@
     <!-- v1.2.0: Built-in DNS-over-HTTPS (DoH) -->
     <string name="settings_doh_section">DNS Pribadi (DoH)</string>
     <string name="settings_doh_title">DNS terenkripsi</string>
-    <string name="settings_doh_desc">Lindungi privasi dan bantu buka situs yang diblokir operator di unduhan &amp; Speed Browser</string>
+    <string name="settings_doh_desc">Enkripsi DNS untuk jaga privasi &amp; membuka situs yang diblokir jaringan</string>
     <string name="settings_doh_mode_off">Mati</string>
     <string name="settings_doh_mode_cloudflare">Cloudflare (1.1.1.1)</string>
     <string name="settings_doh_mode_google">Google (8.8.8.8)</string>
@@ -1287,7 +1287,7 @@
     <!-- Settings: Video Downloader (yt-dlp) -->
     <string name="settings_hub_extractor_title">Pengunduh Video</string>
     <string name="settings_extractor_status_not_installed">Belum terpasang</string>
-    <string name="settings_extractor_status_active">Aktif • yt-dlp %1$s</string>
+    <string name="settings_extractor_status_active">Aktif • Versi %1$s</string>
     <string name="settings_extractor_status_updating">Memperbarui…</string>
     <string name="settings_extractor_card_title">Pengunduh Video</string>
     <string name="settings_extractor_card_desc">Unduh video HD, audio, dan playlist dari YouTube, TikTok, Instagram, dan 1.000+ situs. Plugin resmi terverifikasi (~3 MB).</string>
@@ -1349,11 +1349,11 @@
     <string name="schedule_rule_charging_only">Hanya saat mengisi daya</string>
     <string name="schedule_rule_battery_not_low">Jeda saat baterai rendah</string>
 
-    <string name="settings_auto_organize_section_title">Atur Folder Otomatis</string>
+    <string name="settings_auto_organize_section_title">Subfolder Playlist &amp; Lanjutan</string>
     <string name="settings_auto_organize_by_type_title">Kelompokkan berdasarkan jenis file</string>
-    <string name="settings_auto_organize_by_type_desc">Simpan file selesai ke Videos/, Photos/, Audio/, Documents/, Archives/, dan Others/</string>
-    <string name="settings_auto_organize_by_group_title">Subfolder grup</string>
-    <string name="settings_auto_organize_by_group_desc">Buat subfolder dari nama grup untuk carousel, playlist YouTube, dan antrean batch</string>
+    <string name="settings_auto_organize_by_type_desc">Menggantikan folder otomatis di atas menjadi folder media (Videos/, Photos/, Audio/, Documents/, Archives/, Others/) dan bisa digabung dengan subfolder grup di bawah</string>
+    <string name="settings_auto_organize_by_group_title">Subfolder playlist &amp; grup unduhan</string>
+    <string name="settings_auto_organize_by_group_desc">Buat subfolder khusus sesuai judul playlist YouTube, postingan foto, atau unduhan massal</string>
     <string name="settings_auto_organize_preview">Contoh lokasi: %1$s</string>
 
     <!-- v1.4.0 Phase 4: Expired Link Refresh Probe & Safe Recovery -->
@@ -1369,35 +1369,38 @@
     <string name="action_restart_from_zero">Mulai ulang dari 0%</string>
 
     <!-- v1.5.0 Phase 1: Universal Cookie Sync & Per-Domain Download Rules -->
-    <string name="settings_extractor_cookie_sync_card_title">Sinkronisasi Cookie Browser &amp; cookies.txt</string>
-    <string name="settings_extractor_cookie_sync_title">Sinkronkan cookie Speed Browser ke yt-dlp</string>
-    <string name="settings_extractor_cookie_sync_desc">Kirim sesi login Speed Browser secara otomatis untuk YouTube, X, Facebook, Reddit, Twitch, Vimeo, dan aturan domain kustom.</string>
-    <string name="settings_extractor_cookies_txt_title">File cookies.txt kustom (format Netscape)</string>
-    <string name="settings_extractor_cookies_txt_none">Belum ada cookies.txt yang diimpor</string>
-    <string name="settings_extractor_cookies_txt_active">%1$d cookie dari %2$d domain</string>
+    <string name="settings_extractor_cookie_sync_card_title">Login Akun &amp; cookies.txt</string>
+    <string name="settings_extractor_cookie_sync_title">Pakai Login dari Speed Browser</string>
+    <string name="settings_extractor_cookie_sync_desc">Otomatis pakai akun yang sudah login di Speed Browser untuk video pribadi atau batas usia.</string>
+    <string name="settings_extractor_cookies_txt_title">Impor File Login (cookies.txt)</string>
+    <string name="settings_extractor_cookies_txt_none">Opsional, untuk pengguna lanjutan • Belum ada cookies.txt diimpor</string>
+    <string name="settings_extractor_cookies_txt_active">Aktif: %1$d data login dari %2$d situs</string>
     <string name="settings_extractor_cookies_txt_import">Impor cookies.txt</string>
     <string name="settings_extractor_cookies_txt_clear">Hapus</string>
-    <string name="msg_cookies_txt_imported">Berhasil mengimpor %1$d cookie (%2$d domain)</string>
+    <string name="msg_cookies_txt_imported">Berhasil mengimpor %1$d data login (%2$d situs)</string>
     <string name="msg_cookies_txt_invalid">cookies.txt tidak valid: %1$s</string>
     <string name="msg_cookies_txt_cleared">cookies.txt terimpor dihapus</string>
 
-    <string name="settings_hub_domain_rules_title">Aturan Per-Domain</string>
-    <string name="settings_hub_domain_rules_empty">Belum ada aturan host</string>
+    <string name="settings_hub_domain_rules_title">Aturan Khusus Situs</string>
+    <string name="settings_hub_domain_rules_empty">Belum ada aturan situs</string>
     <string name="settings_hub_domain_rules_count">%1$d aturan aktif</string>
-    <string name="settings_domain_rules_empty_title">Belum ada aturan per-domain</string>
-    <string name="settings_domain_rules_empty_desc">Atur otomatis jumlah thread, batas kecepatan, header kustom, subfolder, atau cookie Speed Browser untuk host tertentu (mis. youtube.com atau *.pixeldrain.com).</string>
+    <string name="settings_domain_rules_empty_title">Belum ada aturan khusus situs</string>
+    <string name="settings_domain_rules_empty_desc">Atur otomatis jumlah koneksi, batas kecepatan, folder simpan, atau login Speed Browser untuk situs tertentu (mis. youtube.com atau *.drive.google.com).</string>
     <string name="settings_domain_rules_add">Tambah aturan</string>
     <string name="settings_domain_rules_edit">Edit aturan</string>
-    <string name="settings_domain_rules_host_label">Domain atau wildcard</string>
-    <string name="settings_domain_rules_host_hint">mis. youtube.com atau *.mega.nz</string>
-    <string name="settings_domain_rules_threads_label">Thread (0 = default)</string>
-    <string name="settings_domain_rules_speed_label">Batas kecepatan KB/s (0 = default)</string>
+    <string name="settings_domain_rules_host_label">Alamat situs, mis. youtube.com atau *.drive.google.com</string>
+    <string name="settings_domain_rules_host_hint">youtube.com atau *.drive.google.com</string>
+    <string name="settings_domain_rules_threads_label">Koneksi paralel (0 = bawaan)</string>
+    <string name="settings_domain_rules_speed_label">Batas kecepatan dalam KB/s (0 = tanpa batas)</string>
     <string name="settings_domain_rules_subdir_label">Subfolder kustom (opsional)</string>
-    <string name="settings_domain_rules_headers_label">Header kustom (Key: Value per baris)</string>
-    <string name="settings_domain_rules_use_cookies">Gunakan cookie Speed Browser</string>
+    <string name="settings_domain_rules_headers_label">Header kustom (opsional, Key: Value per baris)</string>
+    <string name="settings_domain_rules_use_cookies">Pakai login dari Speed Browser</string>
     <string name="settings_domain_rules_summary_default">Pengaturan bawaan</string>
+    <string name="settings_domain_rules_summary_connections">%1$d koneksi</string>
+    <string name="settings_domain_rules_summary_login">Login browser</string>
+    <string name="settings_domain_rules_summary_headers">%1$d header</string>
     <string name="msg_domain_rule_saved">Aturan disimpan untuk %1$s</string>
-    <string name="msg_domain_rule_invalid_host">Masukkan domain yang valid (mis. example.com atau *.example.com)</string>
+    <string name="msg_domain_rule_invalid_host">Masukkan alamat situs yang valid (mis. youtube.com atau *.drive.google.com)</string>
     <string name="msg_domain_rule_deleted">Aturan dihapus</string>
 
     <!-- v1.5.0 Phase 2: Priority Queue & Scheduled Bandwidth Profile -->
@@ -1408,7 +1411,7 @@
     <string name="task_speed_limit_label">Batas kecepatan tugas</string>
     <string name="task_speed_limit_inherit">Ikuti global</string>
     <string name="task_speed_limit_value">%1$d KB/s</string>
-    <string name="settings_scheduled_speed_title">Profil Bandwidth Terjadwal</string>
+    <string name="settings_scheduled_speed_title">Batas Kecepatan Terjadwal</string>
     <string name="settings_scheduled_speed_desc">Terapkan batas kecepatan alternatif pada jam tertentu (mis. batasi siang hari, kecepatan penuh malam hari).</string>
     <string name="settings_scheduled_speed_window">Jadwal aktif: %1$s – %2$s</string>
     <string name="settings_scheduled_speed_status_active">Batas terjadwal sedang aktif sekarang (%1$s)</string>
@@ -1439,13 +1442,13 @@
     <string name="qs_tile_subtitle_idle">Siaga</string>
 
     <!-- v1.5.0 Phase 4: Bookmark Folders & Smart Clipboard -->
-    <string name="browser_bh_bookmarks_search_hint">Cari markah atau folder…</string>
+    <string name="browser_bh_bookmarks_search_hint">Cari bookmark atau folder…</string>
     <string name="browser_bookmark_folder_all">Semua</string>
     <string name="browser_bookmark_folder_unfiled">Tanpa folder</string>
-    <string name="browser_bookmark_move_folder_title">Pindahkan markah ke folder</string>
+    <string name="browser_bookmark_move_folder_title">Pindahkan bookmark ke folder</string>
     <string name="browser_bookmark_folder_input_label">Nama folder (kosongkan untuk Tanpa folder)</string>
-    <string name="browser_bookmark_folder_updated">Folder markah diperbarui</string>
-    <string name="cd_move_bookmark_folder">Pindahkan markah ke folder</string>
+    <string name="browser_bookmark_folder_updated">Folder bookmark diperbarui</string>
+    <string name="cd_move_bookmark_folder">Pindahkan bookmark ke folder</string>
 
     <!-- v1.5.0 Phase 5: Duplicate Guard, Storage Breakdown, Analytics & Queue Export/Import -->
     <string name="dialog_duplicate_title">Unduhan duplikat terdeteksi</string>
@@ -1458,10 +1461,10 @@
 
     <string name="settings_storage_breakdown_title">Rincian Penyimpanan</string>
     <string name="settings_storage_completed_files">Unduhan selesai</string>
-    <string name="settings_storage_active_temp">File sementara aktif (dilindungi)</string>
-    <string name="settings_storage_orphan_temp">File sementara yatim (orphan)</string>
+    <string name="settings_storage_active_temp">File unduhan sedang berjalan (dilindungi)</string>
+    <string name="settings_storage_orphan_temp">Sisa file sementara tak terpakai</string>
     <string name="settings_storage_browser_cache">Cache browser</string>
-    <string name="settings_storage_extractor_cache">Cache ekstraktor</string>
+    <string name="settings_storage_extractor_cache">Cache Pengunduh Video</string>
 
     <string name="settings_stats_title">Statistik Unduhan</string>
     <string name="settings_stats_total_data">Total diunduh</string>
@@ -1470,8 +1473,8 @@
     <string name="settings_stats_reset">Reset statistik</string>
     <string name="msg_stats_reset">Statistik unduhan direset</string>
 
-    <string name="settings_queue_io_title">Ekspor / Impor Antrean Unduhan</string>
-    <string name="settings_queue_io_desc">Ekspor daftar unduhan ke JSON atau impor tautan dari file antrean tersimpan (.json atau .txt).</string>
+    <string name="settings_queue_io_title">Simpan atau Impor Daftar Unduhan</string>
+    <string name="settings_queue_io_desc">Simpan daftar unduhan ke file atau impor tautan dari daftar yang tersimpan.</string>
     <string name="settings_queue_export_button">Ekspor antrean</string>
     <string name="settings_queue_import_button">Impor antrean</string>
     <string name="msg_queue_exported">%1$d unduhan berhasil diekspor</string>
@@ -1508,17 +1511,17 @@
     <string name="media_preview_zip_error_storage_full">Ruang penyimpanan tidak cukup untuk mengekstrak arsip ini.</string>
     <string name="media_preview_zip_error_generic">Gagal mengekstrak arsip ZIP ini.</string>
 
-    <string name="dialog_add_checksum_label">Expected Checksum (SHA-256 / MD5)</string>
-    <string name="dialog_add_checksum_placeholder">Tempel SHA-256, MD5, sha256:…, atau baris SHA256SUMS</string>
-    <string name="dialog_add_checksum_helper">Opsional — verifikasi otomatis integritas file setelah unduhan selesai</string>
-    <string name="dialog_add_checksum_detected">%1$s terdeteksi — akan diverifikasi otomatis setelah selesai</string>
-    <string name="dialog_add_checksum_invalid">Masukkan hash MD5 (32 karakter) atau SHA-256 (64 karakter) yang valid</string>
+    <string name="dialog_add_checksum_label">Cek Keaslian File (Opsional)</string>
+    <string name="dialog_add_checksum_placeholder">Kode SHA-256 atau MD5</string>
+    <string name="dialog_add_checksum_helper">Tempel kode SHA-256 atau MD5 untuk memastikan file asli &amp; tidak rusak</string>
+    <string name="dialog_add_checksum_detected">Kode %1$s terdeteksi — akan dicek otomatis setelah selesai</string>
+    <string name="dialog_add_checksum_invalid">Masukkan kode MD5 (32 karakter) atau SHA-256 (64 karakter) yang valid</string>
     <string name="checksum_badge_verified">Terverifikasi</string>
-    <string name="checksum_badge_mismatch">Checksum Tidak Cocok</string>
-    <string name="checksum_badge_verifying">Memverifikasi…</string>
-    <string name="checksum_badge_pending">Verifikasi otomatis</string>
-    <string name="checksum_badge_error">Gagal Verifikasi</string>
-    <string name="checksum_expected_label">Checksum yang diharapkan</string>
+    <string name="checksum_badge_mismatch">File Tidak Cocok</string>
+    <string name="checksum_badge_verifying">Memeriksa…</string>
+    <string name="checksum_badge_pending">Cek otomatis</string>
+    <string name="checksum_badge_error">Gagal Cek</string>
+    <string name="checksum_expected_label">Kode keaslian pembanding</string>
 
     <!-- v1.6.0 Phase 3: Speed Browser Pro -->
     <string name="browser_tab_closed_undo_msg">Tab ditutup</string>
@@ -1566,7 +1569,7 @@
     <!-- v1.6.0 Phase 5: Speed Browser Experience Upgrade -->
     <string name="cd_browser_insert_suggestion">Masukkan ke bilah alamat</string>
     <string name="browser_suggestions_search_header">Saran pencarian</string>
-    <string name="browser_suggestions_local_header">Markah &amp; riwayat</string>
+    <string name="browser_suggestions_local_header">Bookmark &amp; riwayat</string>
     <string name="browser_pull_to_refresh_pull">Tarik untuk memuat ulang</string>
     <string name="browser_pull_to_refresh_release">Lepas untuk memuat ulang</string>
     <string name="browser_grid_text_zoom">Zoom Teks</string>
@@ -1588,10 +1591,10 @@
     <string name="clear_browsing_data_cache_desc">File web dan gambar yang tersimpan sementara</string>
     <string name="clear_browsing_data_cookies">Cookie &amp; data situs</string>
     <string name="clear_browsing_data_cookies_desc">Mengeluarkan Anda dari sebagian besar situs web</string>
-    <string name="clear_browsing_data_session">Tab terbuka tersimpan (Session Restore)</string>
-    <string name="clear_browsing_data_session_desc">Menghapus tab tersimpan yang dipulihkan saat dibuka</string>
+    <string name="clear_browsing_data_session">Tab yang sedang terbuka</string>
+    <string name="clear_browsing_data_session_desc">Hapus daftar tab yang terbuka otomatis saat aplikasi dijalankan</string>
     <string name="clear_browsing_data_site_settings">Pengaturan per situs (Mode Desktop &amp; JavaScript)</string>
-    <string name="clear_browsing_data_site_settings_desc">Mengatur ulang aturan Mode Desktop dan JavaScript per domain</string>
+    <string name="clear_browsing_data_site_settings_desc">Atur ulang pilihan Mode Desktop dan JavaScript yang disimpan per situs</string>
     <string name="clear_browsing_data_confirm">Hapus Pilihan</string>
     <string name="clear_browsing_data_done">Data penjelajahan yang dipilih telah dihapus</string>
     <string name="browser_bh_clear_data_action">Hapus data…</string>

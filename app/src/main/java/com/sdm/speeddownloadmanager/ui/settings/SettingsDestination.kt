@@ -84,7 +84,10 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_speed_limit,
         categoryTitleRes = R.string.settings_hub_connections_title,
         destination = SettingsDestination.CONNECTIONS,
-        keywords = listOf("speed", "kecepatan", "limit", "limiter", "batas", "bandwidth", "throttle", "kbps", "mbps", "unlimited")
+        keywords = listOf(
+            "speed", "kecepatan", "limit", "limiter", "batas", "bandwidth", "throttle",
+            "kbps", "mbps", "unlimited", "scheduled", "terjadwal", "jadwal", "profil bandwidth"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.PROXY,
@@ -116,14 +119,22 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_extractor_cookie_sync_title,
         categoryTitleRes = R.string.settings_hub_extractor_title,
         destination = SettingsDestination.MEDIA_EXTRACTOR,
-        keywords = listOf("cookie", "cookies", "cookies.txt", "netscape", "login", "session", "youtube", "age", "sync", "sinkron")
+        keywords = listOf(
+            "cookie", "cookies", "cookies.txt", "netscape", "login", "akun", "account",
+            "masuk", "sign in", "session", "youtube", "age", "batas usia", "private",
+            "pribadi", "sync", "sinkron", "yt-dlp", "speed browser", "impor", "import"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.DOMAIN_RULES,
         titleRes = R.string.settings_hub_domain_rules_title,
         categoryTitleRes = R.string.settings_hub_domain_rules_title,
         destination = SettingsDestination.DOMAIN_RULES,
-        keywords = listOf("domain", "host", "rule", "rules", "aturan", "wildcard", "per-domain", "headers", "threads", "speed")
+        keywords = listOf(
+            "domain", "host", "website", "websites", "site", "situs", "alamat situs",
+            "rule", "rules", "aturan", "aturan khusus situs", "website rules",
+            "wildcard", "per-domain", "headers", "threads", "koneksi", "speed", "kecepatan"
+        )
     ),
 
     // Network & power
@@ -155,7 +166,8 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         destination = SettingsDestination.NETWORK_POWER,
         keywords = listOf(
             "dns", "doh", "https", "cloudflare", "1.1.1.1", "google", "8.8.8.8",
-            "adguard", "quad9", "isp", "block", "blokir", "unblock", "privacy", "privasi", "encrypted",
+            "adguard", "quad9", "isp", "block", "blokir", "unblock", "buka blokir",
+            "privacy", "privasi", "encrypted", "enkripsi", "jaringan",
             "private dns", "dns pribadi", "dns-over-https", "lindungi privasi"
         )
     ),
@@ -261,7 +273,8 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         destination = SettingsDestination.BROWSER_PRIVACY,
         keywords = listOf(
             "clear", "hapus", "browsing data", "data penjelajahan", "history", "riwayat",
-            "cache", "cookies", "cookie", "session", "tabs", "site settings", "browser", "privacy", "privasi"
+            "cache", "cookies", "cookie", "session", "session restore", "saved open tabs",
+            "tab terbuka", "tabs", "site settings", "pengaturan situs", "browser", "privacy", "privasi"
         )
     ),
     SettingsSearchEntry(
@@ -299,21 +312,34 @@ val SETTINGS_SEARCH_INDEX: List<SettingsSearchEntry> = listOf(
         titleRes = R.string.settings_auto_categorize,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
-        keywords = listOf("folder", "folders", "category", "categorize", "kategori", "downloads", "direktori", "otomatis")
+        keywords = listOf(
+            "folder", "folders", "subfolder", "category", "categorize", "kategori",
+            "organize", "auto-sort", "auto-organize", "file type", "jenis file",
+            "playlist", "group", "grup", "downloads", "direktori", "otomatis"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.BACKUP_RESTORE,
         titleRes = R.string.settings_backup_restore_title,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
-        keywords = listOf("backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor", "import", "impor", "json", "bookmark", "bookmarks", "markah", "settings", "pengaturan", ".json", "file json", "simpan", "save")
+        keywords = listOf(
+            "backup", "restore", "cadangkan", "cadangan", "pulihkan", "export", "ekspor",
+            "import", "impor", "json", "txt", "queue", "antrean", "daftar unduhan",
+            "download list", "bookmark", "bookmarks", "markah", "settings", "pengaturan",
+            ".json", "file json", "simpan", "save"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.CLEAR_CACHE,
         titleRes = R.string.settings_clean_cache_button,
         categoryTitleRes = R.string.settings_hub_storage_title,
         destination = SettingsDestination.STORAGE_DATA,
-        keywords = listOf("cache", "temp", "temporary", "sementara", "clear", "clean", "bersihkan", "hapus", "junk", "sampah")
+        keywords = listOf(
+            "cache", "temp", "temporary", "sementara", "orphan", "orphaned", "leftover",
+            "sisa", "clear", "clean", "bersihkan", "hapus", "junk", "sampah",
+            "breakdown", "rincian", "statistics", "statistik"
+        )
     ),
     SettingsSearchEntry(
         key = SettingsHighlightKeys.RESET_DEFAULTS,

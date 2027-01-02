@@ -182,12 +182,18 @@ fun DomainRulesScreen(
 @Composable
 private fun buildRuleSummary(rule: DomainRuleEntity): String {
     val parts = mutableListOf<String>()
-    if (rule.threadCount > 0) parts.add("${rule.threadCount} threads")
+    if (rule.threadCount > 0) {
+        parts.add(stringResource(R.string.settings_domain_rules_summary_connections, rule.threadCount))
+    }
     if (rule.speedLimitKbps > 0) parts.add("${rule.speedLimitKbps} KB/s")
     if (rule.targetSubdir.isNotBlank()) parts.add(rule.targetSubdir)
-    if (rule.useBrowserCookies) parts.add("Cookies")
+    if (rule.useBrowserCookies) {
+        parts.add(stringResource(R.string.settings_domain_rules_summary_login))
+    }
     val headerCount = CustomHeadersParser.parseJson(rule.customHeadersJson).size
-    if (headerCount > 0) parts.add("$headerCount headers")
+    if (headerCount > 0) {
+        parts.add(stringResource(R.string.settings_domain_rules_summary_headers, headerCount))
+    }
     return if (parts.isEmpty()) {
         stringResource(R.string.settings_domain_rules_summary_default)
     } else {
