@@ -1,5 +1,9 @@
 package com.sdm.speeddownloadmanager.browser
 
+import com.sdm.speeddownloadmanager.ui.components.computeVelocityTiltDegrees
+import com.sdm.speeddownloadmanager.ui.components.sdmSwipeTilt
+import androidx.compose.ui.graphics.TransformOrigin
+import com.sdm.speeddownloadmanager.ui.components.SdmOriginMenuContent
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -126,6 +130,7 @@ import com.sdm.speeddownloadmanager.ui.components.SdmMeasuredGlidingPillRow
 import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 internal const val BROWSER_TAB_SWITCHER_OVERLAY_TEST_TAG = "browser_tab_switcher_overlay"
@@ -285,6 +290,7 @@ fun BrowserTabSwitcherOverlay(
                     val cardCornerShape = remember { RoundedCornerShape(16.dp) }
 
                     var draggedTabId by remember { mutableStateOf<String?>(null) }
+    var dragVelocityX by remember { mutableFloatStateOf(0f) }
                     var settlingTabId by remember { mutableStateOf<String?>(null) }
                     var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
                     var draggedItemSize by remember { mutableStateOf(IntSize.Zero) }
@@ -454,6 +460,13 @@ fun BrowserTabSwitcherOverlay(
                     }
 
                     // Smooth edge auto-scroll while dragging near the top or bottom of the grid
+                    LaunchedEffect(dragVelocityX, draggedTabId) {
+                        if (dragVelocityX != 0f) {
+                            delay(90)
+                            dragVelocityX = 0f
+                        }
+                    }
+
                     LaunchedEffect(draggedTabId) {
                         if (draggedTabId == null) return@LaunchedEffect
                         val topEdgeThresholdPx = with(density) { 72.dp.toPx() }
@@ -509,7 +522,7 @@ fun BrowserTabSwitcherOverlay(
                                                 contentPos.y in top..(top + item.size.height)
                                         } ?: return@detectDragGesturesAfterLongPress
 
-                                        // Ignore long-press starting directly on the top-right '×' close button
+                                        // Ignore long-press starting directly on the top-right 'Ã—' close button
                                         val hitLocalX = contentPos.x - hitItem.offset.x.toFloat()
                                         val hitLocalY = contentPos.y - hitItem.offset.y.toFloat()
                                         val isOnCloseButton = hitLocalY <= closeButtonHitSizePx &&
@@ -537,6 +550,9 @@ fun BrowserTabSwitcherOverlay(
                                         change.consume()
                                         draggedCardViewportPos += dragAmount
                                         pointerYInViewport = change.position.y
+                                        val dtMs = (change.uptimeMillis - change.previousUptimeMillis).coerceAtLeast(1L)
+                                        val instantVelocity = dragAmount.x / dtMs * 1000f
+                                        dragVelocityX = dragVelocityX * 0.6f + instantVelocity * 0.4f
                                         checkAndTriggerReorder()
                                     },
                                     onDragEnd = {
@@ -575,6 +591,11 @@ fun BrowserTabSwitcherOverlay(
                                     stiffness = Spring.StiffnessMedium
                                 ),
                                 label = "tabCardDragScale"
+                            )
+                            val dragTilt by animateFloatAsState(
+                                targetValue = if (isDragged) computeVelocityTiltDegrees(dragVelocityX) else 0f,
+                                animationSpec = SdmMotionDefaults.crispSpring(),
+                                label = "tabCardDragTilt"
                             )
                             val dragAlpha by animateFloatAsState(
                                 targetValue = when {
@@ -625,6 +646,7 @@ fun BrowserTabSwitcherOverlay(
                                         translationY = translation.y
                                         scaleX = dragScale
                                         scaleY = dragScale
+                                        rotationZ = dragTilt
                                         alpha = dragAlpha
                                         shape = cardCornerShape
                                         clip = false
@@ -675,24 +697,26 @@ fun BrowserTabSwitcherOverlay(
                                         }
                                     }
                                 ) {
-                                    VisualTabPreviewCard(
-                                        tab = tab,
-                                        isActive = isActive,
-                                        isDragged = isDragged,
-                                        shadowElevation = 0.dp,
-                                        thumbnail = thumbnail,
-                                        favicon = favicon,
-                                        onSelect = {
-                                            if (!isAnyDragActive) {
-                                                onSelectTab(tab.tabId)
+                                    Box(modifier = Modifier.sdmSwipeTilt(swipeState)) {
+                                        VisualTabPreviewCard(
+                                            tab = tab,
+                                            isActive = isActive,
+                                            isDragged = isDragged,
+                                            shadowElevation = 0.dp,
+                                            thumbnail = thumbnail,
+                                            favicon = favicon,
+                                            onSelect = {
+                                                if (!isAnyDragActive) {
+                                                    onSelectTab(tab.tabId)
+                                                }
+                                            },
+                                            onClose = {
+                                                if (!isAnyDragActive) {
+                                                    onCloseTab(tab.tabId)
+                                                }
                                             }
-                                        },
-                                        onClose = {
-                                            if (!isAnyDragActive) {
-                                                onCloseTab(tab.tabId)
-                                            }
-                                        }
-                                    )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1085,7 +1109,7 @@ private fun VisualTabPreviewCard(
         shadowElevation = shadowElevation
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Card Header (40.dp): Favicon + 1-line title + '×' close button
+            // Card Header (40.dp): Favicon + 1-line title + 'Ã—' close button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1386,7 +1410,7 @@ private fun TabSwitcherBottomDock(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Floating Capsule: Search Tabs + Overflow Menu (⋮)
+            // Left Floating Capsule: Search Tabs + Overflow Menu (â‹®)
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1453,76 +1477,78 @@ private fun TabSwitcherBottomDock(
                             expanded = isOverflowMenuExpanded,
                             onDismissRequest = { onOverflowMenuChange(false) }
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (showingPrivateTabs) {
-                                            stringResource(R.string.browser_tabs_new_normal)
-                                        } else {
-                                            stringResource(R.string.browser_tabs_new_private)
-                                        }
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (showingPrivateTabs) {
-                                            Icons.Rounded.Public
-                                        } else {
-                                            Icons.Rounded.VisibilityOff
-                                        },
-                                        contentDescription = null,
-                                        tint = if (showingPrivateTabs) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            privateAccent
-                                        }
-                                    )
-                                },
-                                enabled = canCreateNewTab,
-                                onClick = onCreateTabInOppositeSegment
-                            )
-
-                            if (canReopenClosedTab) {
+                            SdmOriginMenuContent(transformOrigin = TransformOrigin(0f, 1f)) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(text = stringResource(R.string.browser_tabs_reopen_closed))
+                                        Text(
+                                            text = if (showingPrivateTabs) {
+                                                stringResource(R.string.browser_tabs_new_normal)
+                                            } else {
+                                                stringResource(R.string.browser_tabs_new_private)
+                                            }
+                                        )
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Rounded.Restore,
+                                            imageVector = if (showingPrivateTabs) {
+                                                Icons.Rounded.Public
+                                            } else {
+                                                Icons.Rounded.VisibilityOff
+                                            },
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = if (showingPrivateTabs) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                privateAccent
+                                            }
                                         )
                                     },
-                                    onClick = onReopenLastClosedTab
+                                    enabled = canCreateNewTab,
+                                    onClick = onCreateTabInOppositeSegment
+                                )
+
+                                if (canReopenClosedTab) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(text = stringResource(R.string.browser_tabs_reopen_closed))
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Restore,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        },
+                                        onClick = onReopenLastClosedTab
+                                    )
+                                }
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.browser_tabs_close_all_tabs),
+                                            color = if (hasTabsInCurrentSegment) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteSweep,
+                                            contentDescription = null,
+                                            tint = if (hasTabsInCurrentSegment) {
+                                                MaterialTheme.colorScheme.error
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                        )
+                                    },
+                                    enabled = hasTabsInCurrentSegment,
+                                    onClick = onCloseAllInCurrentSegment
                                 )
                             }
-
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.browser_tabs_close_all_tabs),
-                                        color = if (hasTabsInCurrentSegment) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteSweep,
-                                        contentDescription = null,
-                                        tint = if (hasTabsInCurrentSegment) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                },
-                                enabled = hasTabsInCurrentSegment,
-                                onClick = onCloseAllInCurrentSegment
-                            )
                         }
                     }
                 }

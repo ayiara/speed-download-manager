@@ -39,7 +39,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -65,6 +64,7 @@ import com.sdm.speeddownloadmanager.engine.hls.HlsVariant
 import com.sdm.speeddownloadmanager.ui.components.SdmMotionDefaults
 import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonBox
 import com.sdm.speeddownloadmanager.ui.components.SdmSkeletonShimmer
+import com.sdm.speeddownloadmanager.ui.components.SdmSquashSwitch
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlin.math.roundToInt
@@ -814,11 +814,10 @@ private fun SmartTrimCard(
                         )
                     }
                 }
-                Switch(
+                SdmSquashSwitch(
                     checked = enabled,
                     enabled = controlsEnabled,
-                    onCheckedChange = onToggle,
-                    colors = SdmTheme.switchColors()
+                    onCheckedChange = onToggle
                 )
             }
 

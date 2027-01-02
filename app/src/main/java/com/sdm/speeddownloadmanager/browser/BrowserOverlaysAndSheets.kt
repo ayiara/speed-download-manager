@@ -1,5 +1,7 @@
 package com.sdm.speeddownloadmanager.browser
 
+import androidx.compose.ui.graphics.TransformOrigin
+import com.sdm.speeddownloadmanager.ui.components.SdmOriginMenuContent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -108,7 +110,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -157,6 +158,7 @@ import com.sdm.speeddownloadmanager.data.local.BrowserHistoryEntity
 import com.sdm.speeddownloadmanager.data.settings.BrowserSearchEngine
 import com.sdm.speeddownloadmanager.ui.FormatUtils
 import com.sdm.speeddownloadmanager.ui.readHttpUrlFromClipboard
+import com.sdm.speeddownloadmanager.ui.components.SdmSquashSwitch
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 
@@ -394,6 +396,7 @@ fun BrowserTopAddressBar(
                                 isPrivate = isPrivate,
                                 onSelectEngine = onSelectSearchEngine,
                                 onOpenSearchSettings = onOpenSearchSettings,
+                                menuFromBottom = isAtBottom,
                                 modifier = Modifier.padding(start = 2.dp)
                             )
                         }
@@ -606,7 +609,8 @@ fun SearchEnginePickerChip(
     isPrivate: Boolean,
     onSelectEngine: (BrowserSearchEngine) -> Unit,
     modifier: Modifier = Modifier,
-    onOpenSearchSettings: (() -> Unit)? = null
+    onOpenSearchSettings: (() -> Unit)? = null,
+    menuFromBottom: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     val effectiveEngine = remember(activeEngine, customSearchEngineUrl) {
@@ -652,95 +656,97 @@ fun SearchEnginePickerChip(
             border = SdmTheme.cardBorder,
             modifier = Modifier.widthIn(min = 216.dp)
         ) {
-            // Non-clickable Firefox-style header
-            Text(
-                text = stringResource(R.string.browser_search_with_header),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
-            )
+            SdmOriginMenuContent(transformOrigin = if (menuFromBottom) TransformOrigin(0f, 1f) else TransformOrigin(0f, 0f)) {
+                // Non-clickable Firefox-style header
+                Text(
+                    text = stringResource(R.string.browser_search_with_header),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp)
+                )
 
-            options.forEach { option ->
-                val isSelected = option == effectiveEngine
-                DropdownMenuItem(
-                    leadingIcon = {
-                        SearchEngineIcon(
-                            engine = option,
-                            iconSize = 20.dp,
-                            customTint = if (isSelected) {
-                                activeAccent
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                options.forEach { option ->
+                    val isSelected = option == effectiveEngine
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            SearchEngineIcon(
+                                engine = option,
+                                iconSize = 20.dp,
+                                customTint = if (isSelected) {
+                                    activeAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = stringResource(searchEngineLabelRes(option)),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) {
+                                    activeAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                }
+                            )
+                        },
+                        trailingIcon = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = activeAccent
+                                )
                             }
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(searchEngineLabelRes(option)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) {
-                                activeAccent
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            }
-                        )
-                    },
-                    trailingIcon = if (isSelected) {
-                        {
+                        } else {
+                            null
+                        },
+                        modifier = if (isSelected) {
+                            Modifier.background(
+                                (if (isPrivate) SdmTheme.colors.privateContainer else MaterialTheme.colorScheme.primaryContainer)
+                                    .copy(alpha = if (isPrivate) 0.45f else 0.30f)
+                            )
+                        } else {
+                            Modifier
+                        },
+                        onClick = {
+                            expanded = false
+                            onSelectEngine(option)
+                        }
+                    )
+                }
+
+                if (onOpenSearchSettings != null) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        thickness = 0.8.dp,
+                        color = SdmTheme.dividerColor
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = Icons.Rounded.Settings,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
-                                tint = activeAccent
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        },
+                        text = {
+                            Text(
+                                text = stringResource(R.string.browser_search_settings_action),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            expanded = false
+                            onOpenSearchSettings()
                         }
-                    } else {
-                        null
-                    },
-                    modifier = if (isSelected) {
-                        Modifier.background(
-                            (if (isPrivate) SdmTheme.colors.privateContainer else MaterialTheme.colorScheme.primaryContainer)
-                                .copy(alpha = if (isPrivate) 0.45f else 0.30f)
-                        )
-                    } else {
-                        Modifier
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelectEngine(option)
-                    }
-                )
-            }
-
-            if (onOpenSearchSettings != null) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 4.dp),
-                    thickness = 0.8.dp,
-                    color = SdmTheme.dividerColor
-                )
-                DropdownMenuItem(
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    text = {
-                        Text(
-                            text = stringResource(R.string.browser_search_settings_action),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    onClick = {
-                        expanded = false
-                        onOpenSearchSettings()
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -1486,7 +1492,7 @@ fun BrowserBottomToolbar(
                     }
                 }
 
-                // 5. Menu Grid (⋮)
+                // 5. Menu Grid (â‹®)
                 BottomBarIconSlot(
                     enabled = true,
                     onClick = onMenuClick,
@@ -1770,10 +1776,9 @@ fun SiteShieldBottomSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    SdmSquashSwitch(
                         checked = isAdBlockerEnabled,
-                        onCheckedChange = { onToggleAdBlocker() },
-                        colors = SdmTheme.switchColors()
+                        onCheckedChange = { onToggleAdBlocker() }
                     )
                 }
             }
@@ -1825,10 +1830,9 @@ fun SiteShieldBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        SdmSquashSwitch(
                             checked = isCurrentSiteWhitelisted,
-                            onCheckedChange = { onToggleWhitelist() },
-                            colors = SdmTheme.switchColors()
+                            onCheckedChange = { onToggleWhitelist() }
                         )
                     }
                 }
@@ -1875,10 +1879,9 @@ fun SiteShieldBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        SdmSquashSwitch(
                             checked = isCurrentSiteDesktopModePinned,
-                            onCheckedChange = onToggleSiteDesktopMode,
-                            colors = SdmTheme.switchColors()
+                            onCheckedChange = onToggleSiteDesktopMode
                         )
                     }
                 }
@@ -1925,10 +1928,9 @@ fun SiteShieldBottomSheet(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        SdmSquashSwitch(
                             checked = isCurrentSiteJsEnabled,
-                            onCheckedChange = onToggleSiteJavaScript,
-                            colors = SdmTheme.switchColors()
+                            onCheckedChange = onToggleSiteJavaScript
                         )
                     }
                 }
@@ -2369,7 +2371,7 @@ fun BrowserGridMenuBottomSheet(
                     )
                 }
 
-                // Compact Text Zoom Row (- · 100% · +), tap percentage to reset to 100%
+                // Compact Text Zoom Row (- Â· 100% Â· +), tap percentage to reset to 100%
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),

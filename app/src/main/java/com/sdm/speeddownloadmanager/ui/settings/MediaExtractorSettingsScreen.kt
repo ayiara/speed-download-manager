@@ -34,7 +34,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +57,7 @@ import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
 import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
 import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
+import com.sdm.speeddownloadmanager.ui.components.SdmSquashSwitch
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.delay
@@ -169,7 +169,7 @@ fun MediaExtractorSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Switch(
+                            SdmSquashSwitch(
                                 checked = uiState.settings.universalBrowserCookieSync,
                                 onCheckedChange = onUniversalCookieSyncChange
                             )

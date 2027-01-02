@@ -191,4 +191,50 @@ class SdmMotionComponentsTest {
             resolveMorphDisplayLabel(SdmMorphActionState.Success(label = null), idleLabel = null)
         )
     }
+
+    @Test
+    fun toggleSquashFactor_peaksAtMidAndClampsOutsideRange() {
+        assertEquals(0f, computeToggleSquashFactor(0f), 0.0001f)
+        assertEquals(0f, computeToggleSquashFactor(1f), 0.0001f)
+        assertEquals(1f, computeToggleSquashFactor(0.5f), 0.0001f)
+        assertTrue(computeToggleSquashFactor(0.25f) in 0.1f..0.99f)
+        assertEquals(0f, computeToggleSquashFactor(-0.4f), 0.0001f)
+        assertEquals(0f, computeToggleSquashFactor(1.6f), 0.0001f)
+        assertEquals(0f, computeToggleSquashFactor(Float.NaN), 0.0001f)
+    }
+
+    @Test
+    fun holdProgress_coversStartMiddleEndAndInvalidDuration() {
+        assertEquals(0f, computeHoldProgress(0L, 850L), 0.0001f)
+        assertEquals(0f, computeHoldProgress(-10L, 850L), 0.0001f)
+        assertEquals(0.5f, computeHoldProgress(425L, 850L), 0.0001f)
+        assertEquals(1f, computeHoldProgress(850L, 850L), 0.0001f)
+        assertEquals(1f, computeHoldProgress(5_000L, 850L), 0.0001f)
+        assertEquals(1f, computeHoldProgress(0L, 0L), 0.0001f)
+        assertEquals(1f, computeHoldProgress(100L, -5L), 0.0001f)
+    }
+
+    @Test
+    fun holdConfirmed_requiresFullProgress() {
+        assertFalse(isHoldConfirmed(0f))
+        assertFalse(isHoldConfirmed(0.999f))
+        assertTrue(isHoldConfirmed(1f))
+        assertTrue(isHoldConfirmed(1.2f))
+        assertEquals(850L, HOLD_TO_CONFIRM_DURATION_MS)
+    }
+
+    @Test
+    fun velocityTilt_hasDeadzoneSymmetryAndStrictClamp() {
+        assertEquals(0f, computeVelocityTiltDegrees(0f), 0f)
+        assertEquals(0f, computeVelocityTiltDegrees(30f), 0f)
+        assertEquals(0f, computeVelocityTiltDegrees(-30f), 0f)
+        val positive = computeVelocityTiltDegrees(800f)
+        val negative = computeVelocityTiltDegrees(-800f)
+        assertTrue(positive > 0f)
+        assertEquals(-positive, negative, 0.0001f)
+        assertEquals(2.8f, computeVelocityTiltDegrees(100_000f), 0.0001f)
+        assertEquals(-2.8f, computeVelocityTiltDegrees(-100_000f), 0.0001f)
+        assertEquals(1.8f, computeVelocityTiltDegrees(100_000f, 1.8f), 0.0001f)
+        assertEquals(0f, computeVelocityTiltDegrees(Float.NaN), 0f)
+    }
 }

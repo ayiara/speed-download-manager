@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -66,6 +65,7 @@ import com.sdm.speeddownloadmanager.ui.SettingsUiState
 import com.sdm.speeddownloadmanager.ui.components.SdmMorphActionButton
 import com.sdm.speeddownloadmanager.ui.components.SdmMorphButtonStyle
 import com.sdm.speeddownloadmanager.ui.components.rememberTransientMorphState
+import com.sdm.speeddownloadmanager.ui.components.SdmSquashSwitch
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import kotlinx.coroutines.delay
@@ -612,10 +612,9 @@ private fun SubscriptionRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Switch(
+            SdmSquashSwitch(
                 checked = subscription.enabled,
-                onCheckedChange = onToggleEnabled,
-                colors = SdmTheme.switchColors()
+                onCheckedChange = onToggleEnabled
             )
         }
 
@@ -902,10 +901,9 @@ private fun AdBlockFilterListsCard(
 
                 Spacer(modifier = Modifier.width(4.dp))
 
-                Switch(
+                SdmSquashSwitch(
                     checked = isEnabled,
-                    onCheckedChange = { checked -> onToggleList(preset.id, checked) },
-                    colors = SdmTheme.switchColors()
+                    onCheckedChange = { checked -> onToggleList(preset.id, checked) }
                 )
             }
         }

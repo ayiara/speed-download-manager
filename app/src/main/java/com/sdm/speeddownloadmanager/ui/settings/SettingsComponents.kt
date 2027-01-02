@@ -35,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +52,7 @@ import androidx.core.net.toUri
 import com.sdm.speeddownloadmanager.R
 import com.sdm.speeddownloadmanager.data.settings.AppLanguage
 import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
+import com.sdm.speeddownloadmanager.ui.components.SdmSquashSwitch
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import com.sdm.speeddownloadmanager.ui.theme.tabular
 import java.util.Locale
@@ -369,11 +369,10 @@ fun SettingSwitchRow(
 
         Spacer(modifier = Modifier.width(4.dp))
 
-        Switch(
+        SdmSquashSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            colors = SdmTheme.switchColors()
+            enabled = enabled
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.browser
 
+import com.sdm.speeddownloadmanager.ui.components.SdmHoldToConfirmButton
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -209,16 +210,11 @@ fun ClearBrowsingDataDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onConfirm(options) },
-                enabled = options.hasAnySelection,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                )
-            ) {
-                Text(stringResource(R.string.clear_browsing_data_confirm))
-            }
+            SdmHoldToConfirmButton(
+                text = stringResource(R.string.hold_to_clear),
+                onConfirmed = { onConfirm(options) },
+                enabled = options.hasAnySelection
+            )
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {

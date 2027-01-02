@@ -1613,4 +1613,7 @@
     <string name="browser_search_settings_action">Search settings</string>
     <string name="extractor_subtitle_saved_inline">Saved: %1$s</string>
     <string name="extractor_subtitle_failed_inline">Failed to save: %1$s</string>
+    <string name="hold_to_reset">Hold to reset</string>
+    <string name="hold_to_clear">Hold to clear</string>
+    <string name="hold_to_delete">Hold to delete</string>
 </resources>

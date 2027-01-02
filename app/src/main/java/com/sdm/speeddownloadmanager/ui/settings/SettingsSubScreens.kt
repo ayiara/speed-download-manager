@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui.settings
 
+import com.sdm.speeddownloadmanager.ui.components.SdmHoldToConfirmButton
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -2775,18 +2776,13 @@ fun StorageDataSettingsScreen(
                 )
             },
             confirmButton = {
-                Button(
-                    onClick = {
+                SdmHoldToConfirmButton(
+                    text = stringResource(R.string.hold_to_reset),
+                    onConfirmed = {
                         showResetDialog = false
                         onResetDefaults()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    )
-                ) {
-                    Text(stringResource(R.string.action_reset))
-                }
+                    }
+                )
             },
             dismissButton = {
                 TextButton(onClick = { showResetDialog = false }) {

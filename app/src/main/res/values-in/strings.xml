@@ -1604,4 +1604,7 @@
     <string name="browser_search_settings_action">Setelan pencarian</string>
     <string name="extractor_subtitle_saved_inline">Tersimpan: %1$s</string>
     <string name="extractor_subtitle_failed_inline">Gagal menyimpan: %1$s</string>
+    <string name="hold_to_reset">Tahan untuk atur ulang</string>
+    <string name="hold_to_clear">Tahan untuk bersihkan</string>
+    <string name="hold_to_delete">Tahan untuk hapus</string>
 </resources>

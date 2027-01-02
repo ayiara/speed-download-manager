@@ -1,5 +1,8 @@
 package com.sdm.speeddownloadmanager.ui
 
+import com.sdm.speeddownloadmanager.ui.components.sdmSwipeTilt
+import com.sdm.speeddownloadmanager.ui.components.SdmHoldToConfirmButton
+import com.sdm.speeddownloadmanager.ui.components.SdmOriginMenuContent
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
@@ -690,25 +693,27 @@ fun DownloadListScreen(
                                     expanded = showSortMenu,
                                     onDismissRequest = { showSortMenu = false }
                                 ) {
-                                    DownloadSortOrder.entries.forEach { order ->
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(order.labelRes)) },
-                                            trailingIcon = if (uiState.sortOrder == order) {
-                                                {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Check,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary
-                                                    )
+                                    SdmOriginMenuContent(transformOrigin = TransformOrigin(1f, 0f)) {
+                                        DownloadSortOrder.entries.forEach { order ->
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(order.labelRes)) },
+                                                trailingIcon = if (uiState.sortOrder == order) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Check,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary
+                                                        )
+                                                    }
+                                                } else {
+                                                    null
+                                                },
+                                                onClick = {
+                                                    showSortMenu = false
+                                                    onSelectSortOrder(order)
                                                 }
-                                            } else {
-                                                null
-                                            },
-                                            onClick = {
-                                                showSortMenu = false
-                                                onSelectSortOrder(order)
-                                            }
-                                        )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -724,82 +729,84 @@ fun DownloadListScreen(
                                     expanded = showOverflowMenu,
                                     onDismissRequest = { showOverflowMenu = false }
                                 ) {
-                                    val hasStartableTasks = uiState.hasStartableTasks ||
-                                        uiState.items.any {
-                                            it.status == DownloadStatus.PAUSED ||
-                                                it.status == DownloadStatus.QUEUED ||
-                                                it.status == DownloadStatus.FAILED
-                                        }
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_start_all)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlayArrow,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        enabled = hasStartableTasks,
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onStartAllClick()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_pause_all)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Pause,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        enabled = uiState.activeCount > 0,
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onPauseAllClick()
-                                        }
-                                    )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.batch_sheet_title)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenBatchDialog()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_schedule_downloads)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Schedule,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            onOpenScheduleDialog()
-                                        }
-                                    )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.menu_clear_completed)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.DeleteSweep,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        enabled = uiState.completedCount > 0,
-                                        onClick = {
-                                            showOverflowMenu = false
-                                            showClearCompletedDialog = true
-                                        }
-                                    )
+                                    SdmOriginMenuContent(transformOrigin = TransformOrigin(1f, 0f)) {
+                                        val hasStartableTasks = uiState.hasStartableTasks ||
+                                            uiState.items.any {
+                                                it.status == DownloadStatus.PAUSED ||
+                                                    it.status == DownloadStatus.QUEUED ||
+                                                    it.status == DownloadStatus.FAILED
+                                            }
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.menu_start_all)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            enabled = hasStartableTasks,
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onStartAllClick()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.menu_pause_all)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Pause,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            enabled = uiState.activeCount > 0,
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onPauseAllClick()
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.batch_sheet_title)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenBatchDialog()
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.menu_schedule_downloads)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Schedule,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                onOpenScheduleDialog()
+                                            }
+                                        )
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.menu_clear_completed)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteSweep,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            enabled = uiState.completedCount > 0,
+                                            onClick = {
+                                                showOverflowMenu = false
+                                                showClearCompletedDialog = true
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         },
@@ -1326,18 +1333,26 @@ fun DownloadListScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        val removeStorageFiles = deleteFilesFromStorage && hasDeletableStorageFiles
-                        showDeleteSelectedDialog = false
-                        onDeleteSelected(removeStorageFiles)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
+                val removeStorageFiles = deleteFilesFromStorage && hasDeletableStorageFiles
+                val confirmDelete = {
+                    showDeleteSelectedDialog = false
+                    onDeleteSelected(removeStorageFiles)
+                }
+                if (removeStorageFiles) {
+                    SdmHoldToConfirmButton(
+                        text = stringResource(R.string.hold_to_delete),
+                        onConfirmed = confirmDelete
                     )
-                ) {
-                    Text(stringResource(R.string.action_delete))
+                } else {
+                    Button(
+                        onClick = confirmDelete,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text(stringResource(R.string.action_delete))
+                    }
                 }
             },
             dismissButton = {
@@ -1769,24 +1784,26 @@ private fun SwipeableDownloadCard(
             }
         }
     ) {
-        DownloadTaskCard(
-            item = item,
-            autoCategorizeFolders = autoCategorizeFolders,
-            isMultiSelectMode = isMultiSelectMode,
-            isSelected = isSelected,
-            isTabActive = isTabActive,
-            onCardClick = onCardClick,
-            onCardLongClick = onCardLongClick,
-            onPauseClick = onPauseClick,
-            onResumeClick = onResumeClick,
-            onRefreshUrlClick = onRefreshUrlClick,
-            onSmartReAuthClick = onSmartReAuthClick,
-            onOpenClick = onOpenClick,
-            onDeleteClick = onDeleteClick,
-            onScheduleClick = onScheduleClick,
-            onCancelScheduleClick = onCancelScheduleClick,
-            onStartScheduledNowClick = onStartScheduledNowClick
-        )
+        Box(modifier = Modifier.sdmSwipeTilt(swipeState)) {
+            DownloadTaskCard(
+                item = item,
+                autoCategorizeFolders = autoCategorizeFolders,
+                isMultiSelectMode = isMultiSelectMode,
+                isSelected = isSelected,
+                isTabActive = isTabActive,
+                onCardClick = onCardClick,
+                onCardLongClick = onCardLongClick,
+                onPauseClick = onPauseClick,
+                onResumeClick = onResumeClick,
+                onRefreshUrlClick = onRefreshUrlClick,
+                onSmartReAuthClick = onSmartReAuthClick,
+                onOpenClick = onOpenClick,
+                onDeleteClick = onDeleteClick,
+                onScheduleClick = onScheduleClick,
+                onCancelScheduleClick = onCancelScheduleClick,
+                onStartScheduledNowClick = onStartScheduledNowClick
+            )
+        }
     }
 }
 
@@ -1939,7 +1956,7 @@ private fun DownloadTaskCard(
                             }
                             DownloadStatus.PAUSED -> {
                                 val pausedText = if (item.totalBytes > 0L || item.totalSegments > 0) {
-                                    "${stringResource(R.string.status_paused)} • ${item.percent}%"
+                                    "${stringResource(R.string.status_paused)} Ã¢â‚¬Â¢ ${item.percent}%"
                                 } else {
                                     stringResource(R.string.status_paused)
                                 }
@@ -2009,10 +2026,10 @@ private fun DownloadTaskCard(
                                 }
                                 val summaryText = buildString {
                                     append(finalSize)
-                                    append(" • ")
+                                    append(" Ã¢â‚¬Â¢ ")
                                     append(folderText)
                                     if (timeText.isNotEmpty()) {
-                                        append(" • ")
+                                        append(" Ã¢â‚¬Â¢ ")
                                         append(timeText)
                                     }
                                 }
@@ -2348,7 +2365,7 @@ private fun DownloadTaskCard(
                             val speedAndEta = if (isConnecting) {
                                 stringResource(R.string.card_connecting)
                             } else {
-                                val etaPart = item.etaSeconds?.let { " • ${FormatUtils.formatEta(it, activeLocale)}" }.orEmpty()
+                                val etaPart = item.etaSeconds?.let { " Ã¢â‚¬Â¢ ${FormatUtils.formatEta(it, activeLocale)}" }.orEmpty()
                                 "${FormatUtils.formatSpeed(item.speedBytesPerSec)}$etaPart"
                             }
                             Text(
@@ -2983,7 +3000,7 @@ private fun buildProgressSummaryText(item: DownloadItemUiModel): String {
             else -> null
         }
         val isPaused = item.status == DownloadStatus.PAUSED
-        // A paused task keeps the last streaming stage label (",Downloading video & audio…") in
+        // A paused task keeps the last streaming stage label (",Downloading video & audioÃ¢â‚¬Â¦") in
         // runtime metrics, so fall back to an explicit paused subtitle instead of showing it.
         val stageText = if (isPaused) {
             stringResource(R.string.paired_stream_paused_tap_to_resume)
@@ -2991,7 +3008,7 @@ private fun buildProgressSummaryText(item: DownloadItemUiModel): String {
             item.statusMessage?.takeIf { it.isNotBlank() }
         }
         when {
-            stageText != null && bytesText != null -> "$stageText • $bytesText"
+            stageText != null && bytesText != null -> "$stageText Ã¢â‚¬Â¢ $bytesText"
             stageText != null -> stageText
             bytesText != null -> bytesText
             else -> stringResource(R.string.paired_stream_downloading_streams)
@@ -3581,7 +3598,7 @@ private fun CollapsibleDownloadGroupCard(
                             }
                         }
 
-                        // Status summary line (e.g. "2/4 completed • 3.2 MB/s")
+                        // Status summary line (e.g. "2/4 completed Ã¢â‚¬Â¢ 3.2 MB/s")
                         val completedLabel = stringResource(
                             R.string.group_status_completed_ratio,
                             group.completedCount,
@@ -3629,7 +3646,7 @@ private fun CollapsibleDownloadGroupCard(
                             }
                             Text(
                                 text = if (extraSummary != null) {
-                                    "$completedLabel • $extraSummary"
+                                    "$completedLabel Ã¢â‚¬Â¢ $extraSummary"
                                 } else {
                                     completedLabel
                                 },
@@ -4146,16 +4163,22 @@ private fun DeleteGroupConfirmDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    onConfirmDelete(deleteFilesFromStorage && group.hasDeletableStorageFiles)
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
+            val removeStorageFiles = deleteFilesFromStorage && group.hasDeletableStorageFiles
+            if (removeStorageFiles) {
+                SdmHoldToConfirmButton(
+                    text = stringResource(R.string.hold_to_delete),
+                    onConfirmed = { onConfirmDelete(true) }
                 )
-            ) {
-                Text(stringResource(R.string.action_delete))
+            } else {
+                Button(
+                    onClick = { onConfirmDelete(false) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(stringResource(R.string.action_delete))
+                }
             }
         },
         dismissButton = {

@@ -89,6 +89,34 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.SwipeToDismissBoxState
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlinx.coroutines.Job
 import com.sdm.speeddownloadmanager.ui.theme.SdmTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -576,7 +604,7 @@ fun TabIndicatorScope.SdmGlidingTabIndicator(
 }
 
 // =============================================================================
-// 2. Morphing Async Action Button (Idle -> Loading -> Success ✓ / Error)
+// 2. Morphing Async Action Button (Idle -> Loading -> Success âœ“ / Error)
 // =============================================================================
 
 @Immutable
@@ -655,7 +683,7 @@ private class MorphOutcomeTracker(
 /**
  * Tracks `isLoading -> finished` transitions without a 1-frame `Idle` flicker:
  * - Never flashes `Success` when a screen opens with persisted completed data.
- * - Immediately morphs from `Loading` into `Success ✓` (or `Error`) on completion,
+ * - Immediately morphs from `Loading` into `Success âœ“` (or `Error`) on completion,
  *   holds for [holdDurationMs], then settles back to `Idle`.
  */
 @Composable
@@ -1027,4 +1055,255 @@ fun SdmSkeletonBox(
                 drawRect(brush = brush)
             }
     )
+}
+
+// =============================================================================
+// 2. Toggle Squash Switch
+// =============================================================================
+
+/** Peaks at `1f` when [progress] is `0.5f`, returns `0f` at `0f`/`1f` and outside `0f..1f`. */
+fun computeToggleSquashFactor(progress: Float): Float {
+    if (progress.isNaN()) return 0f
+    val p = progress.coerceIn(0f, 1f)
+    return sin(PI * p).toFloat().coerceIn(0f, 1f)
+}
+
+private const val SQUASH_SWITCH_MAX_STRETCH = 0.26f
+
+/**
+ * Material-3-equivalent switch whose thumb stretches horizontally (squash & stretch)
+ * while travelling, then lands with a subtle springy bounce.
+ */
+@Composable
+fun SdmSquashSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val scheme = MaterialTheme.colorScheme
+    val ext = SdmTheme.colors
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
+        label = "sdmSquashSwitchProgress"
+    )
+    val colorFraction = progress.coerceIn(0f, 1f)
+    val trackColor = lerp(ext.switchUncheckedTrack, scheme.primary, colorFraction)
+    val borderColor = lerp(ext.switchUncheckedBorder, scheme.primary, colorFraction)
+    val thumbColor = lerp(ext.switchUncheckedThumb, scheme.onPrimary, colorFraction)
+    val alpha = if (enabled) 1f else 0.38f
+    val density = LocalDensity.current
+    val travelPx = with(density) { (50.dp - 30.dp).toPx() }
+    val thumbInsetPx = with(density) { 4.dp.toPx() }
+
+    val toggleModifier = if (onCheckedChange != null) {
+        Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            onValueChange = onCheckedChange
+        )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .then(toggleModifier)
+            .graphicsLayer { this.alpha = alpha },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 50.dp, height = 30.dp)
+                .clip(CircleShape)
+                .background(trackColor)
+                .border(2.dp, borderColor, CircleShape),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((thumbInsetPx - 2.dp.roundToPx() + travelPx * progress).roundToInt(), 0) }
+                    .size(22.dp)
+                    .graphicsLayer {
+                        scaleX = 1f + SQUASH_SWITCH_MAX_STRETCH * computeToggleSquashFactor(progress)
+                    }
+                    .background(thumbColor, CircleShape)
+            )
+        }
+    }
+}
+
+// =============================================================================
+// 3. Hold To Confirm Button
+// =============================================================================
+
+const val HOLD_TO_CONFIRM_DURATION_MS = 850L
+
+fun computeHoldProgress(elapsedMs: Long, holdDurationMs: Long): Float {
+    if (holdDurationMs <= 0L) return 1f
+    if (elapsedMs <= 0L) return 0f
+    return (elapsedMs.toFloat() / holdDurationMs.toFloat()).coerceIn(0f, 1f)
+}
+
+fun isHoldConfirmed(progress: Float): Boolean = progress >= 1f
+
+@Composable
+fun SdmHoldToConfirmButton(
+    text: String,
+    onConfirmed: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    holdDurationMs: Long = HOLD_TO_CONFIRM_DURATION_MS
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(20.dp)
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val currentOnConfirmed by rememberUpdatedState(onConfirmed)
+    val currentHaptics by rememberUpdatedState(haptics)
+    val baseColor = scheme.error.copy(alpha = if (enabled) 0.18f else 0.08f)
+    val fillColor = scheme.error.copy(alpha = if (enabled) 1f else 0.38f)
+    val fillProgress = progress.value
+    val contentColor = if (fillProgress > 0.55f) scheme.onError else scheme.error
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 40.dp)
+            .widthIn(min = 64.dp)
+            .clip(shape)
+            .background(baseColor)
+            .drawBehind {
+                val w = size.width * progress.value
+                if (w > 0f) drawRect(color = fillColor, size = androidx.compose.ui.geometry.Size(w, size.height))
+            }
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                if (!enabled) disabled()
+                onClick(label = text) {
+                    if (enabled) {
+                        currentOnConfirmed()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            .pointerInput(enabled, holdDurationMs) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown()
+                    var confirmed = false
+                    val holdJob: Job = scope.launch {
+                        progress.snapTo(0f)
+                        var startNanos = -1L
+                        while (true) {
+                            val now = withFrameNanos { it }
+                            if (startNanos < 0L) startNanos = now
+                            val elapsedMs = (now - startNanos) / 1_000_000L
+                            val p = computeHoldProgress(elapsedMs, holdDurationMs)
+                            progress.snapTo(p)
+                            if (isHoldConfirmed(p)) {
+                                confirmed = true
+                                currentHaptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                currentOnConfirmed()
+                                break
+                            }
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    holdJob.cancel()
+                    scope.launch {
+                        if (!confirmed) {
+                            progress.animateTo(0f, SdmMotionDefaults.crispSpring())
+                        }
+                    }
+                }
+            }
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor.copy(alpha = if (enabled) 1f else 0.5f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+// =============================================================================
+// 4. Velocity Tilt
+// =============================================================================
+
+private const val VELOCITY_TILT_DEADZONE_PX_PER_SEC = 40f
+private const val VELOCITY_TILT_FULL_SCALE_PX_PER_SEC = 2_500f
+
+/**
+ * Maps a horizontal velocity to a small, symmetric rotation in degrees.
+ * Has a small deadzone and is strictly clamped to `±maxTiltDegrees`.
+ */
+fun computeVelocityTiltDegrees(
+    velocityPxPerSec: Float,
+    maxTiltDegrees: Float = 2.8f
+): Float {
+    if (velocityPxPerSec.isNaN() || maxTiltDegrees <= 0f) return 0f
+    val magnitude = abs(velocityPxPerSec)
+    if (magnitude <= VELOCITY_TILT_DEADZONE_PX_PER_SEC) return 0f
+    val fraction = ((magnitude - VELOCITY_TILT_DEADZONE_PX_PER_SEC) /
+        (VELOCITY_TILT_FULL_SCALE_PX_PER_SEC - VELOCITY_TILT_DEADZONE_PX_PER_SEC)).coerceIn(0f, 1f)
+    val degrees = fraction * maxTiltDegrees
+    return if (velocityPxPerSec < 0f) -degrees else degrees
+}
+
+// =============================================================================
+// 5. Origin Aware Menu
+// =============================================================================
+
+@Composable
+fun SdmOriginMenuContent(
+    transformOrigin: TransformOrigin,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val scale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.90f,
+        animationSpec = SdmMotionDefaults.crispSpring(),
+        label = "sdmOriginMenuScale"
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(durationMillis = 150, easing = LinearEasing),
+        label = "sdmOriginMenuAlpha"
+    )
+    Column(
+        modifier = Modifier.graphicsLayer {
+            this.transformOrigin = transformOrigin
+            scaleX = scale
+            scaleY = scale
+            this.alpha = alpha
+        },
+        content = content
+    )
+}
+
+private const val SWIPE_TILT_MAX_DEGREES = 1.8f
+
+/** Subtle visual-only tilt that follows the swipe-to-dismiss progress and settles back to `0f`. */
+fun Modifier.sdmSwipeTilt(
+    state: SwipeToDismissBoxState,
+    maxDegrees: Float = SWIPE_TILT_MAX_DEGREES
+): Modifier = graphicsLayer {
+    val width = size.width
+    if (width > 0f) {
+        val offset = runCatching { state.requireOffset() }.getOrDefault(0f)
+        val fraction = (offset / width * 4f).coerceIn(-1f, 1f)
+        rotationZ = fraction * maxDegrees
+    }
 }
