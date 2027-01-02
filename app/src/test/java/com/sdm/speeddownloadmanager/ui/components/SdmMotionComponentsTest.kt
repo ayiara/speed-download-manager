@@ -1,5 +1,6 @@
 package com.sdm.speeddownloadmanager.ui.components
 
+import com.sdm.speeddownloadmanager.data.settings.AppThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -236,5 +237,35 @@ class SdmMotionComponentsTest {
         assertEquals(-2.8f, computeVelocityTiltDegrees(-100_000f), 0.0001f)
         assertEquals(1.8f, computeVelocityTiltDegrees(100_000f, 1.8f), 0.0001f)
         assertEquals(0f, computeVelocityTiltDegrees(Float.NaN), 0f)
+    }
+
+    @Test
+    fun themeModeToCelestialStop_mapsModes() {
+        assertEquals(0, themeModeToCelestialStop(AppThemeMode.LIGHT))
+        assertEquals(1, themeModeToCelestialStop(AppThemeMode.SYSTEM))
+        assertEquals(2, themeModeToCelestialStop(AppThemeMode.DARK))
+    }
+
+    @Test
+    fun celestialStopToThemeMode_mapsAndClamps() {
+        assertEquals(AppThemeMode.LIGHT, celestialStopToThemeMode(0))
+        assertEquals(AppThemeMode.SYSTEM, celestialStopToThemeMode(1))
+        assertEquals(AppThemeMode.DARK, celestialStopToThemeMode(2))
+        assertEquals(AppThemeMode.LIGHT, celestialStopToThemeMode(-5))
+        assertEquals(AppThemeMode.DARK, celestialStopToThemeMode(9))
+    }
+
+    @Test
+    fun snapCelestialFractionToStop_snapsToNearest() {
+        assertEquals(0, snapCelestialFractionToStop(0f))
+        assertEquals(0, snapCelestialFractionToStop(0.24f))
+        assertEquals(1, snapCelestialFractionToStop(0.26f))
+        assertEquals(1, snapCelestialFractionToStop(0.5f))
+        assertEquals(1, snapCelestialFractionToStop(0.74f))
+        assertEquals(2, snapCelestialFractionToStop(0.76f))
+        assertEquals(2, snapCelestialFractionToStop(1f))
+        assertEquals(0, snapCelestialFractionToStop(-0.4f))
+        assertEquals(2, snapCelestialFractionToStop(3f))
+        assertEquals(1, snapCelestialFractionToStop(Float.NaN))
     }
 }

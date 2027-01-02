@@ -1395,30 +1395,11 @@ fun AppearanceLanguageSettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
 
-                        val modes = AppThemeMode.entries
-                        val segmentedColors = SdmTheme.segmentedButtonColors()
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            modes.forEachIndexed { index, mode ->
-                                val isSelected = settings.themeMode == mode
-                                SegmentedButton(
-                                    selected = isSelected,
-                                    onClick = { onThemeModeChange(mode) },
-                                    colors = segmentedColors,
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = modes.size
-                                    ),
-                                    label = {
-                                        Text(
-                                            text = themeModeLabel(mode),
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                )
-                            }
-                        }
+                        com.sdm.speeddownloadmanager.ui.components.SdmCelestialThemeSwitcher(
+                            selectedMode = settings.themeMode,
+                            amoledBlack = settings.amoledBlack,
+                            onSelectMode = onThemeModeChange
+                        )
                     }
 
                     SettingsGroupDivider()

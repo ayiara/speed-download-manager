@@ -1125,7 +1125,7 @@ fun SdmSquashSwitch(
         ) {
             Box(
                 modifier = Modifier
-                    .offset { IntOffset((thumbInsetPx - 2.dp.roundToPx() + travelPx * progress).roundToInt(), 0) }
+                    .offset { IntOffset((thumbInsetPx + travelPx * progress).roundToInt(), 0) }
                     .size(22.dp)
                     .graphicsLayer {
                         scaleX = 1f + SQUASH_SWITCH_MAX_STRETCH * computeToggleSquashFactor(progress)
